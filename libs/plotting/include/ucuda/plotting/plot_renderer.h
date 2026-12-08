@@ -264,7 +264,8 @@ private:
     GLuint program_2d_thick_ = 0;   // VS_2D + GS_2D_THICK_ROUND + FS_2D_THICK_ROUND (запасной: GS_3D_THICK + FS)
     GLint  loc_mvp_2d_thick_ = -1, loc_color_2d_thick_ = -1,
            loc_viewport_2d_thick_ = -1, loc_thickness_2d_thick_ = -1,
-           loc_round_2d_thick_ = -1;   // -1 — запасная программа, круглых стыков нет
+           loc_round_2d_thick_ = -1,   // -1 — запасная программа, круглых стыков нет
+           loc_trans_out_2d_thick_ = -1;   // FS пишет пропускание 1 − α·покрытие (draw_line_capsules_2d)
     GLuint program_3d_cmap_ = 0;    // VS_3D_VAL + GS_3D_THICK_VAL + FS_CMAP
     GLint  loc_mvp_3d_cmap_ = -1, loc_viewport_3d_cmap_ = -1, loc_thickness_3d_cmap_ = -1,
            loc_lut_3d_cmap_ = -1, loc_cmap_3d_cmap_ = -1, loc_vmin_3d_cmap_ = -1,

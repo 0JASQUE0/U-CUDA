@@ -269,6 +269,7 @@ static const char* FS_2D_THICK_ROUND = R"(
 uniform vec4  u_color;
 uniform float u_thickness_px;
 uniform int   u_round;
+uniform int   u_trans_out;   // 1 — в R пропускание 1 − α·покрытие (для GL_MIN), см. draw_line_capsules_2d
 noperspective in vec2 g_local;
 flat in float g_len;
 out vec4 frag_color;
@@ -282,6 +283,7 @@ void main() {
     float w = max(u_thickness_px, 1.0);
     float cov = clamp(0.5 * w + 0.5 - dist, 0.0, 1.0) * min(u_thickness_px, 1.0);
     if (cov <= 0.0) discard;
+    if (u_trans_out != 0) { frag_color = vec4(1.0 - u_color.a * cov); return; }
     frag_color = vec4(u_color.rgb, u_color.a * cov);
 }
 )";
@@ -1003,6 +1005,7 @@ void PlotRenderer::compile_shaders() {
                 loc_viewport_2d_thick_  = glGetUniformLocation(program_2d_thick_, "u_viewport");
                 loc_thickness_2d_thick_ = glGetUniformLocation(program_2d_thick_, "u_thickness_px");
                 loc_round_2d_thick_     = glGetUniformLocation(program_2d_thick_, "u_round");
+                loc_trans_out_2d_thick_ = glGetUniformLocation(program_2d_thick_, "u_trans_out");
             }
         }
         if (gs_r) glDeleteShader(gs_r);
@@ -1317,7 +1320,9 @@ void PlotRenderer::draw_line_thick_2d(GLuint vbo, int point_count, const float m
     //   1) альфа := 0;  2) альфа := max(альфа, alpha * покрытие) по всем отрезкам (GL_MAX);
     //   3) цвет кладётся ОДИН раз на пиксель полноэкранным прямоугольником с весом этой альфы;
     //   4) альфа возвращается к альфе фона кадра (её у плота и держат постоянной).
-    if (loc_round_2d_thick_ >= 0 && program_2d_) {
+    // Прозрачный кадр (сетка под данными) альфу под черновик не отдаёт: в ней покрытие уже
+    // нарисованного, шаг 4 стёр бы его. Там — обычное смешивание (стыки чуть темнее).
+    if (loc_round_2d_thick_ >= 0 && program_2d_ && frame_clear_alpha_ >= 1.0f) {
         if (!quad_vbo_) {
             const float q[8] = { -1.f, -1.f, 1.f, -1.f, -1.f, 1.f, 1.f, 1.f };
             glGenBuffers(1, &quad_vbo_);
@@ -1374,9 +1379,26 @@ bool PlotRenderer::draw_line_capsules_2d(GLuint vbo, int point_count, const floa
     if (point_count < 2 || !vbo) return true;
     const GLboolean was_blend = glIsEnabled(GL_BLEND);
     glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    // Капсулы соседних отрезков перекрываются на каждом стыке, и сглаженный край (покрытие < 1)
+    // при прямом смешивании ложился там дважды: линия выходила «бусами» — ярче в вершинах.
+    // Поэтому покрытие — объединение: пропускание := min(1 − α·покрытие) по всем капсулам
+    // (GL_MIN в pl_trans), затем цвет один раз на пиксель (prog_pl_compose_, как у ломаной).
+    // Альфу кадра не трогает — годится и для прозрачного кадра (сетка под данными).
+    const bool union_cov = loc_trans_out_2d_thick_ >= 0 && prog_pl_compose_ &&
+                           ensure_polyline_aux(fbo_w_, fbo_h_);
+    GLfloat saved_clear[4];
+    if (union_cov) {
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, saved_clear);
+        glBindFramebuffer(GL_FRAMEBUFFER, pl_trans_fbo_);
+        glClearColor(1.f, 1.f, 1.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBlendEquation(GL_MIN);
+    } else {
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }
     glUseProgram(program_2d_thick_);
+    if (loc_trans_out_2d_thick_ >= 0) glUniform1i(loc_trans_out_2d_thick_, union_cov ? 1 : 0);
     glUniformMatrix4fv(loc_mvp_2d_thick_, 1, GL_FALSE, mvp);
     glUniform4fv(loc_color_2d_thick_, 1, color);
     if (loc_viewport_2d_thick_ >= 0)  glUniform2f(loc_viewport_2d_thick_, (float)fbo_w_, (float)fbo_h_);
@@ -1387,6 +1409,30 @@ bool PlotRenderer::draw_line_capsules_2d(GLuint vbo, int point_count, const floa
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
     glDrawArrays(GL_LINE_STRIP, 0, point_count);
+    if (union_cov) {
+        glUniform1i(loc_trans_out_2d_thick_, 0);
+        if (!quad_vbo_) {
+            const float q[8] = { -1.f, -1.f, 1.f, -1.f, -1.f, 1.f, 1.f, 1.f };
+            glGenBuffers(1, &quad_vbo_);
+            glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_);
+            glBufferData(GL_ARRAY_BUFFER, sizeof(q), q, GL_STATIC_DRAW);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo_);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        static const float kIdentity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+        glUseProgram(prog_pl_compose_);
+        glUniformMatrix4fv(glGetUniformLocation(prog_pl_compose_, "u_mvp"), 1, GL_FALSE, kIdentity);
+        glBindBuffer(GL_ARRAY_BUFFER, quad_vbo_);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), (void*)0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, pl_trans_tex_);
+        glUniform1i(glGetUniformLocation(prog_pl_compose_, "u_trans"), 0);
+        glUniform4fv(glGetUniformLocation(prog_pl_compose_, "u_color"), 1, color);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glClearColor(saved_clear[0], saved_clear[1], saved_clear[2], saved_clear[3]);
+    }
     glDisableVertexAttribArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
