@@ -15,6 +15,8 @@
 #define type_of_synch {{TYPE_OF_SYNCH}}
 #define error_estim   {{ERROR_ESTIM}}
 #define FS_error_trs  {{FS_ERROR_TRS}}
+#define FS_anderson   {{FS_ANDERSON}}
+#define FS_pid        {{FS_PID}}
 
 #ifdef __CUDACC_RTC__
 typedef signed char        int8_t;

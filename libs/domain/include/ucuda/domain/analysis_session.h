@@ -1100,8 +1100,15 @@ struct FastSyncConfig {
     std::string ic_seed_text = "12345";
     // error_estim == 7: сколько первых циклов Беннеттина не идёт в среднее.
     std::string gs_warmup_text = "0";
-    std::map<std::string, std::string> k_forward;
+    std::map<std::string, std::string> k_forward;    // Kp
     std::map<std::string, std::string> k_backward;
+    // ПИД-связь (FastSyncRequest::pid): Ki и Kd по переменным для каждого прохода.
+    // Старые сессии читаются с pid = false и нулями — прежнее поведение.
+    bool pid = false;
+    std::map<std::string, std::string> ki_forward;
+    std::map<std::string, std::string> ki_backward;
+    std::map<std::string, std::string> kd_forward;
+    std::map<std::string, std::string> kd_backward;
     std::map<std::string, std::string> param_values;
 
     // mode == 0 (On Attractor)
@@ -1135,6 +1142,12 @@ struct FastSyncConfig {
     int         type_of_synch    = 0;     // 0=unidir, 1=bidir
     int         error_estim      = 2;     // 0..7, см. configCUDA.h
     std::string fs_error_trs_text = "1e-12";
+    // Ускорение Андерсона (см. FastSyncRequest::anderson_m). Старые сессии
+    // читаются с anderson = false — прежнее поведение.
+    bool        anderson          = false;
+    int         anderson_m        = 2;     // глубина истории 1..5
+    std::string anderson_beta_text = "1";
+    std::string anderson_tau_text  = "1";
 
     // CSV export
     // mode 0 (On Attractor): один файл, строки = decimated trajectory points,

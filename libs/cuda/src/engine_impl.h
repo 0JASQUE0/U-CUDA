@@ -1271,6 +1271,7 @@ struct ParametricEngine::Impl : EngineModuleBuilder {
                            int amountOfX,
                            const std::string& krs_body,
                            int type_of_synch_v, int error_estim_v, double fs_error_trs_v,
+                           bool anderson_v, bool pid_v,
                            const std::vector<const char*>& expr_kernels,
                            ModuleLru<CachedFastSyncModule>& pool,
                            CachedFastSyncModule& slot,

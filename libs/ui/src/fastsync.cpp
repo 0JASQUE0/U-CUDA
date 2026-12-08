@@ -613,6 +613,27 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
                                    "Estimator 7 needs Unidirectional synchro; every cell comes out as diverged.");
         }
         InputNumStr("FS error trs.", c.fs_error_trs_text, kFieldW);
+
+        // Ускорение Андерсона цикла вперёд-назад. Без ускорения слейв идёт
+        // x <- G(x); с ним — смешивание последних m образов G (FsAnderson в fastsync.cuh).
+        const bool aa_allowed = (c.type_of_synch == 0 && c.error_estim != 7);
+        ImGui::BeginDisabled(!aa_allowed);
+        ImGui::Checkbox("Anderson acceleration##fs_anderson", &c.anderson);
+        ImGui::EndDisabled();
+        if (!aa_allowed && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Needs Unidirectional synchro and an estimator other than 7.");
+        if (c.anderson && aa_allowed) {
+            ImGui::SetNextItemWidth(kFieldW);
+            if (ImGui::InputInt("history depth m##fs_aa_m", &c.anderson_m, 1, 1))
+                c.anderson_m = std::clamp(c.anderson_m, 1, 5);
+            InputNumStr("mixing beta##fs_aa_beta", c.anderson_beta_text, kFieldW);
+            InputNumStr("switch-on residual##fs_aa_tau", c.anderson_tau_text, kFieldW);
+            ImGui::TextDisabled("Mixes the last m cycle images G(x) by least squares.\n"
+                                "Mixing starts only when ||G(x) - x|| < switch-on residual;\n"
+                                "a cycle that diverges from a mixed point rolls back.\n"
+                                "Speeds up cells with rho < 1; it cannot make rho > 1 cells\n"
+                                "converge from a far slave start.");
+        }
     }
 
     // Parameters (collapsible, placed under Synchro runtime)
@@ -695,9 +716,50 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
         ImGui::TextDisabled("Off: the second system uses the fixed IC above (legacy behaviour).");
     }
 
-    // K forward (h>0) | K backward (h<0).
+    // Связь слейва с мастером: П-регулятор (K) либо ПИД (Kp, Ki, Kd на каждый проход).
+    ImGui::Checkbox("PID coupling (I, D terms)##fs_pid", &c.pid);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Off: slave step adds K (Xm - Xs), a proportional controller.\n"
+                          "On: Kp e + Ki * integral of e + Kd * de/dt, time running along each pass.\n"
+                          "The integral and the previous error reset at the start of every pass.");
+
     static bool k_open = true;
-    if (ImGui::BeginTable("##fs_k_table", 2)) {
+    if (c.pid) {
+        // Одна таблица: строка — переменная, в каждой половине Kp Ki Kd.
+        paired_header("Coupling gains##fs_pid_gains", k_open);
+        const ImGuiTableFlags tf = ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV;
+        if (k_open && ImGui::BeginTable("##fs_pid_table", 7, tf)) {
+            ImGui::TableSetupColumn("##var", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("xxxx").x);
+            for (int i = 0; i < 6; ++i) ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted("Forward (h>0)");
+            ImGui::TableSetColumnIndex(4); ImGui::TextUnformatted("Backward (h<0)");
+            ImGui::TableNextRow();
+            static const char* kHead[3] = { "Kp", "Ki", "Kd" };
+            for (int i = 0; i < 6; ++i) { ImGui::TableSetColumnIndex(1 + i); ImGui::TextDisabled("%s", kHead[i % 3]); }
+            std::map<std::string, std::string>* cols[6] = {
+                &c.k_forward, &c.ki_forward, &c.kd_forward,
+                &c.k_backward, &c.ki_backward, &c.kd_backward };
+            static const char* kId[6] = { "kf_", "kif_", "kdf_", "kb_", "kib_", "kdb_" };
+            for (const auto& v : s.vars) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(v.c_str());
+                for (int i = 0; i < 6; ++i) {
+                    ImGui::TableSetColumnIndex(1 + i);
+                    std::string& val = (*cols[i])[v];
+                    if (val.empty()) val = "0";
+                    const std::string id = std::string("##") + kId[i] + v;
+                    InputNumStr(id.c_str(), val, ImGui::GetContentRegionAvail().x);
+                }
+            }
+            ImGui::EndTable();
+            ImGui::TextDisabled("Keep Kd < 1: the discrete D term overshoots a step at Kd >= 1.");
+        }
+    }
+    // K forward (h>0) | K backward (h<0).
+    else if (ImGui::BeginTable("##fs_k_table", 2)) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         paired_header("K forward (h>0)##fs_kf",  k_open);

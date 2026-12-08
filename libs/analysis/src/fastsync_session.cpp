@@ -34,6 +34,8 @@ void FastSyncAnalysisSession::load_from_record(const SystemRecord& r,
         c.ic_slave[v]   = "0";
         c.k_forward[v]  = "0";
         c.k_backward[v] = "0";
+        c.ki_forward[v] = "0"; c.ki_backward[v] = "0";
+        c.kd_forward[v] = "0"; c.kd_backward[v] = "0";
     }
     c.axis_x_var = 0;
     c.axis_y_var = (vars.size() > 1) ? 1 : 0;
@@ -58,6 +60,8 @@ void FastSyncAnalysisSession::add_config() {
         for (const auto& v : vars) {
             c.ic_master[v] = "0"; c.ic_slave[v] = "0";
             c.k_forward[v] = "0"; c.k_backward[v] = "0";
+            c.ki_forward[v] = "0"; c.ki_backward[v] = "0";
+            c.kd_forward[v] = "0"; c.kd_backward[v] = "0";
         }
         for (const auto& p : params) c.param_values[p] = "0";
     }
@@ -112,6 +116,23 @@ FastSyncRequest build_fastsync_request(const FastSyncAnalysisSession& s,
         req.k_backward[i] = (kb != c.k_backward.end()) ? parse_d(kb->second, 0.0) : 0.0;
     }
 
+    // ПИД-связь: Ki, Kd — по переменным; отсутствующая в сессии — ноль.
+    req.pid = c.pid;
+    if (req.pid) {
+        auto gains = [&](const std::map<std::string, std::string>& m) {
+            std::vector<double> out((size_t)req.amountOfX, 0.0);
+            for (int i = 0; i < req.amountOfX; ++i) {
+                auto it = m.find(s.vars[i]);
+                if (it != m.end()) out[i] = parse_d(it->second, 0.0);
+            }
+            return out;
+        };
+        req.ki_forward  = gains(c.ki_forward);
+        req.ki_backward = gains(c.ki_backward);
+        req.kd_forward  = gains(c.kd_forward);
+        req.kd_backward = gains(c.kd_backward);
+    }
+
     req.mode           = (c.mode == 1) ? 1 : 0;
     req.h              = parse_d(c.h_text, 0.01);
     req.iter_of_synchr = std::max(1, parse_i(c.iter_of_synchr_text, 100));
@@ -150,6 +171,12 @@ FastSyncRequest build_fastsync_request(const FastSyncAnalysisSession& s,
     if (ee < 0 || ee > 7) ee = 2;
     req.error_estim   = ee;
     req.fs_error_trs  = parse_d(c.fs_error_trs_text, 1e-12);
+
+    // Андерсон: только unidirectional и не для оценщика 7 (движок проверяет то же).
+    req.anderson_m    = (c.anderson && req.type_of_synch == 0 && ee != 7)
+                      ? std::clamp(c.anderson_m, 1, 5) : 0;
+    req.anderson_beta = parse_d(c.anderson_beta_text, 1.0);
+    req.anderson_tau  = std::fabs(parse_d(c.anderson_tau_text, 1.0));
 
     req.csv_output_path = c.csv_save_enabled ? c.csv_output_path : std::string{};
     req.var_names       = s.vars;

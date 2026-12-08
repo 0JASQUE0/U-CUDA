@@ -986,6 +986,7 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
                            int amountOfX,
                            const std::string& krs_body,
                            int type_of_synch_v, int error_estim_v, double fs_error_trs_v,
+                           bool anderson_v, bool pid_v,
                            const std::vector<const char*>& expr_kernels,
                            ModuleLru<CachedFastSyncModule>& pool,
                            CachedFastSyncModule& slot,
@@ -995,10 +996,15 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
         cuCtxSetCurrent(context);
         char trs_buf[64];
         std::snprintf(trs_buf, sizeof(trs_buf), "%.17g", fs_error_trs_v);
+        // Ускорение Андерсона: в ключе только флаг «код собран». m, β, τ пишутся в
+        // модуль перед запуском (set_fs_anderson_params) и пересборки не требуют.
+        // Без ускорения ключ прежний.
         std::string key = hash_key(krs_body, amountOfX) + tag
                         + ":t" + std::to_string(type_of_synch_v)
                         + ":e" + std::to_string(error_estim_v)
                         + ":r" + trs_buf;
+        if (anderson_v) key += ":aa";
+        if (pid_v)      key += ":pid";   // Ki, Kd — данные, не код
         return compile_into(pool, key, slot, activate, [&](CachedFastSyncModule& fresh) {
             CUmodule mod = nullptr;
             std::vector<std::string> lowered;
@@ -1007,6 +1013,8 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
                                 { "{{TYPE_OF_SYNCH}}", std::to_string(type_of_synch_v) },
                                 { "{{ERROR_ESTIM}}",   std::to_string(error_estim_v) },
                                 { "{{FS_ERROR_TRS}}",  std::string(trs_buf) },
+                                { "{{FS_ANDERSON}}",   anderson_v ? "1" : "0" },
+                                { "{{FS_PID}}",        pid_v ? "1" : "0" },
                                 { "{{KRS_BODY}}",      krs_body } },
                               expr_kernels,
                               mod, lowered, err))

@@ -1009,6 +1009,10 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
     o << "\"type_of_synch\":"     << c.type_of_synch         << ",";
     o << "\"error_estim\":"       << c.error_estim           << ",";
     o << "\"fs_error_trs_text\":"; jstr(o, c.fs_error_trs_text); o << ",";
+    o << "\"anderson\":"          << (c.anderson ? "true" : "false") << ",";
+    o << "\"anderson_m\":"        << c.anderson_m            << ",";
+    o << "\"anderson_beta_text\":"; jstr(o, c.anderson_beta_text); o << ",";
+    o << "\"anderson_tau_text\":";  jstr(o, c.anderson_tau_text);  o << ",";
     o << "\"colormap_idx\":"      << c.colormap_idx          << ",";
     o << "\"autoscale_color\":"   << (c.autoscale_color ? "true" : "false") << ",";
     o << "\"c_min_text\":";       jstr(o, c.c_min_text);       o << ",";
@@ -1025,6 +1029,11 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
     o << "\"ic_slave\":";         jmap(o, c.ic_slave);         o << ",";
     o << "\"k_forward\":";        jmap(o, c.k_forward);        o << ",";
     o << "\"k_backward\":";       jmap(o, c.k_backward);       o << ",";
+    o << "\"pid\":"               << (c.pid ? "true" : "false") << ",";
+    o << "\"ki_forward\":";       jmap(o, c.ki_forward);       o << ",";
+    o << "\"ki_backward\":";      jmap(o, c.ki_backward);      o << ",";
+    o << "\"kd_forward\":";       jmap(o, c.kd_forward);       o << ",";
+    o << "\"kd_backward\":";      jmap(o, c.kd_backward);      o << ",";
     o << "\"param_values\":";     jmap(o, c.param_values);
     o << "}";
 }
@@ -1066,6 +1075,10 @@ bool read_fastsync_field(JP& p, FastSyncConfig& c, const std::string& key) {
     else if (key == "type_of_synch")       c.type_of_synch       = std::stoi(p.str_or_num());
     else if (key == "error_estim")         c.error_estim         = std::stoi(p.str_or_num());
     else if (key == "fs_error_trs_text")   c.fs_error_trs_text   = p.str();
+    else if (key == "anderson")            c.anderson            = p.boolean();
+    else if (key == "anderson_m")          c.anderson_m          = std::stoi(p.str_or_num());
+    else if (key == "anderson_beta_text")  c.anderson_beta_text  = p.str();
+    else if (key == "anderson_tau_text")   c.anderson_tau_text   = p.str();
     else if (key == "colormap_idx")        c.colormap_idx        = std::stoi(p.str_or_num());
     else if (key == "autoscale_color")     c.autoscale_color     = p.boolean();
     else if (key == "c_min_text")          c.c_min_text          = p.str();
@@ -1083,6 +1096,11 @@ bool read_fastsync_field(JP& p, FastSyncConfig& c, const std::string& key) {
     else if (key == "ic_slave")            c.ic_slave            = p.map_ss();
     else if (key == "k_forward")           c.k_forward           = p.map_ss();
     else if (key == "k_backward")          c.k_backward          = p.map_ss();
+    else if (key == "pid")                 c.pid                 = p.boolean();
+    else if (key == "ki_forward")          c.ki_forward          = p.map_ss();
+    else if (key == "ki_backward")         c.ki_backward         = p.map_ss();
+    else if (key == "kd_forward")          c.kd_forward          = p.map_ss();
+    else if (key == "kd_backward")         c.kd_backward         = p.map_ss();
     else if (key == "param_values")        c.param_values        = p.map_ss();
     else return false;
     return true;

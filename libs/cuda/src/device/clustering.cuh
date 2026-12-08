@@ -961,7 +961,8 @@ __device__ numb fsBenettinCycleExponent(
 	numb z[AMOUNTOFX * AMOUNTOFX];   // ортонормированный базис после GS
 	numb denominators[AMOUNTOFX];
 	numb Xm[AMOUNTOFX];
-	numb K_local[AMOUNTOFX];
+	numb K_local[FS_KLEN];
+	FsPid pidC[AMOUNTOFX];   // ПИД-состояние каждого клона (при FS_pid)
 
 	// Стартовый базис — единичный, а не случайный (как в LS): направления тогда
 	// детерминированы, ячейка воспроизводится бит-в-бит и seed не нужен. За
@@ -975,20 +976,22 @@ __device__ numb fsBenettinCycleExponent(
 
 	for (int m = 0; m < iterOfSynchr; ++m) {
 
-		for (int j = 0; j < amountOfX; ++j) K_local[j] = kForward[j];
+		fsLoadGains(K_local, kForward, amountOfX);
+		if (FS_PID_ON) for (int k = 0; k < amountOfX; ++k) fsPidReset(pidC[k]);
 		for (int i = 0; i < amountOfIterations - 1; ++i) {
 			for (int j = 0; j < amountOfX; ++j)
 				Xm[j] = masterWindow[i * amountOfX + j];
 			for (int k = 0; k < amountOfX; ++k)
-				calculateDiscreteModelforFastSynchro(y + k * amountOfX, Xm, K_local, values, h, 1);
+				fsCouple(y + k * amountOfX, Xm, K_local, values, h, 1, pidC[k]);
 		}
 
-		for (int j = 0; j < amountOfX; ++j) K_local[j] = kBackward[j];
+		fsLoadGains(K_local, kBackward, amountOfX);
+		if (FS_PID_ON) for (int k = 0; k < amountOfX; ++k) fsPidReset(pidC[k]);
 		for (int i = amountOfIterations - 1; i > 0; --i) {
 			for (int j = 0; j < amountOfX; ++j)
 				Xm[j] = masterWindow[i * amountOfX + j];
 			for (int k = 0; k < amountOfX; ++k)
-				calculateDiscreteModelforFastSynchro(y + k * amountOfX, Xm, K_local, values, h, 0);
+				fsCouple(y + k * amountOfX, Xm, K_local, values, h, 0, pidC[k]);
 		}
 
 		// Разлёт проверяем раз в цикл, а не на каждом шаге: ренормировка держит
@@ -2063,7 +2066,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 	numb Xm[AMOUNTOFX];
 	numb X_prev[AMOUNTOFX];
 	numb Xs[AMOUNTOFX];
-	numb K_local[AMOUNTOFX];
+	numb K_local[FS_KLEN];
+	FsPid pidS, pidM;        // состояние ПИД слейва и (при bidir) мастера
 
 	numb rms_error = 0;
 	//numb err0 = 0;
@@ -2105,14 +2109,20 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 		err_start = sqrt(err_start);
 	}
 
+	// Ускорение Андерсона (FS_anderson_m > 0, unidir) — см. FsAnderson в fastsync.cuh.
+	FsAnderson aa;
+	if (FS_AA_ON) fsAaInit(aa);
+
 	for (int m = 0; m < iterOfSynchr; ++m) {
 		// Тик — цикл синхронизации, а не шаг интегрирования: время живёт
 		// именно в проходах вперёд-назад, а не в заполнении окна.
 		if (cancelFlag != nullptr && *cancelFlag != 0) return fsDivergedError();
 		if (progressCounter != nullptr) atomicAdd(progressCounter, 1);
 
-		for (int j = 0; j < amountOfX; j++)
-			K_local[j] = K_Forward[j];
+		if (FS_AA_ON) fsAaBeginCycle(aa, Xs, amountOfX);
+
+		fsLoadGains(K_local, K_Forward, amountOfX);
+		if (FS_PID_ON) { fsPidReset(pidS); fsPidReset(pidM); }
 
 		// Глобальный цикл, который производит вычисления заданные amountOfIterations раз
 		for (int i = 0; i < amountOfIterations - 1; ++i)
@@ -2159,10 +2169,10 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				}
 			}
 
-			calculateDiscreteModelforFastSynchro(Xs, Xm, K_local, values, h, 1);
+			fsCouple(Xs, Xm, K_local, values, h, 1, pidS);
 
 			if (type_of_synch == 1) { // bidirectional sycnhro
-				calculateDiscreteModelforFastSynchro(Xm, X_prev, K_local, values, h, 1);
+				fsCouple(Xm, X_prev, K_local, values, h, 1, pidM);
 			}
 
 		}
@@ -2182,8 +2192,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				rms_error = 0;
 		}
 
-		for (int j = 0; j < amountOfX; ++j)
-			K_local[j] = K_Backward[j];
+		fsLoadGains(K_local, K_Backward, amountOfX);
+		if (FS_PID_ON) { fsPidReset(pidS); fsPidReset(pidM); }
 
 		for (int i = amountOfIterations - 1; i > 0; --i)
 		{
@@ -2198,13 +2208,19 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				}
 			}
 
-			calculateDiscreteModelforFastSynchro(Xs, Xm, K_local, values, h, 0);
+			fsCouple(Xs, Xm, K_local, values, h, 0, pidS);
 
 			if (type_of_synch == 1) { // bidirectional sycnhro
-				calculateDiscreteModelforFastSynchro(Xm, X_prev, K_local, values, h, 0);
+				fsCouple(Xm, X_prev, K_local, values, h, 0, pidM);
 			}
 
 		}
+
+		// Xs = G(x_k) -> x_{k+1}: смешивание Андерсона или откат после разлёта.
+		// Обычный разлёт здесь, как и без ускорения, не обрывает расчёт: NaN
+		// доходит до оценщика и даёт насыщенное значение.
+		if (FS_AA_ON)
+			fsAaEndCycle(aa, Xs, amountOfX, maxValue, m == (int)iterOfSynchr - 1);
 	}
 
 	//for (int j = 0; j < amountOfIterations - 1; ++j) {
