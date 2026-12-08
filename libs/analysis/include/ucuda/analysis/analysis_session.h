@@ -324,7 +324,10 @@ struct FastSyncAnalysisSession : FastSyncAnalysisState {
     void load_from_record(const SystemRecord& r,
                           const std::vector<std::string>& vars_,
                           const std::vector<std::string>& params_);
-    void add_config();
+    // method: 0 — PID_TRS, 1 — GN_observer, 2 — BFN_vecK, 3 — TRS_Riccati (FastSyncConfig::run_method).
+    // Новый конфиг копирует последний конфиг своей вкладки, а если их нет —
+    // последний любой (система, окно, старт мастера уже настроены).
+    void add_config(int method = 0);
     void remove_config(int i);
     bool run(ParametricEngine& engine, int config_idx);
     bool run_async(ParametricEngine& engine, int config_idx);

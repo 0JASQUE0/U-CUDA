@@ -1142,6 +1142,21 @@ struct FastSyncConfig {
     int         type_of_synch    = 0;     // 0=unidir, 1=bidir
     int         error_estim      = 2;     // 0..7, см. configCUDA.h
     std::string fs_error_trs_text = "1e-12";
+    // Ошибка синхронизации по всем переменным (-1) или по одной (индекс).
+    // См. FastSyncRequest::err_var. Старые сессии читаются с -1.
+    int         err_var           = -1;
+    // Чей это конфиг: 0 — PID_TRS, 1 — GN_observer, 2 — BFN_vecK, 3 — TRS_Riccati.
+    // У каждой вкладки свой список конфигов; метод расчёта = вкладка (FastSyncRequest::method).
+    int         run_method        = 0;
+    int         gn_obs            = 0;   // наблюдаемая переменная (методы 1, 2, 3)
+    std::string rc_q_text         = "1000";
+    std::string rc_p0_text        = "100";
+    int         gn_k              = 5;
+    std::string gn_p_text         = "8";
+    std::string gn_iters_text     = "15";
+    std::string gn_bank_time_text = "50";
+    std::string gn_fd_text        = "1e-7";
+    std::map<std::string, std::string> gn_bank_ic;   // пусто — старт мастера + 1 по каждой переменной
     // Ускорение Андерсона (см. FastSyncRequest::anderson_m). Старые сессии
     // читаются с anderson = false — прежнее поведение.
     bool        anderson          = false;

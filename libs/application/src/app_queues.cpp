@@ -481,6 +481,18 @@ void AppModel::remove_fastsync_config(int i) {
     }
     for (auto& it : fastsync_queue_)
         if (it.index > i) --it.index;
+
+    // Закреплённые окна графиков: окно удалённого конфига закрывается, индексы
+    // остальных сдвигаются (как у окон DFT1D).
+    for (auto& w : fastsync_plot_windows) {
+        auto& m = w.members;
+        m.erase(std::remove(m.begin(), m.end(), i), m.end());
+        for (auto& idx : m) if (idx > i) --idx;
+    }
+    fastsync_plot_windows.erase(std::remove_if(fastsync_plot_windows.begin(), fastsync_plot_windows.end(),
+                                               [](const FastSyncPlotWindow& w) { return w.members.empty(); }),
+                                fastsync_plot_windows.end());
+    fastsync_plot_windows_dirty = true;
 }
 
 void AppModel::remove_order_config(int i) {

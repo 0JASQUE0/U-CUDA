@@ -54,6 +54,7 @@ void dock_layout_process(int mode, ImGuiID dock_id, ImVec2 size, const char* sid
                          const std::vector<ImGuiWindow*>& wins,
                          const DockWindowFactory* factory = nullptr);
 
+
 // Сразу после ImGui::DockSpace(dock_id): разрезы дока держат свои доли, когда их длина меняется
 // не их собственной границей (окно приложения, граница панели настроек или соседнего узла).
 // ImGui в этом случае отдаёт всё изменение центральному узлу, а соседям оставляет прежние

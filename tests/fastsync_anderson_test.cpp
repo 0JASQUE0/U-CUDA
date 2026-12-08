@@ -248,6 +248,192 @@ int main(int argc, char** argv) {
         check(rp.snapshot.pid && rp.snapshot.ki_forward.size() == 3, "snapshot lacks PID gains");
     }
 
+    // Ошибка по одной переменной (err_var): |e_j| <= ||e|| в каждой ячейке, хотя бы
+    // где-то строго меньше; возврат к -1 даёт прежний результат бит-в-бит (модуль
+    // кэшируется, g_fsErrVar обязан перезаписаться). Оба ядра: On Attractor и On Grid.
+    for (int mode = 0; mode <= 1; ++mode) {
+        FastSyncRequest q = plain; q.t_max = 4.0; q.mode = mode;
+        if (mode == 1) {
+            q.n_pts = 24; q.axis_x_var = 0; q.axis_y_var = 1;
+            q.axis_x_lo = -20; q.axis_x_hi = 20; q.axis_y_lo = -25; q.axis_y_hi = 25;
+            q.transient_time = 5.0; q.ic_random_offset = true; q.ic_eps = 1e-3;
+        }
+        auto rall = e.run_fastsync(q);
+        FastSyncRequest qz = q; qz.err_var = 2;
+        auto rz = e.run_fastsync(qz);
+        auto rall2 = e.run_fastsync(q);
+        check(rall.ok && rz.ok && rall2.ok, "err_var runs failed");
+        if (mode == 1) {   // On Grid отдаёт карту в heatmap
+            rall.sync_error = rall.heatmap; rz.sync_error = rz.heatmap; rall2.sync_error = rall2.heatmap;
+        }
+        bool le = rall.sync_error.size() == rz.sync_error.size();
+        int less = 0;
+        for (size_t i = 0; le && i < rall.sync_error.size(); ++i) {
+            const double a = rall.sync_error[i], z = rz.sync_error[i];
+            if (std::isnan(a) || std::isnan(z)) continue;
+            le = z <= a + 1e-12;
+            less += (z < a - 1e-9);
+        }
+        bool same = rall.sync_error.size() == rall2.sync_error.size();
+        for (size_t i = 0; same && i < rall.sync_error.size(); ++i)
+            same = (std::isnan(rall.sync_error[i]) && std::isnan(rall2.sync_error[i]))
+                || rall.sync_error[i] == rall2.sync_error[i];
+        std::printf("err_var (%s): z-only below full norm in %d of %zu cells\n",
+                    mode ? "On Grid" : "On Attractor", less, rall.sync_error.size());
+        check(le, "error over one variable exceeds the full norm");
+        check(less > 0, "error over one variable equals the full norm everywhere");
+        check(same, "err_var = -1 after err_var = 2 did not reproduce the full-norm result");
+        check(rz.snapshot.err_var == 2 && rall.snapshot.err_var == -1, "snapshot err_var wrong");
+    }
+
+    // GN_TRS: старт окна по одной переменной методом Гаусса–Ньютона, старт из банка.
+    // Прототип 2026-12-08 (fs_gn3.py, k = 5, порог 1e-10): x — 100 %, y — 96.6 %,
+    // z — 50 % по полной норме (симметрия (x, y, z) -> (-x, -y, z)) и 99 % по одной z.
+    {
+        auto share = [](const FastSyncResult& r, double lg) {
+            int hit = 0;
+            for (double x : r.sync_error) hit += (x <= lg + 1e-9);
+            return r.sync_error.empty() ? 0.0 : 100.0 * hit / (double)r.sync_error.size();
+        };
+        FastSyncRequest g = plain; g.t_max = 4.0; g.method = 1;
+        g.gn_k = 5; g.gn_p = 8; g.gn_iters = 15; g.gn_bank_time = 50.0; g.gn_fd = 1e-7;
+        g.gn_bank_ic = { 1.2, 36.0, 16.0 };
+        double sh[3], shz = 0, ms[3];
+        for (int obs = 0; obs < 3; ++obs) {
+            g.gn_obs = obs;
+            const auto t0 = std::chrono::steady_clock::now();
+            auto r = e.run_fastsync(g);
+            ms[obs] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            check(r.ok, "GN_TRS run failed");
+            if (!r.ok) std::cerr << "  " << r.error << '\n';
+            check(r.method == 1 && r.gn_work.size() == r.sync_error.size(), "GN_TRS result lacks method / work");
+            sh[obs] = share(r, -10.0);
+            if (obs == 2) {
+                FastSyncRequest gz = g; gz.err_var = 2;
+                auto rz = e.run_fastsync(gz);
+                shz = share(rz, -10.0);
+            }
+        }
+        std::printf("GN_TRS share <= 1e-10: x %.1f%%, y %.1f%%, z %.1f%% (z only %.1f%%); %.0f / %.0f / %.0f ms\n",
+                    sh[0], sh[1], sh[2], shz, ms[0], ms[1], ms[2]);
+        check(sh[0] >= 99.0, "GN_TRS by x below 99%");
+        check(sh[1] >= 90.0, "GN_TRS by y below 90%");
+        check(sh[2] <= 70.0 && shz >= 90.0, "GN_TRS by z: symmetry picture not reproduced");
+        FastSyncRequest gg = g; gg.mode = 1;
+        check(!e.run_fastsync(gg).ok, "GN_TRS accepted On Grid mode");
+
+        // Оценщики GN_TRS 0, 1, 4, 5, 6 (наблюдаемая y): конечные, разумные значения.
+        g.gn_obs = 1;
+        auto med = [](const FastSyncResult& r) {
+            std::vector<double> v;
+            for (double x : r.sync_error) if (std::isfinite(x)) v.push_back(x);
+            if (v.empty()) return (double)NAN;
+            std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+            return v[v.size() / 2];
+        };
+        double m[7] = { NAN, NAN, NAN, NAN, NAN, NAN, NAN };
+        for (int ee : { 0, 1, 2, 4, 5, 6 }) {
+            FastSyncRequest q = g; q.error_estim = ee;
+            auto r = e.run_fastsync(q);
+            check(r.ok, "GN_TRS estimator run failed");
+            m[ee] = med(r);
+        }
+        std::printf("GN_TRS estimators (y), medians: 0 %.2f, 1 %.1f, 2 %.2f, 4 %.3g, 5 %.2f, 6 %.2f\n",
+                    m[0], m[1], m[2], m[4], m[5], m[6]);
+        check(m[0] <= -11.9 && m[2] <= -11.9, "GN_TRS estimators 0/2: median not at the floor");
+        check(m[1] >= 1 && m[1] <= 15, "GN_TRS estimator 1: median iterations out of 1..15");
+        check(m[4] < 1e-6 && m[5] < -6 && m[6] < 0, "GN_TRS estimators 4-6: no contraction");
+        FastSyncRequest q3 = g; q3.error_estim = 3;
+        check(!e.run_fastsync(q3).ok, "GN_TRS accepted estimator 3");
+    }
+
+    // BFN_vecK и TRS_Riccati: связь по ОДНОЙ наблюдаемой x, слейв — мастер ± 10.
+    // Прототип 2026-12-08 (obs_map.cu, окно 0.15, 200 циклов): x-only TRS 6 %,
+    // BFN_vecK 53 %, Riccati 88 % стартов из большого куба.
+    {
+        auto share = [](const FastSyncResult& r, double lg) {
+            int hit = 0;
+            for (double x : r.sync_error) hit += (x <= lg + 1e-9);
+            return r.sync_error.empty() ? 0.0 : 100.0 * hit / (double)r.sync_error.size();
+        };
+        auto med = [](const FastSyncResult& r) {
+            std::vector<double> v;
+            for (double x : r.sync_error) if (std::isfinite(x)) v.push_back(x);
+            if (v.empty()) return (double)NAN;
+            std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+            return v[v.size() / 2];
+        };
+        FastSyncRequest b = plain; b.t_max = 4.0; b.iter_of_synchr = 200; b.error_estim = 2;
+        b.ic_random_offset = true; b.ic_eps = 10.0; b.ic_seed = 7;
+
+        // 1. vecK с K только в x совпадает с PID_TRS с тем же K (связь та же) — бит-в-бит.
+        FastSyncRequest p1 = b; p1.k_forward = { 50.0, 0.0, 0.0 }; p1.k_backward = { 50.0, 0.0, 0.0 };
+        FastSyncRequest v1 = p1; v1.method = 2; v1.gn_obs = 0;
+        auto rp1 = e.run_fastsync(p1), rv1 = e.run_fastsync(v1);
+        check(rp1.ok && rv1.ok, "BFN_vecK / PID x-only run failed");
+        if (!rv1.ok) std::cerr << "  " << rv1.error << '\n';
+        bool same = rp1.sync_error.size() == rv1.sync_error.size();
+        for (size_t i = 0; same && i < rp1.sync_error.size(); ++i)
+            same = (rp1.sync_error[i] == rv1.sync_error[i]) ||
+                   (std::isnan(rp1.sync_error[i]) && std::isnan(rv1.sync_error[i]));
+        check(same, "BFN_vecK with K only on the observed variable differs from PID_TRS");
+        // PID после vecK — снова диагональная связь (g_fsCplObs переписан в -1).
+        auto rp1b = e.run_fastsync(p1);
+        bool same2 = rp1b.sync_error.size() == rp1.sync_error.size();
+        for (size_t i = 0; same2 && i < rp1.sync_error.size(); ++i)
+            same2 = (rp1.sync_error[i] == rp1b.sync_error[i]) ||
+                    (std::isnan(rp1.sync_error[i]) && std::isnan(rp1b.sync_error[i]));
+        check(same2, "PID_TRS after BFN_vecK is not reproduced");
+
+        // 2. vecK с вектором из Риккати против x-only.
+        FastSyncRequest v2 = b; v2.method = 2; v2.gn_obs = 0;
+        v2.k_forward = { 66.5, 61.6, 0.0 }; v2.k_backward = { 100.7, -75.0, 0.0 };
+        auto rv2 = e.run_fastsync(v2);
+        check(rv2.ok, "BFN_vecK run failed");
+
+        // 3. TRS_Riccati по x.
+        FastSyncRequest c3 = b; c3.method = 3; c3.gn_obs = 0; c3.rc_q = 1000.0; c3.rc_p0 = 100.0; c3.gn_fd = 1e-7;
+        const auto t0 = std::chrono::steady_clock::now();
+        auto rc3 = e.run_fastsync(c3);
+        const double ms_rc = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        check(rc3.ok && rc3.method == 3, "TRS_Riccati run failed");
+        if (!rc3.ok) std::cerr << "  " << rc3.error << '\n';
+        const double sx = share(rp1, -12.0), sv = share(rv2, -12.0), sr = share(rc3, -12.0);
+        std::printf("one observed x, slave = master +-10, share at 1e-12: PID x-only %.1f%%, BFN_vecK %.1f%%, "
+                    "TRS_Riccati %.1f%% (%.0f ms)\n", sx, sv, sr, ms_rc);
+        check(sv > sx + 20.0, "BFN_vecK not better than x-only coupling");
+        check(sr > sv, "TRS_Riccati not better than BFN_vecK");
+
+        // 4. Оценщики TRS_Riccati: 7 (ρ цикла), 4..6, 1.
+        double m[8] = { NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN };
+        for (int ee : { 1, 4, 5, 6, 7 }) {
+            FastSyncRequest q = c3; q.error_estim = ee; q.iter_of_synchr = (ee == 7) ? 20 : 200;
+            q.ic_eps = (ee == 7) ? 1e-6 : 10.0; q.gs_warmup = 5;
+            auto r = e.run_fastsync(q);
+            check(r.ok, "TRS_Riccati estimator run failed");
+            m[ee] = med(r);
+        }
+        FastSyncRequest q7v = v2; q7v.error_estim = 7; q7v.iter_of_synchr = 20; q7v.ic_eps = 1e-6; q7v.gs_warmup = 5;
+        const double m7v = med(e.run_fastsync(q7v));
+        std::printf("TRS_Riccati (x) medians: 1 %.0f cycles, 4 %.3g, 5 %.2f, 6 %.3f, 7 %.3f; BFN_vecK 7 %.3f\n",
+                    m[1], m[4], m[5], m[6], m[7], m7v);
+        check(m[7] < 0 && m7v < 0, "estimator 7: no contraction per cycle");
+        check(m[5] < -6, "TRS_Riccati estimator 5: no contraction");
+
+        // 5. Ограничения.
+        FastSyncRequest cg = c3; cg.mode = 1;
+        check(!e.run_fastsync(cg).ok, "TRS_Riccati accepted On Grid mode");
+        FastSyncRequest vb = v2; vb.type_of_synch = 1;
+        check(!e.run_fastsync(vb).ok, "BFN_vecK accepted bidirectional synchro");
+        // vecK On Grid работает (общий путь связи).
+        FastSyncRequest vg = v2; vg.mode = 1; vg.n_pts = 16; vg.iter_of_synchr = 20;
+        vg.axis_x_var = 0; vg.axis_y_var = 2; vg.axis_x_lo = -15; vg.axis_x_hi = 15; vg.axis_y_lo = 5; vg.axis_y_hi = 40;
+        vg.ic_random_offset = false; vg.transient_time_slave = 0;
+        auto rvg = e.run_fastsync(vg);
+        check(rvg.ok && rvg.heatmap.size() == 256, "BFN_vecK On Grid failed");
+        if (!rvg.ok) std::cerr << "  " << rvg.error << '\n';
+    }
+
     if (fails) { std::cerr << fails << " check(s) failed\n"; return 1; }
     std::cout << "OK\n";
     return 0;

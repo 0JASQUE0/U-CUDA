@@ -371,6 +371,8 @@ struct EngineModuleCache : EngineSources {
         CUfunction   kernel_fs_fill  = nullptr;  // fillFSMasterTrajectory (template, mode 0)
         CUfunction   kernel_fs_traj  = nullptr;  // calculateDiscreteModelforFastSynchroCUDA (mode 0)
         CUfunction   kernel_fs_grid  = nullptr;  // calculateDiscreteModelICCforFastSynchro (mode 1)
+        CUfunction   kernel_gn       = nullptr;  // gnTrsAttrCUDA (GN_TRS, mode 0)
+        CUfunction   kernel_rc       = nullptr;  // rcTrsAttrCUDA (TRS_Riccati, mode 0)
     };
 
     CachedFastSyncModule cached_fs_attr;

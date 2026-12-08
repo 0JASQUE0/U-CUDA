@@ -35,7 +35,7 @@ const char* controls_window_for(AppModel::AppMode m) {
     case AppModel::AppMode::Parametric: return "Parametric Controls";
     case AppModel::AppMode::Dft1D:      return "DFT1D Controls";
     case AppModel::AppMode::Basins:     return "Basins Controls";
-    case AppModel::AppMode::FastSync:   return "FastSync Controls";
+    case AppModel::AppMode::FastSync:   return "Fast Synchro Controls###FastSync Controls";
     case AppModel::AppMode::Order:      return "Order Controls";
     case AppModel::AppMode::Network:    return "Network Controls";
     case AppModel::AppMode::Neural:     return "Neural Controls";
@@ -138,6 +138,11 @@ bool layout_factory_for(AppModel& model, DockWindowFactory& f) {
         f = window_list_factory(model.dft1d_plot_windows, model.next_dft1d_plot_window_id,
                                 model.dft1d_plot_windows_dirty, model.dft1d_layout_generation, "dftwin",
                                 session_to_json_dft1d_windows, session_from_json_dft1d_windows);
+        return true;
+    case AppModel::AppMode::FastSync:
+        f = window_list_factory(model.fastsync_plot_windows, model.next_fastsync_plot_window_id,
+                                model.fastsync_plot_windows_dirty, model.fastsync_layout_generation, "fswin",
+                                session_to_json_fastsync_windows, session_from_json_fastsync_windows);
         return true;
     case AppModel::AppMode::Order:
         f = window_list_factory(model.order_plot_windows, model.next_order_plot_window_id,
@@ -957,6 +962,8 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
             std::string jf = lib.load_session(model.loaded_name, "_last_fastsync");
             apply_session_json(model, jf, model.fastsync_session, session_from_json_fastsync, "_last_fastsync");
         }
+        model.load_or_init_fastsync_plot_windows(model.loaded_name.empty() ? std::string{}
+            : lib.load_session(model.loaded_name, "_last_fastsync_windows"));
     }
     auto custom_need_init = model.custom_session.loaded_system_name != model.name
                          || model.custom_session.vars.empty()
@@ -1134,14 +1141,14 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
         draw_basins_phase_windows(model, cb);
     }
     else if (model.app_mode == AppModel::AppMode::FastSync) {
-        if (ImGui::Begin("FastSync Controls", nullptr, ImGuiWindowFlags_HorizontalScrollbar)) {
+        // Одно окно Controls, как в Parametric: общие Run / Run all, внутри вкладки
+        // PID_TRS / GN_observer / BFN_vecK / TRS_Riccati и раздел Plot windows.
+        if (ImGui::Begin("Fast Synchro Controls###FastSync Controls", nullptr, ImGuiWindowFlags_HorizontalScrollbar)) {
             draw_fastsync_controls(model, lib);
         }
         ImGui::End();
-        if (ImGui::Begin("Fast Synchro")) {
-            draw_fastsync_plot(model, cb);
-        }
-        ImGui::End();
+        // Окна графиков — список, как в Parametric (Plot windows в панелях вкладок).
+        draw_fastsync_plot_windows(model, cb);
     }
     else if (model.app_mode == AppModel::AppMode::Order) {
         // Order mode: панель настроек + динамический список окон графика

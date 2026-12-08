@@ -39,6 +39,18 @@ struct Dft1DPlotWindow {
     int id = 0;
 };
 
+// Окно графика Fast Synchro — как ParametricPlotWindow: тип окна — вкладка (метод
+// PID_TRS / GN_observer / BFN_vecK / TRS_Riccati, FastSyncConfig::run_method), members —
+// подвкладка (пресет) этой вкладки, ровно один индекс fastsync_session.configs: цветная
+// траектория и карта не накладываются. Смена типа очищает members.
+struct FastSyncPlotWindow {
+    std::string label = "Plot 1";
+    bool        label_is_manual = true;
+    int         method = 0;
+    std::vector<int> members;
+    int id = 0;
+};
+
 // Палитра БАЗОВЫХ цветов кривых окна Order (OrderPlotWindow::palette).
 // Цвет кодирует вкладку-член окна, форма маркера — кривую внутри вкладки
 // (min/avg/max, E1/E2), поэтому палитра тут нужна КАЧЕСТВЕННАЯ: соседние

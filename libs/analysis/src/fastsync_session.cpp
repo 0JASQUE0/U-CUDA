@@ -47,10 +47,15 @@ void FastSyncAnalysisSession::load_from_record(const SystemRecord& r,
 }
 
 
-void FastSyncAnalysisSession::add_config() {
+void FastSyncAnalysisSession::add_config(int method) {
+    method = (method >= 0 && method <= 3) ? method : 0;
     FastSyncConfig c;
-    if (!configs.empty()) {
-        c = configs.back();
+    int src = -1, same = 0;
+    for (int i = 0; i < (int)configs.size(); ++i)
+        if (configs[(size_t)i].run_method == method) { src = i; ++same; }
+    if (src < 0 && !configs.empty()) src = (int)configs.size() - 1;
+    if (src >= 0) {
+        c = configs[(size_t)src];
         c.result = FastSyncResult{};
         c.last_run_ok = false;
         c.last_error.clear();
@@ -65,7 +70,9 @@ void FastSyncAnalysisSession::add_config() {
         }
         for (const auto& p : params) c.param_values[p] = "0";
     }
-    c.label = "FastSync " + std::to_string(configs.size() + 1);
+    c.run_method = method;
+    static const char* kTabPrefix[4] = { "FastSync ", "GN_observer ", "BFN_vecK ", "TRS_Riccati " };
+    c.label = kTabPrefix[method] + std::to_string(same + 1);
     configs.push_back(std::move(c));
     active_config_index = (int)configs.size() - 1;
 }
@@ -171,9 +178,32 @@ FastSyncRequest build_fastsync_request(const FastSyncAnalysisSession& s,
     if (ee < 0 || ee > 7) ee = 2;
     req.error_estim   = ee;
     req.fs_error_trs  = parse_d(c.fs_error_trs_text, 1e-12);
+    req.err_var       = (c.err_var >= 0 && c.err_var < req.amountOfX) ? c.err_var : -1;
+
+    // GN_TRS. Старт банка по умолчанию — старт мастера + 1 по каждой переменной:
+    // после transient_time хаотическая траектория банка от мастера независима.
+    req.method       = (c.run_method >= 0 && c.run_method <= 3) ? c.run_method : 0;
+    // У GN_TRS нет оценщиков 3 и 7 (время до порога внутри окна и ρ цикла).
+    if (req.method == 1 && (req.error_estim == 3 || req.error_estim == 7)) req.error_estim = 2;
+    // BFN_vecK и TRS_Riccati: связь по одной наблюдаемой, только unidirectional, без ПИД.
+    if (req.method == 2 || req.method == 3) { req.type_of_synch = 0; req.pid = false; }
+    req.rc_q         = std::fabs(parse_d(c.rc_q_text, 1000.0));
+    req.rc_p0        = std::fabs(parse_d(c.rc_p0_text, 100.0));
+    req.gn_obs       = (c.gn_obs >= 0 && c.gn_obs < req.amountOfX) ? c.gn_obs : 0;
+    req.gn_k         = std::clamp(c.gn_k, 1, 8);
+    req.gn_p         = std::max(2, parse_i(c.gn_p_text, 8));
+    req.gn_iters     = std::max(0, parse_i(c.gn_iters_text, 15));
+    req.gn_bank_time = std::fabs(parse_d(c.gn_bank_time_text, 50.0));
+    req.gn_fd        = std::fabs(parse_d(c.gn_fd_text, 1e-7));
+    req.gn_bank_ic.resize(req.amountOfX);
+    for (int i = 0; i < req.amountOfX; ++i) {
+        auto it = c.gn_bank_ic.find(s.vars[i]);
+        req.gn_bank_ic[i] = (it != c.gn_bank_ic.end() && !it->second.empty())
+                          ? parse_d(it->second, 0.0) : req.ic_master[i] + 1.0;
+    }
 
     // Андерсон: только unidirectional и не для оценщика 7 (движок проверяет то же).
-    req.anderson_m    = (c.anderson && req.type_of_synch == 0 && ee != 7)
+    req.anderson_m    = (c.anderson && req.type_of_synch == 0 && ee != 7 && req.method != 3)
                       ? std::clamp(c.anderson_m, 1, 5) : 0;
     req.anderson_beta = parse_d(c.anderson_beta_text, 1.0);
     req.anderson_tau  = std::fabs(parse_d(c.anderson_tau_text, 1.0));

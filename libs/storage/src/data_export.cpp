@@ -660,6 +660,33 @@ static void write_fastsync_common(std::ofstream& out, const FastSyncSnapshot& s)
     if (s.anderson_m > 0)
         out << "anderson: m = " << s.anderson_m << ", beta = " << s.anderson_beta
             << ", tau = " << s.anderson_tau << "\n";
+    if (s.err_var >= 0) {
+        out << "error over: ";
+        if (s.err_var < (int)s.var_names.size()) out << s.var_names[(size_t)s.err_var];
+        else                                      out << "var " << s.err_var;
+        out << " only\n";
+    }
+    if (s.method == 1) {
+        auto name = [&](int j) {
+            return (j >= 0 && j < (int)s.var_names.size()) ? s.var_names[(size_t)j] : std::to_string(j);
+        };
+        out << "method = GN_observer (Gauss-Newton, start from a model bank)\n";
+        out << "gn: observed = " << name(s.gn_obs) << ", candidates k = " << s.gn_k
+            << ", search points p = " << s.gn_p << ", iterations = " << s.gn_iters
+            << ", bank time = " << s.gn_bank_time << ", fd step = " << s.gn_fd << "\n";
+        out << "gn_bank_ic =";
+        for (size_t j = 0; j < s.gn_bank_ic.size(); ++j) out << ' ' << name((int)j) << '=' << s.gn_bank_ic[j];
+        out << "\n";
+    }
+    if (s.method == 2 || s.method == 3) {
+        const std::string obs = (s.gn_obs >= 0 && s.gn_obs < (int)s.var_names.size())
+                              ? s.var_names[(size_t)s.gn_obs] : std::to_string(s.gn_obs);
+        if (s.method == 2)
+            out << "method = BFN_vecK (error of " << obs << " into every equation, gains k_forward / k_backward)\n";
+        else
+            out << "method = TRS_Riccati (observed " << obs << ", Riccati gain): Q = " << s.rc_q
+                << ", P0 = " << s.rc_p0 << ", r = 1, fd step = " << s.gn_fd << "\n";
+    }
 }
 
 void write_fastsync_config(std::ofstream& out, const FastSyncSnapshot& s)

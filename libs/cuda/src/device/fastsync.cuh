@@ -1,4 +1,12 @@
-﻿__device__ __host__ void calculateDiscreteModelforFastSynchro(numb* X, numb* S1, numb* K, const numb* a, const numb h, const bool directionOfintegration)
+﻿// BFN_vecK: связь одной наблюдаемой переменной вектором K. При g_fsCplObs = o >= 0
+// ошибка одна, e = S1[o] − X[o], и в i-е уравнение идёт K[i]·e (ранг 1).
+// При −1 — прежняя диагональная связь K[i]·(S1[i] − X[i]), бит-в-бит.
+// Пишется перед каждым запуском (engine_fastsync.cpp, set_fs_cpl_obs).
+extern "C" {
+	__device__ int g_fsCplObs = -1;
+}
+
+__device__ __host__ void calculateDiscreteModelforFastSynchro(numb* X, numb* S1, numb* K, const numb* a, const numb h, const bool directionOfintegration)
 {
 	// Generic FastSynchro step. Раньше тело было ЗАХАРДКОЖЕНО под Lorenz CD;
 	// теперь делегируем сам ОДУ-шаг в user's `calculateDiscreteModel` (KRS_BODY
@@ -19,8 +27,19 @@
 	const numb eff_h = directionOfintegration ? h : -h;
 	numb N[AMOUNTOFX];
 
-	for (int i = 0; i < AMOUNTOFX; ++i)
-		N[i] = K[i] * (S1[i] - X[i]);
+#ifdef __CUDA_ARCH__
+	const int cplObs = g_fsCplObs;
+#else
+	const int cplObs = -1;
+#endif
+	if (cplObs >= 0 && cplObs < AMOUNTOFX) {
+		const numb e = S1[cplObs] - X[cplObs];
+		for (int i = 0; i < AMOUNTOFX; ++i)
+			N[i] = K[i] * e;
+	} else {
+		for (int i = 0; i < AMOUNTOFX; ++i)
+			N[i] = K[i] * (S1[i] - X[i]);
+	}
 
 	// FastSync с явным t не поддерживается (движок отказывает раньше); t = 0 — только чтобы
 	// модуль неавтономной системы собирался: cudaLibrary.cu входит в каждый модуль целиком.
@@ -144,6 +163,20 @@ extern "C" {
 	__device__ int  g_fsAaM    = 2;   // глубина истории m, 1..5
 	__device__ numb g_fsAaBeta = 1;   // множитель смешивания β
 	__device__ numb g_fsAaTau  = 1;   // смешивание только при ||G(x) - x|| < τ
+	// Переменная, по которой считается ошибка синхронизации (оценщики 0..6):
+	// -1 — все (евклидова норма по всем переменным), j >= 0 — только |Xm_j − Xs_j|.
+	// Нужна, когда наблюдение не различает решения (z у Лоренца: (x, y, z) и
+	// (−x, −y, z) дают один сигнал). Пишется перед каждым запуском (set_fs_err_var).
+	__device__ int  g_fsErrVar = -1;
+}
+
+// Диапазон переменных для ошибки синхронизации: [lo, hi). При -1 — [0, n), и
+// формулы ошибки совпадают с прежними бит-в-бит.
+__device__ __forceinline__ void fsErrRange(const int n, int& lo, int& hi)
+{
+	const int v = g_fsErrVar;
+	if (v >= 0 && v < n) { lo = v; hi = v + 1; }
+	else                 { lo = 0; hi = n; }
 }
 
 struct FsAnderson {
@@ -598,9 +631,12 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 	//
 	// Считаем здесь: Xm ещё равен старту мастера при обоих type_of_synch —
 	// пред-пасс unidir, прокручивающий Xm вперёд для заливки data, идёт ниже.
+	// Ошибка по всем переменным или по одной (g_fsErrVar, fsErrRange).
+	int fsELo, fsEHi;
+	fsErrRange(amountOfX, fsELo, fsEHi);
 	numb err_start = 0;
 	if (error_estim == 4 || error_estim == 5 || error_estim == 6) {
-		for (int j = 0; j < amountOfX; ++j) {
+		for (int j = fsELo; j < fsEHi; ++j) {
 			numb e = Xm[j] - Xs[j];
 			err_start += e * e;
 		}
@@ -674,27 +710,27 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 
 			if (error_estim == 0) {
 				if (m == iterOfSynchr - 1) {
-					for (int j = 0; j < amountOfX; ++j)
+					for (int j = fsELo; j < fsEHi; ++j)
 						rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				}
 			}
 			else if (error_estim == 1) {
 				if (i == amountOfIterations - 2) {
 					rms_error = 0;
-					for (int j = 0; j < amountOfX; ++j)
+					for (int j = fsELo; j < fsEHi; ++j)
 						rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				}
 			}
 			else if (error_estim == 2) {
 				if (m == iterOfSynchr - 1 && i == amountOfIterations - 2) {
 					rms_error = 0;
-					for (int j = 0; j < amountOfX; ++j)
+					for (int j = fsELo; j < fsEHi; ++j)
 						rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				}
 			}
 			else if (error_estim == 3) {
 				rms_error = 0;
-				for (int j = 0; j < amountOfX; ++j)
+				for (int j = fsELo; j < fsEHi; ++j)
 					rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				rms_error = (sqrt(rms_error));
 				if (rms_error <= FS_error_trs) {
@@ -789,7 +825,7 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 	// тёмно-серым, как и разлетевшиеся.
 	if (error_estim == 4 || error_estim == 5 || error_estim == 6) {
 		numb err_stop = 0;
-		for (int j = 0; j < amountOfX; ++j) {
+		for (int j = fsELo; j < fsEHi; ++j) {
 			numb e = (type_of_synch == 1 ? Xm[j] : x[j]) - Xs[j];
 			err_stop += e * e;
 		}

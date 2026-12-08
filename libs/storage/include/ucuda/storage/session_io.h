@@ -111,6 +111,10 @@ bool session_from_json_order_windows(const std::string& json, std::vector<OrderP
 // (`_last_dft1d_windows.json`), minus the kind/mode_2d/colored_1d fields.
 std::string session_to_json_dft1d_windows(const std::vector<Dft1DPlotWindow>& wins);
 bool session_from_json_dft1d_windows(const std::string& json, std::vector<Dft1DPlotWindow>& wins);
+// Окна графиков Fast Synchro (AppModel::fastsync_plot_windows), `_last_fastsync_windows.json`:
+// формат окон DFT1D плюс "method" (вкладка окна).
+std::string session_to_json_fastsync_windows(const std::vector<FastSyncPlotWindow>& wins);
+bool session_from_json_fastsync_windows(const std::string& json, std::vector<FastSyncPlotWindow>& wins);
 
 // Проекции Phase analysis отдельно от сессии — массив в формате блока "projections".
 // Нужны сохранённым раскладкам окон (layouts/*.layout): по ним недостающая проекция
