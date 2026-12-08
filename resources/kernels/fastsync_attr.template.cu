@@ -17,12 +17,16 @@
 //   TYPE_OF_SYNCH   — 0 (unidir) | 1 (bidir)
 //   ERROR_ESTIM     — 0|1|2 (см. configCUDA.h)
 //   FS_ERROR_TRS    — float literal (порог ошибки)
+//   FS_ANDERSON     — 0|1, собран ли код ускорения Андерсона (m, β, τ — g_fsAa*)
+//   FS_PID          — 0|1, ПИД-связь (Ki, Kd — в буферах K за Kp)
 //   KRS_BODY        — тело calculateDiscreteModel из codegen
 
 #define AMOUNTOFX     {{AMOUNT_OF_X}}
 #define type_of_synch {{TYPE_OF_SYNCH}}
 #define error_estim   {{ERROR_ESTIM}}
 #define FS_error_trs  {{FS_ERROR_TRS}}
+#define FS_anderson   {{FS_ANDERSON}}
+#define FS_pid        {{FS_PID}}
 
 #ifdef __CUDACC_RTC__
 typedef signed char        int8_t;

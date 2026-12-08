@@ -32,6 +32,12 @@ ucuda_runtime(gpu_smoke)
 add_test(NAME gpu_smoke COMMAND gpu_smoke)
 set_tests_properties(gpu_smoke PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(fastsync_anderson_test fastsync_anderson_test.cpp)
+target_link_libraries(fastsync_anderson_test PRIVATE ucuda::cuda ucuda::platform CUDA::cuda_driver)
+ucuda_runtime(fastsync_anderson_test)
+add_test(NAME fastsync_anderson_gpu COMMAND fastsync_anderson_test)
+set_tests_properties(fastsync_anderson_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "gpu")
+
 add_executable(neural_cuba_test neural_cuba_test.cpp)
 target_link_libraries(neural_cuba_test PRIVATE ucuda::cuda ucuda::platform CUDA::cuda_driver)
 ucuda_runtime(neural_cuba_test)

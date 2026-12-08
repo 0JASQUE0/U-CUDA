@@ -1036,6 +1036,19 @@ struct FastSyncRequest {
     int    type_of_synch = 0;
     int    error_estim   = 2;
     double fs_error_trs  = 1e-12;
+    // Ускорение Андерсона для цикла вперёд-назад (тоже #define в NVRTC).
+    // anderson_m — глубина истории 1..5, 0 = выключено. Движок сам выключает его
+    // при bidirectional и при error_estim == 7. anderson_tau — смешивание
+    // включается, только когда ||G(x) - x|| < tau. См. FsAnderson в fastsync.cuh.
+    int    anderson_m    = 0;
+    double anderson_beta = 1.0;
+    double anderson_tau  = 1.0;
+    // ПИД-связь: k_forward / k_backward — это Kp; при pid == true к ним добавляются
+    // Ki (интеграл ошибки за проход) и Kd (производная ошибки по времени прохода).
+    // Пустые векторы — нули. См. calculateDiscreteModelforFastSynchroPID.
+    bool   pid = false;
+    std::vector<double> ki_forward, ki_backward;   // length = amountOfX или пусто
+    std::vector<double> kd_forward, kd_backward;
 
     // CSV вывод — пустая строка отключает запись.
     std::string csv_output_path;

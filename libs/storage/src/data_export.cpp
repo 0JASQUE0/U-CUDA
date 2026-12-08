@@ -644,6 +644,12 @@ static void write_fastsync_common(std::ofstream& out, const FastSyncSnapshot& s)
         out << "benettin: eps = " << s.ic_eps << ", warmup cycles = " << s.gs_warmup << "\n";
     dump_vec("k_forward", s.k_forward);
     dump_vec("k_backward", s.k_backward);
+    if (s.pid) {
+        dump_vec("ki_forward", s.ki_forward);
+        dump_vec("ki_backward", s.ki_backward);
+        dump_vec("kd_forward", s.kd_forward);
+        dump_vec("kd_backward", s.kd_backward);
+    }
     out << "h = " << s.h << "\n";
     out << "iter_of_synchr = " << s.iter_of_synchr << "\n";
     out << "decimator = " << s.preScaller << "\n";
@@ -651,6 +657,9 @@ static void write_fastsync_common(std::ofstream& out, const FastSyncSnapshot& s)
     out << "type_of_synch = " << type_of_synch_name(s.type_of_synch)
         << ", error_estim = " << error_estim_name(s.error_estim)
         << ", fs_error_trs = " << s.fs_error_trs << "\n";
+    if (s.anderson_m > 0)
+        out << "anderson: m = " << s.anderson_m << ", beta = " << s.anderson_beta
+            << ", tau = " << s.anderson_tau << "\n";
 }
 
 void write_fastsync_config(std::ofstream& out, const FastSyncSnapshot& s)

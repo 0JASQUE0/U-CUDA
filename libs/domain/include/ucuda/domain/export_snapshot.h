@@ -241,6 +241,14 @@ struct FastSyncSnapshot {
     unsigned long long ic_seed          = 0;
     // error_estim == 7: отброшенные циклы Беннеттина.
     int                gs_warmup        = 0;
+    // Ускорение Андерсона в том виде, в каком реально считалось (0 — выключено).
+    int                anderson_m       = 0;
+    double             anderson_beta    = 1.0;
+    double             anderson_tau     = 1.0;
+    // ПИД-связь: k_forward/k_backward выше — Kp.
+    bool                pid = false;
+    std::vector<double> ki_forward, ki_backward;
+    std::vector<double> kd_forward, kd_backward;
 };
 
 

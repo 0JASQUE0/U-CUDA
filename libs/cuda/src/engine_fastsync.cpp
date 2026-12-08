@@ -1,6 +1,23 @@
 ﻿#include "engine_impl.h"
 using namespace ucuda::cuda_detail;
 
+namespace {
+// m, β, τ ускорения Андерсона — __device__-переменные g_fsAa* модуля (fastsync.cuh),
+// а не #define: их смена не пересобирает модуль. Пишутся перед каждым запуском.
+bool set_fs_anderson_params(CUmodule mod, int m, double beta, double tau, std::string& err) {
+    auto put = [&](const char* name, const void* v, size_t n) {
+        CUdeviceptr p = 0; size_t sz = 0;
+        CUresult r = cuModuleGetGlobal(&p, &sz, mod, name);
+        if (r != CUDA_SUCCESS || sz != n) { err = std::string("FastSync Anderson: no device variable ") + name; return false; }
+        r = cuMemcpyHtoD(p, v, n);
+        if (r != CUDA_SUCCESS) { err = std::string("FastSync Anderson: write ") + name + " failed"; return false; }
+        return true;
+    };
+    const numb b = (numb)beta, t = (numb)tau;
+    return put("g_fsAaM", &m, sizeof(int)) && put("g_fsAaBeta", &b, sizeof(numb)) && put("g_fsAaTau", &t, sizeof(numb));
+}
+}
+
 FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) {
         FastSyncResult res;
         res.mode = req.mode;
@@ -51,6 +68,36 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
         res.snapshot.gs_warmup        = req.gs_warmup;
         res.snapshot.var_names      = req.var_names;
 
+        // Ускорение Андерсона работает только в unidirectional и не трогает
+        // оценщик 7 (тот считает ρ, а не сходимость). В остальных случаях — выкл.
+        const int anderson_m = (req.anderson_m > 0 && req.type_of_synch == 0 && req.error_estim != 7)
+                             ? std::min(req.anderson_m, 5) : 0;
+        res.snapshot.anderson_m    = anderson_m;
+        res.snapshot.anderson_beta = req.anderson_beta;
+        res.snapshot.anderson_tau  = req.anderson_tau;
+
+        // ПИД-связь: буферы K ядра — [Kp | Ki | Kd]; без ПИД — только Kp, как раньше.
+        auto gain_or_zero = [&](const std::vector<double>& v, const char* name, std::string& e) {
+            if (v.empty()) return std::vector<double>((size_t)req.amountOfX, 0.0);
+            if ((int)v.size() != req.amountOfX) e = std::string(name) + ".size() != amountOfX";
+            return v;
+        };
+        std::string pid_err;
+        const std::vector<double> kiF = gain_or_zero(req.ki_forward,  "ki_forward",  pid_err);
+        const std::vector<double> kiB = gain_or_zero(req.ki_backward, "ki_backward", pid_err);
+        const std::vector<double> kdF = gain_or_zero(req.kd_forward,  "kd_forward",  pid_err);
+        const std::vector<double> kdB = gain_or_zero(req.kd_backward, "kd_backward", pid_err);
+        if (req.pid && !pid_err.empty()) return fail(pid_err);
+        std::vector<double> kF_all = req.k_forward, kB_all = req.k_backward;
+        if (req.pid) {
+            kF_all.insert(kF_all.end(), kiF.begin(), kiF.end()); kF_all.insert(kF_all.end(), kdF.begin(), kdF.end());
+            kB_all.insert(kB_all.end(), kiB.begin(), kiB.end()); kB_all.insert(kB_all.end(), kdB.begin(), kdB.end());
+        }
+        const size_t k_bytes = kF_all.size() * sizeof(numb);
+        res.snapshot.pid         = req.pid;
+        res.snapshot.ki_forward  = kiF; res.snapshot.ki_backward = kiB;
+        res.snapshot.kd_forward  = kdF; res.snapshot.kd_backward = kdB;
+
         std::string err;
         if (!ensure_init(err)) return fail(err);
         cuCtxSetCurrent(context);
@@ -77,7 +124,10 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             };
             if (!compile_fs_module(src_template_fs_attr, ":fs_attr", req.amountOfX, req.krs_body,
                                    req.type_of_synch, req.error_estim, req.fs_error_trs,
+                                   anderson_m > 0, req.pid,
                                    exprs, pool_fs_attr, cached_fs_attr, err)) return fail(err);
+            if (anderson_m > 0 && !set_fs_anderson_params(cached_fs_attr.module, anderson_m,
+                                                          req.anderson_beta, req.anderson_tau, err)) return fail(err);
 
             const int amountOfNTPoints      = (int)(req.window / req.h);
             const int amountOfCTPoints      = (int)(req.t_max / req.h);
@@ -113,8 +163,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             FS_CHECK(cudaMalloc((void**)&d_Xs,         amountOfIC_int * sizeof(numb)), "cudaMalloc d_Xs");
             FS_CHECK(cudaMalloc((void**)&d_X0,         amountOfIC_int * sizeof(numb)), "cudaMalloc d_X0");
             FS_CHECK(cudaMalloc((void**)&d_values,     amountOfValues_int * sizeof(numb)), "cudaMalloc d_values");
-            FS_CHECK(cudaMalloc((void**)&d_kF,         amountOfIC_int * sizeof(numb)), "cudaMalloc d_kF");
-            FS_CHECK(cudaMalloc((void**)&d_kB,         amountOfIC_int * sizeof(numb)), "cudaMalloc d_kB");
+            FS_CHECK(cudaMalloc((void**)&d_kF,         k_bytes), "cudaMalloc d_kF");
+            FS_CHECK(cudaMalloc((void**)&d_kB,         k_bytes), "cudaMalloc d_kB");
             if (!sig.alloc(err)) goto FS0_FAIL;
             // Бар делится между двумя фазами по их доле работы. Заполнение
             // окна идёт в один поток и стоит skip + pts шагов; проходы вперёд-назад
@@ -133,8 +183,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             FS_CHECK(cudaMemcpy(d_X0,     to_numb(req.ic_master).data(),  amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy X0");
             FS_CHECK(cudaMemcpy(d_Xs,     to_numb(req.ic_slave).data(),   amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy Xs");
             FS_CHECK(cudaMemcpy(d_values, to_numb(req.values).data(),     amountOfValues_int * sizeof(numb), cudaMemcpyHostToDevice), "memcpy values");
-            FS_CHECK(cudaMemcpy(d_kF,     to_numb(req.k_forward).data(),  amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy kF");
-            FS_CHECK(cudaMemcpy(d_kB,     to_numb(req.k_backward).data(), amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy kB");
+            FS_CHECK(cudaMemcpy(d_kF,     to_numb(kF_all).data(),         k_bytes,                           cudaMemcpyHostToDevice), "memcpy kF");
+            FS_CHECK(cudaMemcpy(d_kB,     to_numb(kB_all).data(),         k_bytes,                           cudaMemcpyHostToDevice), "memcpy kB");
 
             // Шаг 1: fillFSMasterTrajectory — single-thread, заливает d_timeDomain
             // полным X[] на каждом шаге (через FS device function с K=0).
@@ -288,7 +338,10 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             std::vector<const char*> exprs = { "calculateDiscreteModelICCforFastSynchro" };
             if (!compile_fs_module(src_template_fs_grid, ":fs_grid", req.amountOfX, req.krs_body,
                                    req.type_of_synch, req.error_estim, req.fs_error_trs,
+                                   anderson_m > 0, req.pid,
                                    exprs, pool_fs_grid, cached_fs_grid, err)) return fail(err);
+            if (anderson_m > 0 && !set_fs_anderson_params(cached_fs_grid.module, anderson_m,
+                                                          req.anderson_beta, req.anderson_tau, err)) return fail(err);
 
             // Non-const: их адреса попадают в void*[] для cuLaunchKernel.
             int amountOfPointsInBlock = (int)(req.window / req.h / req.pre_scaller);
@@ -343,8 +396,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             FS_GCHECK(cudaMalloc((void**)&d_ic_m,    amountOfIC_int * sizeof(numb)),     "cudaMalloc d_ic_m");
             FS_GCHECK(cudaMalloc((void**)&d_ic_s,    amountOfIC_int * sizeof(numb)),     "cudaMalloc d_ic_s");
             FS_GCHECK(cudaMalloc((void**)&d_values,  amountOfValues_int * sizeof(numb)), "cudaMalloc d_values");
-            FS_GCHECK(cudaMalloc((void**)&d_kF,      amountOfIC_int * sizeof(numb)),     "cudaMalloc d_kF");
-            FS_GCHECK(cudaMalloc((void**)&d_kB,      amountOfIC_int * sizeof(numb)),     "cudaMalloc d_kB");
+            FS_GCHECK(cudaMalloc((void**)&d_kF,      k_bytes),                           "cudaMalloc d_kF");
+            FS_GCHECK(cudaMalloc((void**)&d_kB,      k_bytes),                           "cudaMalloc d_kB");
             FS_GCHECK(cudaMalloc((void**)&d_helpful, nPtsLimiter * sizeof(int)),           "cudaMalloc d_helpful");
             FS_GCHECK(cudaMalloc((void**)&d_fs_err,  total_cells * sizeof(numb)),         "cudaMalloc d_fs_err");
             // Тики ставит цикл заполнения окна мастера — это amountOfPointsInBlock
@@ -366,8 +419,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 FS_GCHECK(cudaMemcpy(d_ic_m,   to_numb(req.ic_master).data(),  amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy ic_m");
                 FS_GCHECK(cudaMemcpy(d_ic_s,   to_numb(req.ic_slave).data(),   amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy ic_s");
                 FS_GCHECK(cudaMemcpy(d_values, to_numb(req.values).data(),     amountOfValues_int * sizeof(numb), cudaMemcpyHostToDevice), "memcpy values");
-                FS_GCHECK(cudaMemcpy(d_kF,     to_numb(req.k_forward).data(),  amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy kF");
-                FS_GCHECK(cudaMemcpy(d_kB,     to_numb(req.k_backward).data(), amountOfIC_int * sizeof(numb),     cudaMemcpyHostToDevice), "memcpy kB");
+                FS_GCHECK(cudaMemcpy(d_kF,     to_numb(kF_all).data(),         k_bytes,                           cudaMemcpyHostToDevice), "memcpy kF");
+                FS_GCHECK(cudaMemcpy(d_kB,     to_numb(kB_all).data(),         k_bytes,                           cudaMemcpyHostToDevice), "memcpy kB");
             }
 
             // Transient выполняется внутри grid-ядра, per-cell и своим временем для каждой системы

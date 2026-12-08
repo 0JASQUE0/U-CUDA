@@ -30,6 +30,70 @@
 		X[i] += h * N[i];
 }
 
+// ---------------------------------------------------------------------------
+// ПИД-связь (FS_pid != 0). Обычная связь — П-регулятор: N = K e, e = S1 - X.
+// С ПИД: N = Kp e + Ki ∫e dτ + Kd de/dτ. Время τ идёт по направлению прохода
+// (шаг |h|), поэтому И и Д, как и П, тянут слейв к мастеру в обоих проходах.
+// Интеграл и прошлая ошибка обнуляются в начале КАЖДОГО прохода (fsPidReset):
+// тогда цикл вперёд-назад остаётся отображением одного Xs(t0), и неподвижная
+// точка, оценщики 4..7 и ускорение Андерсона работают без изменений.
+// Дискретная Д-составляющая даёт поправку Kd (e_n - e_{n-1}); при Kd >= 1 она
+// перерегулирует шаг (корень -Kd характеристического уравнения), поэтому Kd < 1.
+// Коэффициенты лежат в том же буфере K: [Kp | Ki | Kd] по AMOUNTOFX, — их смена
+// не пересобирает модуль; пересборку вызывает только сам флаг FS_pid.
+// ---------------------------------------------------------------------------
+#define FS_PID_ON (FS_pid != 0)
+#define FS_KLEN   (FS_pid != 0 ? 3 * AMOUNTOFX : AMOUNTOFX)
+
+struct FsPid {
+	numb I[AMOUNTOFX];       // ∫ e dτ с начала прохода
+	numb ePrev[AMOUNTOFX];   // ошибка на прошлом шаге прохода
+	int  first;              // первый шаг прохода: de/dτ = 0
+};
+
+__device__ __host__ __forceinline__ void fsPidReset(FsPid& p)
+{
+	for (int i = 0; i < AMOUNTOFX; ++i) { p.I[i] = 0; p.ePrev[i] = 0; }
+	p.first = 1;
+}
+
+__device__ __host__ void calculateDiscreteModelforFastSynchroPID(numb* X, const numb* S1, const numb* K,
+	const numb* a, const numb h, const bool directionOfintegration, FsPid& p)
+{
+	const numb eff_h = directionOfintegration ? h : -h;
+	numb N[AMOUNTOFX];
+	for (int i = 0; i < AMOUNTOFX; ++i) {
+		const numb e = S1[i] - X[i];
+		p.I[i] += h * e;
+		const numb de = p.first ? (numb)0 : (e - p.ePrev[i]) / h;
+		p.ePrev[i] = e;
+		N[i] = K[i] * e + K[AMOUNTOFX + i] * p.I[i] + K[2 * AMOUNTOFX + i] * de;
+	}
+	p.first = 0;
+	calculateDiscreteModel(X, UCUDA_TA((numb)0) a, eff_h);
+	for (int i = 0; i < AMOUNTOFX; ++i)
+		X[i] += h * N[i];
+}
+
+// Шаг слейва (или мастера при bidir) с той связью, что собрана в модуль.
+// Без FS_pid — ровно прежний вызов, код и результат прежние бит-в-бит.
+__device__ __host__ __forceinline__ void fsCouple(numb* X, numb* S1, numb* K, const numb* a,
+	const numb h, const bool directionOfintegration, FsPid& p)
+{
+	if (FS_PID_ON) calculateDiscreteModelforFastSynchroPID(X, S1, K, a, h, directionOfintegration, p);
+	else           calculateDiscreteModelforFastSynchro(X, S1, K, a, h, directionOfintegration);
+}
+
+// Коэффициенты прохода в локальный буфер: Kp, а с ПИД ещё Ki и Kd.
+__device__ __forceinline__ void fsLoadGains(numb* K_local, const numb* K, const int amountOfX)
+{
+	for (int j = 0; j < amountOfX; j++)
+		K_local[j] = K[j];
+	if (FS_PID_ON)
+		for (int j = AMOUNTOFX; j < 3 * AMOUNTOFX; j++)
+			K_local[j] = K[j];
+}
+
 // Детектор разлёта для FastSynchro On Grid
 // Соглашение то же, что в loopCalculateDiscreteModel: maxValue == 0 означает
 // "пользователь не выставил ограничение", nan/inf ловятся всегда. В отличие от
@@ -53,6 +117,150 @@ __device__ __forceinline__ bool fsStateDiverged(const numb* X, const int amountO
 __device__ __forceinline__ numb fsDivergedError()
 {
 	return (numb)nan("");
+}
+
+// ---------------------------------------------------------------------------
+// Ускорение Андерсона (тип II, Walker–Ni) для цикла вперёд-назад.
+//
+// Один цикл (прямой + обратный проход) — отображение G: x = Xs(t0) -> Xs(t0).
+// Обычный FS: x_{k+1} = G(x_k). С ускорением: f_k = G(x_k) - x_k, история
+// ΔX, ΔF последних m шагов, γ = argmin ||f_k - ΔF γ|| и
+//     x_{k+1} = x_k - ΔX γ + β (f_k - ΔF γ).
+// Защита (без неё разлетается до трети окон на Лоренце, прототип 2026-12-08):
+//   • смешивание только при ||f_k|| < τ;
+//   • рост невязки сбрасывает историю;
+//   • если цикл из смешанной точки разошёлся, слейв возвращается к последнему
+//     обычному образу G(x_{k-1}), история сбрасывается.
+// Только unidirectional: при bidir у G нет изолированной неподвижной точки.
+// ---------------------------------------------------------------------------
+#define FS_AA_ON (FS_anderson != 0 && type_of_synch == 0)
+// Массивы истории — под наибольшую глубину; рабочая глубина aa.M ≤ FS_AA_M.
+#define FS_AA_M  (FS_anderson != 0 ? 5 : 1)
+
+// Параметры ускорения — не #define, чтобы их смена не пересобирала модуль.
+// Движок пишет их через cuModuleGetGlobal перед каждым запуском (engine_fastsync.cpp).
+// extern "C" — имя без манглинга, его и ищет хост.
+extern "C" {
+	__device__ int  g_fsAaM    = 2;   // глубина истории m, 1..5
+	__device__ numb g_fsAaBeta = 1;   // множитель смешивания β
+	__device__ numb g_fsAaTau  = 1;   // смешивание только при ||G(x) - x|| < τ
+}
+
+struct FsAnderson {
+	numb dX[FS_AA_M][AMOUNTOFX];   // столбцы истории, старый — 0, новый — nh-1
+	numb dF[FS_AA_M][AMOUNTOFX];
+	numb x0[AMOUNTOFX];            // x_k — начало текущего цикла
+	numb xPrev[AMOUNTOFX];
+	numb fPrev[AMOUNTOFX];
+	numb gSafe[AMOUNTOFX];         // последний обычный образ, куда откатываемся
+	numb fnPrev;
+	numb beta, tau;                // копии g_fsAaBeta / g_fsAaTau на поток
+	int  M;                        // рабочая глубина, 1..FS_AA_M
+	int  nh;                       // число годных столбцов истории
+	bool hasPrev;
+	bool wasMixed;                 // x_k получен смешиванием, а не G
+};
+
+__device__ __forceinline__ void fsAaInit(FsAnderson& aa)
+{
+	aa.nh = 0; aa.hasPrev = false; aa.wasMixed = false;
+	aa.fnPrev = (numb)1e300;   // «бесконечность» и в double, и в float
+	int M = g_fsAaM;
+	aa.M = M < 1 ? 1 : (M > FS_AA_M ? FS_AA_M : M);
+	aa.beta = g_fsAaBeta;
+	aa.tau  = g_fsAaTau;
+}
+
+__device__ __forceinline__ void fsAaBeginCycle(FsAnderson& aa, const numb* Xs, const int amountOfX)
+{
+	for (int j = 0; j < amountOfX; ++j) aa.x0[j] = Xs[j];
+}
+
+// Xs на входе — G(x_k), на выходе — x_{k+1}. lastCycle: после последнего цикла
+// ничего не делаем, чтобы оценщики 4..6 видели честный образ G, а разлёт
+// последнего цикла остался разлётом.
+__device__ void fsAaEndCycle(FsAnderson& aa, numb* Xs, const int amountOfX,
+	const numb maxValue, const bool lastCycle)
+{
+	// Последний цикл уже измерен оценщиками: его разлёт откатом не скрываем.
+	if (lastCycle) return;
+	if (fsStateDiverged(Xs, amountOfX, maxValue)) {
+		if (aa.wasMixed) {             // виновато смешивание — откат
+			for (int j = 0; j < amountOfX; ++j) Xs[j] = aa.gSafe[j];
+			aa.nh = 0; aa.hasPrev = false; aa.wasMixed = false;
+			aa.fnPrev = (numb)1e300;
+		}
+		return;                        // обычный шаг разошёлся — как без ускорения
+	}
+
+	numb f[AMOUNTOFX];
+	numb fn = 0;
+	for (int j = 0; j < amountOfX; ++j) { f[j] = Xs[j] - aa.x0[j]; fn += f[j] * f[j]; }
+	fn = sqrt(fn);
+
+	if (aa.hasPrev) {
+		int c = aa.nh;
+		if (c == aa.M) {               // история полна — сдвиг влево
+			for (int q = 0; q < aa.M - 1; ++q)
+				for (int j = 0; j < amountOfX; ++j) { aa.dX[q][j] = aa.dX[q + 1][j]; aa.dF[q][j] = aa.dF[q + 1][j]; }
+			c = aa.M - 1;
+		}
+		for (int j = 0; j < amountOfX; ++j) {
+			aa.dX[c][j] = aa.x0[j] - aa.xPrev[j];
+			aa.dF[c][j] = f[j] - aa.fPrev[j];
+		}
+		aa.nh = c + 1;
+	}
+	if (fn > aa.fnPrev) aa.nh = 0;
+	for (int j = 0; j < amountOfX; ++j) { aa.xPrev[j] = aa.x0[j]; aa.fPrev[j] = f[j]; aa.gSafe[j] = Xs[j]; }
+	aa.hasPrev = true;
+	aa.fnPrev = fn;
+	aa.wasMixed = false;
+
+	const int n = aa.nh;
+	if (n == 0 || !(fn < aa.tau)) return;   // обычный шаг: Xs = G(x_k)
+
+	// Нормальные уравнения (ΔFᵀΔF + λI) γ = ΔFᵀ f, λ = 1e-10·tr — n ≤ 5, Гаусс с выбором.
+	numb A[FS_AA_M][FS_AA_M + 1];
+	numb tr = 0;
+	for (int p = 0; p < n; ++p) {
+		for (int q = 0; q < n; ++q) {
+			numb s = 0;
+			for (int j = 0; j < amountOfX; ++j) s += aa.dF[p][j] * aa.dF[q][j];
+			A[p][q] = s;
+		}
+		numb s = 0;
+		for (int j = 0; j < amountOfX; ++j) s += aa.dF[p][j] * f[j];
+		A[p][n] = s;
+		tr += A[p][p];
+	}
+	const numb lam = (numb)1e-10 * tr + (numb)1e-300;
+	for (int p = 0; p < n; ++p) A[p][p] += lam;
+	for (int p = 0; p < n; ++p) {
+		int piv = p;
+		for (int r = p + 1; r < n; ++r) if (fabs(A[r][p]) > fabs(A[piv][p])) piv = r;
+		if (piv != p) for (int q = p; q <= n; ++q) { numb t = A[p][q]; A[p][q] = A[piv][q]; A[piv][q] = t; }
+		for (int r = p + 1; r < n; ++r) {
+			const numb k = A[r][p] / A[p][p];
+			for (int q = p; q <= n; ++q) A[r][q] -= k * A[p][q];
+		}
+	}
+	numb gam[FS_AA_M];
+	for (int p = n - 1; p >= 0; --p) {
+		numb s = A[p][n];
+		for (int q = p + 1; q < n; ++q) s -= A[p][q] * gam[q];
+		gam[p] = s / A[p][p];
+	}
+
+	numb xn[AMOUNTOFX];
+	for (int j = 0; j < amountOfX; ++j) {
+		numb dx = 0, df = 0;
+		for (int p = 0; p < n; ++p) { dx += aa.dX[p][j] * gam[p]; df += aa.dF[p][j] * gam[p]; }
+		xn[j] = aa.x0[j] - dx + aa.beta * (f[j] - df);
+		if (!isfinite(xn[j])) return;  // плохая задача МНК — остаёмся на G(x_k)
+	}
+	for (int j = 0; j < amountOfX; ++j) Xs[j] = xn[j];
+	aa.wasMixed = true;
 }
 
 // splitmix64 — детерминированный хэш-ГПСЧ для рандомных НУ второй системы
@@ -363,7 +571,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 	numb Xs[AMOUNTOFX];
 	numb X_prev[AMOUNTOFX];
 	numb arrayZeros[AMOUNTOFX];
-	numb K_local[AMOUNTOFX];
+	numb K_local[FS_KLEN];
+	FsPid pidS, pidM;        // состояние ПИД слейва и (при bidir) мастера
 
 	numb rms_error = 0;
 
@@ -443,10 +652,15 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 			amountOfX, maxValue, iterOfSynchr, kForward, kBackward, icEps, gsWarmup);
 	}
 
+	FsAnderson aa;
+	if (FS_AA_ON) fsAaInit(aa);
+
 	for (int m = 0; m < iterOfSynchr; ++m) {
 
-		for (int j = 0; j < amountOfX; j++)
-			K_local[j] = kForward[j];
+		if (FS_AA_ON) fsAaBeginCycle(aa, Xs, amountOfX);
+
+		fsLoadGains(K_local, kForward, amountOfX);
+		if (FS_PID_ON) { fsPidReset(pidS); fsPidReset(pidM); }
 
 		// Глобальный цикл, который производит вычисления заданные amountOfIterations раз
 		for (int i = 0; i < amountOfIterations - 1; ++i) {
@@ -495,16 +709,18 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 				}
 			}
 
-			calculateDiscreteModelforFastSynchro(Xs, Xm, K_local, values, h, 1);
+			fsCouple(Xs, Xm, K_local, values, h, 1, pidS);
 
 			if (type_of_synch == 1) { // bidirectional sycnhro
-				calculateDiscreteModelforFastSynchro(Xm, X_prev, K_local, values, h, 1);
+				fsCouple(Xm, X_prev, K_local, values, h, 1, pidM);
 			}
 
 			// При type_of_synch == 0 Xm берётся из уже проверенного data —
 			// достаточно смотреть на slave; при bidir разлететься может и master.
-			if (fsStateDiverged(Xs, amountOfX, maxValue) ||
+			// Цикл из точки Андерсона не обрывается: откат сделает fsAaEndCycle.
+			if ((fsStateDiverged(Xs, amountOfX, maxValue) ||
 				(type_of_synch == 1 && fsStateDiverged(Xm, amountOfX, maxValue)))
+				&& !(FS_AA_ON && aa.wasMixed))
 				return fsDivergedError();
 
 		}
@@ -524,8 +740,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 				rms_error = 0;
 		}
 
-		for (int j = 0; j < amountOfX; ++j)
-			K_local[j] = kBackward[j];
+		fsLoadGains(K_local, kBackward, amountOfX);
+		if (FS_PID_ON) { fsPidReset(pidS); fsPidReset(pidM); }
 
 		for (int i = amountOfIterations - 1; i > 0; --i)
 		{
@@ -540,14 +756,22 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro_2(
 				}
 			}
 
-			calculateDiscreteModelforFastSynchro(Xs, Xm, K_local, values, h, 0);
+			fsCouple(Xs, Xm, K_local, values, h, 0, pidS);
 
 			if (type_of_synch == 1) { // bidirectional sycnhro
-				calculateDiscreteModelforFastSynchro(Xm, X_prev, K_local, values, h, 0);
+				fsCouple(Xm, X_prev, K_local, values, h, 0, pidM);
 			}
 
-			if (fsStateDiverged(Xs, amountOfX, maxValue) ||
+			if ((fsStateDiverged(Xs, amountOfX, maxValue) ||
 				(type_of_synch == 1 && fsStateDiverged(Xm, amountOfX, maxValue)))
+				&& !(FS_AA_ON && aa.wasMixed))
+				return fsDivergedError();
+		}
+
+		// Xs = G(x_k) -> x_{k+1}: смешивание Андерсона или откат после разлёта.
+		if (FS_AA_ON) {
+			fsAaEndCycle(aa, Xs, amountOfX, maxValue, m == iterOfSynchr - 1);
+			if (fsStateDiverged(Xs, amountOfX, maxValue))
 				return fsDivergedError();
 		}
 	}

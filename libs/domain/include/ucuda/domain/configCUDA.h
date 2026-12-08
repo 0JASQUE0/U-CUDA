@@ -110,6 +110,22 @@ constexpr int error_estim = 2;
 #ifndef FS_error_trs
 constexpr numb FS_error_trs = 1e-12;
 #endif
+// Ускорение Андерсона для цикла вперёд-назад (только unidirectional, оценщики 0..6).
+// Цикл — отображение G: Xs(t0) -> Xs(t0), мастер — его неподвижная точка; обычный FS —
+// итерация x <- G(x). Андерсон смешивает последние m значений G по малой задаче
+// наименьших квадратов. Здесь только флаг: 0 = выключено (прежнее поведение
+// бит-в-бит), 1 = код ускорения собран. Глубина m, множитель β и порог τ — не
+// #define, а __device__-переменные g_fsAa* (fastsync.cuh): движок пишет их перед
+// запуском, и смена этих чисел не пересобирает модуль.
+#ifndef FS_anderson
+constexpr int FS_anderson = 0;
+#endif
+// ПИД-связь слейва с мастером (fastsync.cuh, calculateDiscreteModelforFastSynchroPID):
+// 0 = обычная П-связь (прежнее поведение бит-в-бит), 1 = собран код И и Д.
+// Ki и Kd лежат в буферах K за Kp: [Kp | Ki | Kd], их смена модуль не пересобирает.
+#ifndef FS_pid
+constexpr int FS_pid = 0;
+#endif
 
 // CALCULATE ADDITIONALLY MEAN AND MEDIAN FREQUENCY?
 // 1 -- yes; 
