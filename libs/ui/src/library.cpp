@@ -495,6 +495,7 @@ void apply_system_switch(AppModel& model, SystemLibrary& lib,
             model.start_fastsync_analysis();
             std::string jf = lib.load_session(model.loaded_name, "_last_fastsync");
             apply_session_json(model, jf, model.fastsync_session, session_from_json_fastsync, "_last_fastsync");
+            model.load_or_init_fastsync_plot_windows(lib.load_session(model.loaded_name, "_last_fastsync_windows"));
             break;
         }
         case AppModel::AppMode::Custom: {

@@ -142,6 +142,49 @@ void AppModel::remove_dft1d_plot_window(int pos) {
     dft1d_plot_windows_dirty = true;
 }
 
+void AppModel::add_fastsync_plot_window(int method, std::vector<int> initial_members) {
+    FastSyncPlotWindow w;
+    w.method = (method >= 0 && method <= 3) ? method : 0;
+    w.members = std::move(initial_members);
+    if (w.members.size() > 1) w.members.resize(1);   // траектория/карта одного конфига
+    w.id = next_fastsync_plot_window_id++;
+    w.label = "Plot " + std::to_string(w.id);
+    w.label_is_manual = false;   // «вкладка: подвкладка», пересчитывается в UI
+    fastsync_plot_windows.push_back(std::move(w));
+    fastsync_plot_windows_dirty = true;
+}
+
+void AppModel::remove_fastsync_plot_window(int pos) {
+    if (pos < 0 || pos >= (int)fastsync_plot_windows.size()) return;
+    fastsync_plot_windows.erase(fastsync_plot_windows.begin() + pos);
+    fastsync_plot_windows_dirty = true;
+}
+
+void AppModel::load_or_init_fastsync_plot_windows(const std::string& json) {
+    auto method_of = [this](int ci) {
+        const int rm = fastsync_session.configs[(size_t)ci].run_method;
+        return (rm >= 0 && rm <= 3) ? rm : 0;
+    };
+    const int n = (int)fastsync_session.configs.size();
+    if (!json.empty() && session_from_json_fastsync_windows(json, fastsync_plot_windows)) {
+        // Член окна обязан существовать и принадлежать вкладке окна.
+        for (auto& w : fastsync_plot_windows) {
+            if (w.method < 0 || w.method > 3) w.method = 0;
+            if (w.members.size() > 1) w.members.resize(1);
+            if (!w.members.empty() && (w.members[0] < 0 || w.members[0] >= n || method_of(w.members[0]) != w.method))
+                w.members.clear();
+        }
+        int max_id = 0;
+        for (const auto& w : fastsync_plot_windows) max_id = std::max(max_id, w.id);
+        if (max_id >= next_fastsync_plot_window_id) next_fastsync_plot_window_id = max_id + 1;
+        return;
+    }
+    fastsync_plot_windows.clear();
+    for (int m = 0; m <= 3; ++m)
+        for (int ci = 0; ci < n; ++ci)
+            if (method_of(ci) == m) { add_fastsync_plot_window(m, { ci }); break; }
+}
+
 void AppModel::load_or_init_dft1d_plot_windows(const std::string& json) {
     if (!json.empty()) {
         session_from_json_dft1d_windows(json, dft1d_plot_windows);

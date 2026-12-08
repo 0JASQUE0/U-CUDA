@@ -4,17 +4,43 @@ using namespace ucuda::cuda_detail;
 namespace {
 // m, β, τ ускорения Андерсона — __device__-переменные g_fsAa* модуля (fastsync.cuh),
 // а не #define: их смена не пересобирает модуль. Пишутся перед каждым запуском.
+bool put_fs_global(CUmodule mod, const char* name, const void* v, size_t n, std::string& err) {
+    CUdeviceptr p = 0; size_t sz = 0;
+    CUresult r = cuModuleGetGlobal(&p, &sz, mod, name);
+    if (r != CUDA_SUCCESS || sz != n) { err = std::string("FastSync: no device variable ") + name; return false; }
+    r = cuMemcpyHtoD(p, v, n);
+    if (r != CUDA_SUCCESS) { err = std::string("FastSync: write ") + name + " failed"; return false; }
+    return true;
+}
+
 bool set_fs_anderson_params(CUmodule mod, int m, double beta, double tau, std::string& err) {
-    auto put = [&](const char* name, const void* v, size_t n) {
-        CUdeviceptr p = 0; size_t sz = 0;
-        CUresult r = cuModuleGetGlobal(&p, &sz, mod, name);
-        if (r != CUDA_SUCCESS || sz != n) { err = std::string("FastSync Anderson: no device variable ") + name; return false; }
-        r = cuMemcpyHtoD(p, v, n);
-        if (r != CUDA_SUCCESS) { err = std::string("FastSync Anderson: write ") + name + " failed"; return false; }
-        return true;
-    };
     const numb b = (numb)beta, t = (numb)tau;
-    return put("g_fsAaM", &m, sizeof(int)) && put("g_fsAaBeta", &b, sizeof(numb)) && put("g_fsAaTau", &t, sizeof(numb));
+    return put_fs_global(mod, "g_fsAaM", &m, sizeof(int), err)
+        && put_fs_global(mod, "g_fsAaBeta", &b, sizeof(numb), err)
+        && put_fs_global(mod, "g_fsAaTau", &t, sizeof(numb), err);
+}
+
+// Переменная ошибки синхронизации (g_fsErrVar, fastsync.cuh). Модуль кэшируется,
+// поэтому пишем перед КАЖДЫМ запуском, и -1 тоже: иначе остался бы выбор
+// прошлого расчёта.
+// Ядра без g_fsErrVar (kernels\ старше этого поля) всегда считают по всем
+// переменным: для -1 это не ошибка.
+bool set_fs_err_var(CUmodule mod, int v, std::string& err) {
+    if (v < 0) {
+        CUdeviceptr p = 0; size_t sz = 0;
+        if (cuModuleGetGlobal(&p, &sz, mod, "g_fsErrVar") != CUDA_SUCCESS) return true;
+    }
+    return put_fs_global(mod, "g_fsErrVar", &v, sizeof(int), err);
+}
+
+// Наблюдаемая переменная связи BFN_vecK (g_fsCplObs, fastsync.cuh); −1 — прежняя
+// диагональная связь. Тоже пишется перед КАЖДЫМ запуском: модуль общий с PID_TRS.
+bool set_fs_cpl_obs(CUmodule mod, int v, std::string& err) {
+    if (v < 0) {
+        CUdeviceptr p = 0; size_t sz = 0;
+        if (cuModuleGetGlobal(&p, &sz, mod, "g_fsCplObs") != CUDA_SUCCESS) return true;
+    }
+    return put_fs_global(mod, "g_fsCplObs", &v, sizeof(int), err);
 }
 }
 
@@ -70,11 +96,47 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
 
         // Ускорение Андерсона работает только в unidirectional и не трогает
         // оценщик 7 (тот считает ρ, а не сходимость). В остальных случаях — выкл.
-        const int anderson_m = (req.anderson_m > 0 && req.type_of_synch == 0 && req.error_estim != 7)
+        const int anderson_m = (req.anderson_m > 0 && req.type_of_synch == 0 && req.error_estim != 7
+                                && req.method != 1 && req.method != 3)
                              ? std::min(req.anderson_m, 5) : 0;
         res.snapshot.anderson_m    = anderson_m;
         res.snapshot.anderson_beta = req.anderson_beta;
         res.snapshot.anderson_tau  = req.anderson_tau;
+        const int err_var = (req.err_var >= 0 && req.err_var < req.amountOfX) ? req.err_var : -1;
+        res.snapshot.err_var       = err_var;
+        const bool gn   = (req.method == 1);
+        const bool veck = (req.method == 2);
+        const bool rc   = (req.method == 3);
+        res.method = (req.method >= 0 && req.method <= 3) ? req.method : 0;
+        res.snapshot.method = res.method;
+        if (veck || rc) {
+            const char* nm = veck ? "BFN_vecK" : "TRS_Riccati";
+            if (req.gn_obs < 0 || req.gn_obs >= req.amountOfX)
+                return fail(std::string(nm) + ": observed variable out of range");
+            if (req.type_of_synch != 0) return fail(std::string(nm) + ": only Unidirectional synchro");
+            if (req.pid)                return fail(std::string(nm) + ": PID coupling is not supported");
+            res.snapshot.gn_obs = req.gn_obs;
+        }
+        if (rc) {
+            if (req.mode != 0)          return fail("TRS_Riccati: only On Attractor mode");
+            if (!(req.gn_fd > 0.0))     return fail("TRS_Riccati: finite-difference step must be > 0");
+            if (!(req.rc_q >= 0.0) || !(req.rc_p0 > 0.0)) return fail("TRS_Riccati: need Q >= 0 and P0 > 0");
+            res.snapshot.gn_fd = req.gn_fd; res.snapshot.rc_q = req.rc_q; res.snapshot.rc_p0 = req.rc_p0;
+        }
+        const int cpl_obs = veck ? req.gn_obs : -1;
+        if (gn) {
+            if (req.mode != 0)          return fail("GN_observer: only On Attractor mode");
+            if (req.amountOfX < 2)      return fail("GN_observer needs at least 2 variables");
+            if (req.gn_obs < 0 || req.gn_obs >= req.amountOfX) return fail("GN_observer: observed variable out of range");
+            if ((int)req.gn_bank_ic.size() != req.amountOfX)   return fail("GN_observer: gn_bank_ic.size() != amountOfX");
+            if (!(req.gn_fd > 0.0))     return fail("GN_observer: finite-difference step must be > 0");
+            if (req.error_estim == 3 || req.error_estim == 7 || req.error_estim < 0 || req.error_estim > 7)
+                return fail("GN_observer: error estimator must be 0, 1, 2, 4, 5 or 6");
+            res.snapshot.gn_obs = req.gn_obs;   res.snapshot.gn_k = req.gn_k;
+            res.snapshot.gn_p = req.gn_p;       res.snapshot.gn_iters = req.gn_iters;
+            res.snapshot.gn_bank_time = req.gn_bank_time; res.snapshot.gn_fd = req.gn_fd;
+            res.snapshot.gn_bank_ic = req.gn_bank_ic;
+        }
 
         // ПИД-связь: буферы K ядра — [Kp | Ki | Kd]; без ПИД — только Kp, как раньше.
         auto gain_or_zero = [&](const std::vector<double>& v, const char* name, std::string& e) {
@@ -122,12 +184,20 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 "fillFSMasterTrajectory",
                 "calculateDiscreteModelforFastSynchroCUDA"
             };
-            if (!compile_fs_module(src_template_fs_attr, ":fs_attr", req.amountOfX, req.krs_body,
+            // GN_TRS — тот же модуль с ещё одним ядром; свой ключ кэша, чтобы
+            // модуль без gnTrsAttrCUDA в списке имён не подхватился.
+            if (gn) exprs.push_back("gnTrsAttrCUDA");
+            if (rc) exprs.push_back("rcTrsAttrCUDA");
+            if (!compile_fs_module(src_template_fs_attr, gn ? ":fs_attr_gn" : (rc ? ":fs_attr_rc" : ":fs_attr"),
+                                   req.amountOfX, req.krs_body,
                                    req.type_of_synch, req.error_estim, req.fs_error_trs,
                                    anderson_m > 0, req.pid,
                                    exprs, pool_fs_attr, cached_fs_attr, err)) return fail(err);
             if (anderson_m > 0 && !set_fs_anderson_params(cached_fs_attr.module, anderson_m,
                                                           req.anderson_beta, req.anderson_tau, err)) return fail(err);
+            if (!set_fs_err_var(cached_fs_attr.module, err_var, err)) return fail(err);
+            if (!set_fs_cpl_obs(cached_fs_attr.module, cpl_obs, err)) return fail(err);
+            if (rc && cached_fs_attr.kernel_rc == nullptr) return fail("TRS_Riccati: kernel rcTrsAttrCUDA not found");
 
             const int amountOfNTPoints      = (int)(req.window / req.h);
             const int amountOfCTPoints      = (int)(req.t_max / req.h);
@@ -153,6 +223,17 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             numb* d_Xs = nullptr;   numb* d_X0 = nullptr;
             numb* d_values = nullptr;
             numb* d_kF = nullptr;   numb* d_kB = nullptr;
+            // GN_TRS: банк (свободная траектория модели), его старт, шаги на окно.
+            numb* d_bank = nullptr; numb* d_X0b = nullptr; numb* d_work = nullptr;
+            int bankLen = 0;
+            if (gn) {
+                const double bl = req.gn_bank_time / req.h;
+                if (!std::isfinite(bl) || bl > 2.0e9) return fail("GN_observer: bank time / h too large");
+                bankLen = (int)bl;
+                if (amountOfNTPoints < 3)      return fail("GN_observer: window must hold at least 3 points");
+                if (bankLen < std::max(req.gn_p, amountOfNTPoints))
+                    return fail("GN_observer: bank is shorter than the window");
+            }
             RunSignals sig;   // прогресс и отмена в mapped-памяти
             #define FS_CHECK(x, m) do { cudaError_t _e = (x); if (_e != cudaSuccess) { err = std::string(m) + ": " + cudaGetErrorString(_e); goto FS0_FAIL; } } while(0)
 
@@ -165,6 +246,13 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             FS_CHECK(cudaMalloc((void**)&d_values,     amountOfValues_int * sizeof(numb)), "cudaMalloc d_values");
             FS_CHECK(cudaMalloc((void**)&d_kF,         k_bytes), "cudaMalloc d_kF");
             FS_CHECK(cudaMalloc((void**)&d_kB,         k_bytes), "cudaMalloc d_kB");
+            if (gn) {
+                FS_CHECK(cudaMalloc((void**)&d_bank, (size_t)bankLen * (size_t)amountOfIC_int * sizeof(numb)), "cudaMalloc d_bank");
+                FS_CHECK(cudaMalloc((void**)&d_X0b,  amountOfIC_int * sizeof(numb)), "cudaMalloc d_X0b");
+                FS_CHECK(cudaMalloc((void**)&d_work, out_bytes), "cudaMalloc d_work");
+                FS_CHECK(cudaMemcpy(d_X0b, to_numb(req.gn_bank_ic).data(), amountOfIC_int * sizeof(numb),
+                                    cudaMemcpyHostToDevice), "memcpy X0 bank");
+            }
             if (!sig.alloc(err)) goto FS0_FAIL;
             // Бар делится между двумя фазами по их доле работы. Заполнение
             // окна идёт в один поток и стоит skip + pts шагов; проходы вперёд-назад
@@ -213,7 +301,87 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
 
             // Шаг 2: calculateDiscreteModelforFastSynchroCUDA — nPts threads, читает
             // timeDomain, пишет d_output[idx] = ошибка синхронизации на точке idx.
-            {
+            // GN_TRS вместо него: банк (тот же fill-ядро из старта банка), затем
+            // gnTrsAttrCUDA на nPts потоков.
+            if (gn) {
+                const float pNow = req.progress ? req.progress->load() : 0.0f;
+                {
+                    numb   h_arg    = req.h;
+                    size_t skip_arg = amountOfPointsForSkip;
+                    int    pts_arg  = bankLen;
+                    int* d_cancel_arg   = sig.cancelArg();
+                    int* d_progress_arg = sig.progressArg();
+                    sig.resetTicks();
+                    void* args_bank[] = {
+                        &d_values, &h_arg, &d_X0b, &skip_arg, &pts_arg, &d_bank,
+                        &d_cancel_arg, &d_progress_arg
+                    };
+                    CUresult r = cuLaunchKernel(cached_fs_attr.kernel_fs_fill, 1, 1, 1, 1, 1, 1,
+                                                0, nullptr, args_bank, nullptr);
+                    if (r != CUDA_SUCCESS) { err = "cuLaunchKernel(GN bank fill): " + cu_err(r); goto FS0_FAIL; }
+                    // Бар: [pNow, pNow + 0.3 (1 − pNow)] — банк, остаток — GN.
+                    const double span  = 0.3 * (1.0 - pNow);
+                    const double total = (double)bankLen / (span > 0 ? span : 1.0);
+                    if (!wait_with_signals(0, sig, req.cancel, req.progress, pNow * total, total, err)) goto FS0_FAIL;
+                    cudaDeviceSynchronize();
+                }
+                {
+                    const float p1 = req.progress ? req.progress->load() : 0.0f;
+                    int    nPts_int = nPts, LW_i = amountOfNTPoints, pre_i = req.pre_scaller;
+                    numb   h_arg = req.h;
+                    int    bankLen_i = bankLen, obs_i = req.gn_obs, p_i = req.gn_p;
+                    int    k_i = req.gn_k, it_i = req.gn_iters;
+                    numb   fd_arg = (numb)req.gn_fd, maxValue_arg = req.max_value;
+                    int* d_cancel_arg   = sig.cancelArg();
+                    int* d_progress_arg = sig.progressArg();
+                    sig.resetTicks();
+                    void* args_gn[] = {
+                        &nPts_int, &LW_i, &h_arg, &d_values, &d_timeDomain, &pre_i,
+                        &d_bank, &bankLen_i, &obs_i, &p_i, &k_i, &it_i, &fd_arg, &maxValue_arg,
+                        &d_output, &d_work, &d_cancel_arg, &d_progress_arg
+                    };
+                    int blockSize = launch_block_size(0);
+                    int gridSize  = (nPts + blockSize - 1) / blockSize;
+                    CUresult r = cuLaunchKernel(cached_fs_attr.kernel_gn, gridSize, 1, 1, blockSize, 1, 1,
+                                                0, nullptr, args_gn, nullptr);
+                    if (r != CUDA_SUCCESS) { err = "cuLaunchKernel(GN_observer): " + cu_err(r); goto FS0_FAIL; }
+                    const double span  = 1.0 - p1;
+                    const double total = (double)nPts / (span > 0 ? span : 1.0);
+                    if (!wait_with_signals(0, sig, req.cancel, req.progress, p1 * total, total, err)) goto FS0_FAIL;
+                    cudaDeviceSynchronize();
+                }
+            }
+            else if (rc) {
+                // TRS_Riccati: rcTrsAttrCUDA на nPts потоков (окна — тот же timeDomain).
+                const float p1 = req.progress ? req.progress->load() : 0.0f;
+                int    nPts_int = nPts, LW_i = amountOfNTPoints, pre_i = req.pre_scaller;
+                numb   h_arg = req.h;
+                int    icRandom_i = req.ic_random_offset ? 1 : 0;
+                numb   icEps_arg  = (numb)req.ic_eps;
+                unsigned long long icSeed_arg = req.ic_seed;
+                int    gsWarmup_i = req.gs_warmup, cycles_i = req.iter_of_synchr, obs_i = req.gn_obs;
+                numb   q_arg = (numb)req.rc_q, p0_arg = (numb)req.rc_p0, fd_arg = (numb)req.gn_fd;
+                numb   maxValue_arg = req.max_value;
+                int* d_cancel_arg   = sig.cancelArg();
+                int* d_progress_arg = sig.progressArg();
+                sig.resetTicks();
+                void* args_rc[] = {
+                    &nPts_int, &LW_i, &h_arg, &d_values, &d_timeDomain, &pre_i,
+                    &d_Xs, &icRandom_i, &icEps_arg, &icSeed_arg, &gsWarmup_i, &cycles_i, &obs_i,
+                    &q_arg, &p0_arg, &fd_arg, &maxValue_arg,
+                    &d_output, &d_cancel_arg, &d_progress_arg
+                };
+                int blockSize = launch_block_size(0);
+                int gridSize  = (nPts + blockSize - 1) / blockSize;
+                CUresult r = cuLaunchKernel(cached_fs_attr.kernel_rc, gridSize, 1, 1, blockSize, 1, 1,
+                                            0, nullptr, args_rc, nullptr);
+                if (r != CUDA_SUCCESS) { err = "cuLaunchKernel(TRS_Riccati): " + cu_err(r); goto FS0_FAIL; }
+                const double span  = 1.0 - p1;
+                const double total = (double)nPts / (span > 0 ? span : 1.0);
+                if (!wait_with_signals(0, sig, req.cancel, req.progress, p1 * total, total, err)) goto FS0_FAIL;
+                cudaDeviceSynchronize();
+            }
+            else {
                 int    nPts_int           = nPts;
                 int    nPtsLimiter_int    = nPts;
                 int    amountOfNTPoints_i = amountOfNTPoints;
@@ -252,7 +420,7 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                                        fsT2 * fsW1 / (fsW2 > 0 ? fsW2 : 1.0),
                                        fsT2 * fsW  / (fsW2 > 0 ? fsW2 : 1.0), err)) goto FS0_FAIL;
                 cudaDeviceSynchronize();
-            }
+            }   // !gn
             if (req.progress) req.progress->store(1.0f);
 
             // Шаг 3: D2H — trajectory + errors. timeDomain хранит RAW точки
@@ -276,6 +444,11 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                             = h_traj[row * (size_t)amountOfIC_int + j];
                 }
                 res.sync_error.assign(h_out.begin(), h_out.end());   // numb -> double
+                if (gn) {
+                    std::vector<numb> h_work(nPts);
+                    FS_CHECK(cudaMemcpy(h_work.data(), d_work, out_bytes, cudaMemcpyDeviceToHost), "memcpy GN work D2H");
+                    res.gn_work.assign(h_work.begin(), h_work.end());
+                }
                 res.n_pts_traj    = nPts;
                 res.amountOfX_traj = amountOfIC_int;
             }
@@ -296,6 +469,9 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             cudaFree(d_timeDomain); cudaFree(d_output);
             cudaFree(d_Xs); cudaFree(d_X0);
             cudaFree(d_values); cudaFree(d_kF); cudaFree(d_kB);
+            if (d_bank) cudaFree(d_bank);
+            if (d_X0b)  cudaFree(d_X0b);
+            if (d_work) cudaFree(d_work);
             #undef FS_CHECK
 
             // CSV (On Attractor): delegate to data_export so engine and the
@@ -324,6 +500,9 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 if (d_values)     cudaFree(d_values);
                 if (d_kF)         cudaFree(d_kF);
                 if (d_kB)         cudaFree(d_kB);
+                if (d_bank)       cudaFree(d_bank);
+                if (d_X0b)        cudaFree(d_X0b);
+                if (d_work)       cudaFree(d_work);
             return fail(err);
         }
         else {
@@ -342,6 +521,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                                    exprs, pool_fs_grid, cached_fs_grid, err)) return fail(err);
             if (anderson_m > 0 && !set_fs_anderson_params(cached_fs_grid.module, anderson_m,
                                                           req.anderson_beta, req.anderson_tau, err)) return fail(err);
+            if (!set_fs_err_var(cached_fs_grid.module, err_var, err)) return fail(err);
+            if (!set_fs_cpl_obs(cached_fs_grid.module, cpl_obs, err)) return fail(err);
 
             // Non-const: их адреса попадают в void*[] для cuLaunchKernel.
             int amountOfPointsInBlock = (int)(req.window / req.h / req.pre_scaller);

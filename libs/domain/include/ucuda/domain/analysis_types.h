@@ -1036,6 +1036,29 @@ struct FastSyncRequest {
     int    type_of_synch = 0;
     int    error_estim   = 2;
     double fs_error_trs  = 1e-12;
+    // Переменная ошибки синхронизации для оценщиков 0..6: -1 — норма по всем
+    // переменным, j >= 0 — только |Xm_j − Xs_j|. Не #define: __device__-переменная
+    // g_fsErrVar модуля, смена не пересобирает модуль.
+    int    err_var       = -1;
+    // Метод (= вкладка):
+    //   0 — PID_TRS: цикл вперёд-назад, диагональная связь K[i]·(Xm_i − Xs_i);
+    //   1 — GN_observer: старт окна по одной наблюдаемой методом Гаусса–Ньютона
+    //       (только mode 0; не используются ic_slave, k_*, type_of_synch, Андерсон, ПИД);
+    //   2 — BFN_vecK: цикл PID_TRS, но связь одной наблюдаемой gn_obs вектором K:
+    //       в i-е уравнение идёт K[i]·(Xm_o − Xs_o). Только unidirectional, без ПИД;
+    //   3 — TRS_Riccati: цикл вперёд-назад по наблюдаемой gn_obs с коэффициентом из
+    //       уравнения Риккати (rc_q, rc_p0, разностный якобиан gn_fd). Только mode 0,
+    //       unidirectional, без ПИД и Андерсона; k_* не используются.
+    int    method        = 0;
+    int    gn_obs        = 0;      // наблюдаемая переменная (методы 1, 2, 3)
+    int    gn_k          = 5;      // кандидатов из банка, 1..8
+    int    gn_p          = 8;      // отсчётов в поиске по банку
+    int    gn_iters      = 15;     // итераций Гаусса–Ньютона на кандидата
+    double gn_bank_time  = 50.0;   // длина банка (после transient_time)
+    double gn_fd         = 1e-7;   // относительный шаг разностного якобиана (методы 1, 3)
+    double rc_q          = 1000.0; // TRS_Riccati: подкачка неуверенности Q (r = 1)
+    double rc_p0         = 100.0;  // TRS_Riccati: стартовая P = P0·I
+    std::vector<double> gn_bank_ic;   // старт банка, length = amountOfX
     // Ускорение Андерсона для цикла вперёд-назад (тоже #define в NVRTC).
     // anderson_m — глубина истории 1..5, 0 = выключено. Движок сам выключает его
     // при bidirectional и при error_estim == 7. anderson_tau — смешивание
@@ -1074,6 +1097,9 @@ struct FastSyncResult {
     int amountOfX_traj = 0;
     std::vector<double> traj_full;
     std::vector<double> sync_error;        // length = n_pts_traj
+    // GN_TRS (method == 1): шагов схемы на окно (без поиска по банку).
+    int method = 0;
+    std::vector<double> gn_work;           // length = n_pts_traj
 
     // mode == 1: heatmap n_pts × n_pts row-major (iy*n + ix).
     int n_pts_grid = 0;

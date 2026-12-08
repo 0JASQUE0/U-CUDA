@@ -6,22 +6,30 @@
 #include "tab_fastsync.h"
 using namespace ucuda::ui_detail;
 
+// Методы (= вкладки): 0 PID_TRS, 1 GN_observer, 2 BFN_vecK, 3 TRS_Riccati.
+static constexpr int kTrsMethods = 4;
+static const char* const kTrsName[kTrsMethods] = { "PID_TRS", "GN_observer", "BFN_vecK", "TRS_Riccati" };
+
+static int fs_method_of(const FastSyncConfig& c) {
+    return (c.run_method >= 0 && c.run_method < kTrsMethods) ? c.run_method : 0;
+}
+
 namespace ucuda::ui_detail {
-void draw_fastsync_plot(AppModel& model, const GuiCallbacks& cb) {
+// График одного конфига ci в окне win_id. Виды и кэши — по (окно, конфиг): один и тот же
+// конфиг может лежать в нескольких окнах со своим зумом.
+static void draw_fastsync_plot_cfg(AppModel& model, const GuiCallbacks& cb, const int ci, const int win_id,
+                                   PlotRenderer& rend) {
     FastSyncAnalysisSession& s = model.fastsync_session;
-    if (s.configs.empty()) {
-        ImGui::TextDisabled("No data yet. Press Run.");
+    if (ci < 0 || ci >= (int)s.configs.size()) {
+        ImGui::TextDisabled("No preset in this window. Pick one in \"Members...\".");
         return;
     }
-    if (s.active_config_index < 0 || s.active_config_index >= (int)s.configs.size())
-        s.active_config_index = 0;
-    FastSyncConfig& c = s.configs[s.active_config_index];
+    FastSyncConfig& c = s.configs[(size_t)ci];
 
-    const unsigned base_oid = 0x5F50000u + (unsigned)s.active_config_index;
-    auto& renderer = ui_resource<std::unique_ptr<PlotRenderer>, 10>();
+    const unsigned base_oid = 0x5F50000u + (unsigned)win_id * 4096u + (unsigned)ci;
+    PlotRenderer* renderer = &rend;
     auto& hm_map = ui_resource<std::map<unsigned, std::unique_ptr<HeatmapView>>, 11>();
     auto& traj_map = ui_resource<std::map<unsigned, std::unique_ptr<Plot2DView>>, 12>();
-    if (!renderer) renderer = std::make_unique<PlotRenderer>();
     static int seen_epoch = 0;
     if (session_reloaded(model, AppModel::AppMode::FastSync, seen_epoch)) {
         invalidate_views(hm_map);
@@ -130,7 +138,7 @@ void draw_fastsync_plot(AppModel& model, const GuiCallbacks& cb) {
         const float shot_extra = std::max(0.0f, avail.x - plot_avail.x);
 
         const bool fs_busy = s.in_flight &&
-                             s.active_config_index == s.running_config_index;
+                             ci == s.running_config_index;
 
         if (c.plot_3d && nX >= 3) {
             // 3D: та же окраска по ошибке синхронизации, но в GL (draw_line_3d_cmap): цвет
@@ -166,7 +174,8 @@ void draw_fastsync_plot(AppModel& model, const GuiCallbacks& cb) {
             auto key = std::make_tuple(seen_epoch, base_oid, c.data_generation, c.result.traj_full.data(),
                                        n_in, nX, vx, vy, vz);
             struct Trajectory3D { std::vector<float> xyz, values; };
-            static PlotDataCache<decltype(key), Trajectory3D> cache;
+            static std::map<unsigned, PlotDataCache<decltype(key), Trajectory3D>> caches3;
+            auto& cache = caches3[base_oid];
             if (cache.update(key, [&](Trajectory3D& data) {
                 data.xyz.resize((size_t)n_in * 3);
                 data.values.resize((size_t)n_in);
@@ -249,7 +258,8 @@ void draw_fastsync_plot(AppModel& model, const GuiCallbacks& cb) {
             std::vector<float> values;
             std::vector<int> order;
         };
-        static PlotDataCache<decltype(key), Trajectory2D> cache;
+        static std::map<unsigned, PlotDataCache<decltype(key), Trajectory2D>> caches2;
+        auto& cache = caches2[base_oid];
         if (cache.update(key, [&](Trajectory2D& data) {
             data.xy.resize((size_t)n_in * 2);
             data.values.resize((size_t)n_in);
@@ -346,10 +356,10 @@ void draw_fastsync_plot(AppModel& model, const GuiCallbacks& cb) {
         h.x_axis.name = var_name(c.result.axis_x_var) + "(0)";
         h.y_axis.name = var_name(c.result.axis_y_var) + "(0)";
         const bool fs_busy = s.in_flight &&
-                             s.active_config_index == s.running_config_index;
+                             ci == s.running_config_index;
         // Ctrl+T: обе оси карты — сетка начальных условий (см. Basins).
         const std::vector<ViewRangeTarget> vrt = {
-            vr_target(s.configs, s.active_config_index,
+            vr_target(s.configs, ci,
                       &FastSyncConfig::axis_x_lo_text, &FastSyncConfig::axis_x_hi_text,
                       &FastSyncConfig::axis_y_lo_text, &FastSyncConfig::axis_y_hi_text) };
         h.popup_extras = [&c, &cb, fs_busy, &vrt, &model, &h]() {
@@ -373,9 +383,199 @@ void draw_fastsync_plot(AppModel& model, const GuiCallbacks& cb) {
 }
 
 
+// ---------------------------------------------------------------------------
+// Окна графиков — как в Parametric: тип окна — вкладка (метод), Members — её
+// подвкладка (пресет). Список окон один на режим и виден в панели каждой вкладки.
 namespace ucuda::ui_detail {
-void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
+static std::string fs_window_auto_label(const FastSyncAnalysisSession& s, const FastSyncPlotWindow& w) {
+    std::string l = kTrsName[(w.method >= 0 && w.method < kTrsMethods) ? w.method : 0];
+    if (!w.members.empty() && w.members[0] >= 0 && w.members[0] < (int)s.configs.size())
+        l += ": " + s.configs[(size_t)w.members[0]].label;
+    return l;
+}
+
+static void draw_fs_members_list(AppModel& model, FastSyncPlotWindow& win) {
+    const FastSyncAnalysisSession& s = model.fastsync_session;
+    bool any = false;
+    for (int ci = 0; ci < (int)s.configs.size(); ++ci) {
+        if (fs_method_of(s.configs[(size_t)ci]) != win.method) continue;
+        any = true;
+        const bool sel = !win.members.empty() && win.members[0] == ci;
+        const std::string lbl = s.configs[(size_t)ci].label + "##fsmem" + std::to_string(ci);
+        if (ImGui::RadioButton(lbl.c_str(), sel)) {
+            win.members.assign(1, ci);
+            model.fastsync_plot_windows_dirty = true;
+        }
+    }
+    if (!any) ImGui::TextDisabled("(no %s presets)", kTrsName[win.method]);
+}
+
+// Тип окна = вкладка. Смена типа очищает members: подвкладки другой вкладки не подходят.
+static void draw_fs_type_combo(AppModel& model, FastSyncPlotWindow& win, const char* id, float w) {
+    int t = (win.method >= 0 && win.method < kTrsMethods) ? win.method : 0;
+    item_w(w, combo_items_need(kTrsName, kTrsMethods));
+    if (ImGui::Combo(id, &t, kTrsName, kTrsMethods) && t != win.method) {
+        win.method = t;
+        win.members.clear();
+        model.fastsync_plot_windows_dirty = true;
+    }
+}
+
+static void draw_fs_window_menu(AppModel& model, FastSyncPlotWindow& win) {
+    ucuda::ui_detail::block_separator("Window");
+    item_w(ImGui::GetFontSize() * 12.0f);
+    if (InputTextStr("Label##fswlabel_m", win.label)) {
+        win.label_is_manual = !win.label.empty();   // пусто — снова «вкладка: подвкладка»
+        model.fastsync_plot_windows_dirty = true;
+    }
+    draw_fs_type_combo(model, win, "Type##fswtype_m", ImGui::GetFontSize() * 12.0f);
+    ucuda::ui_detail::block_separator("Members");
+    draw_fs_members_list(model, win);
+}
+
+// Раздел «Plot windows» в панели вкладки method: все окна режима; Add window — окно
+// этой вкладки с её активной подвкладкой.
+static void draw_fs_plot_windows_manager(AppModel& model, const int method, const int active_cfg) {
+    ImGui::Separator();
+    ucuda::ui_detail::block_separator("Plot windows");
+    int win_to_remove = -1;
+    for (int i = 0; i < (int)model.fastsync_plot_windows.size(); ++i) {
+        FastSyncPlotWindow& win = model.fastsync_plot_windows[(size_t)i];
+        ImGui::PushID(win.id);
+        item_w(220);
+        if (InputTextStr("##fswlabel", win.label)) {
+            win.label_is_manual = !win.label.empty();
+            model.fastsync_plot_windows_dirty = true;
+        }
+        ImGui::SameLine();
+        draw_fs_type_combo(model, win, "##fswtype", 130);
+        ImGui::SameLine();
+        if (ImGui::Button("Members...")) ImGui::OpenPopup("edit_fs_window_members");
+        if (ImGui::BeginPopup("edit_fs_window_members")) {
+            draw_fs_members_list(model, win);
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("X")) win_to_remove = i;
+        ImGui::PopID();
+    }
+    if (win_to_remove >= 0) model.remove_fastsync_plot_window(win_to_remove);
+    if (ImGui::Button("Add window")) {
+        const auto& cs = model.fastsync_session.configs;
+        std::vector<int> m;
+        if (active_cfg >= 0 && active_cfg < (int)cs.size() && fs_method_of(cs[(size_t)active_cfg]) == method)
+            m.push_back(active_cfg);
+        model.add_fastsync_plot_window(method, m);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("New %s window with the preset open in this panel.", kTrsName[method]);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset windows layout")) model.fastsync_layout_generation++;
+}
+
+void draw_fastsync_plot_windows(AppModel& model, const GuiCallbacks& cb) {
+    auto& renderers = ui_resource<std::map<int, std::unique_ptr<PlotRenderer>>, 3030>();
     FastSyncAnalysisSession& s = model.fastsync_session;
+    int to_remove = -1;
+    for (int i = 0; i < (int)model.fastsync_plot_windows.size(); ++i) {
+        FastSyncPlotWindow& win = model.fastsync_plot_windows[(size_t)i];
+        if (!win.label_is_manual) win.label = fs_window_auto_label(s, win);
+        auto& renderer = renderers[win.id];
+        if (!renderer) renderer = std::make_unique<PlotRenderer>();
+
+        // "###": ID окна — из id и поколения раскладки, подпись можно менять (как в Parametric).
+        const std::string title = win.label + "###fswin" + std::to_string(win.id)
+                                + "_g" + std::to_string(model.fastsync_layout_generation);
+        bool open = true;
+        const float ox = 60.0f + (float)(i % 5) * 35.0f, oy = 80.0f + (float)(i % 5) * 35.0f;
+        ImGui::SetNextWindowPos(ImVec2(ox, oy), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(700, 550), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin(title.c_str(), &open)) {
+            ImGui::PushID(win.id);
+            set_heatmap_toolbar_head([&model, &win]() { draw_fs_window_menu(model, win); });
+            const int ci = win.members.empty() ? -1 : win.members[0];
+            draw_fastsync_plot_cfg(model, cb, ci, win.id, *renderer);
+            if (!take_heatmap_toolbar_head_used() && !plot_toolbar_hidden()) {
+                // Тулбара нет (в окне нет пресета): меню окна — своей стрелкой.
+                if (ImGui::ArrowButton("##fswin_menu_open", ImGuiDir_Down)) ImGui::OpenPopup("##fswin_menu");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Label, type and preset of this window");
+                constrain_popup_height_below_item();
+                if (ImGui::BeginPopup("##fswin_menu")) {
+                    draw_fs_window_menu(model, win);
+                    ImGui::EndPopup();
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::End();
+        if (!open) to_remove = i;
+    }
+    if (to_remove >= 0) {
+        renderers.erase(model.fastsync_plot_windows[(size_t)to_remove].id);
+        model.remove_fastsync_plot_window(to_remove);
+    }
+}
+}
+
+namespace ucuda::ui_detail {
+// Панель вкладки PID_TRS (method 0) и GN_TRS (method 1). Конфиги общие: одна
+// система, одно окно мастера. GN_TRS прячет то, чем не пользуется (слейв,
+// связь, цикл вперёд-назад, Андерсон), и показывает свои поля. Run и Run all
+// каждой вкладки ставят конфигу run_method своей вкладки.
+//
+// Подвкладки (конфиги) у каждой вкладки свои: s.configs общий вектор, а
+// принадлежность задаёт FastSyncConfig::run_method. Активный конфиг панели
+// хранится отдельно (active_own); на время отрисовки панель ставит его в
+// s.active_config_index (по нему работают ПКМ-рассылка, Ctrl+R и окно графика),
+// а после — возвращает прежний, если панель не в фокусе. Так график показывает
+// конфиг той вкладки, с которой пользователь работает.
+
+// Активная подвкладка каждой вкладки (глобальный индекс конфига) и активная вкладка.
+static int active_own[kTrsMethods] = { -1, -1, -1, -1 };
+static int s_fs_tab = 0;
+
+static void draw_trs_controls(AppModel& model, SystemLibrary& lib, const int method) {
+    const bool gn   = (method == 1);
+    const bool veck = (method == 2);
+    const bool rc   = (method == 3);
+    const bool obsm = veck || rc;          // связь по одной наблюдаемой
+    FastSyncAnalysisSession& s = model.fastsync_session;
+
+    auto own_list = [&s, method]() {
+        std::vector<int> v;
+        for (int i = 0; i < (int)s.configs.size(); ++i) {
+            const int rm = s.configs[(size_t)i].run_method;
+            if ((rm >= 0 && rm < kTrsMethods ? rm : 0) == method) v.push_back(i);
+        }
+        return v;
+    };
+    std::vector<int> mine = own_list();
+    // Вкладка без своих конфигов (старые сессии, новая система): один конфиг с
+    // настройками последнего конфига другой вкладки.
+    if (mine.empty() && !s.configs.empty() && !s.in_flight) {
+        const int keep = s.active_config_index;
+        s.add_config(method);
+        s.active_config_index = keep;
+        mine = own_list();
+    }
+    auto local_of = [&mine](int global) {
+        for (int k = 0; k < (int)mine.size(); ++k) if (mine[(size_t)k] == global) return k;
+        return -1;
+    };
+    if (local_of(active_own[method]) < 0)
+        active_own[method] = (local_of(s.active_config_index) >= 0) ? s.active_config_index
+                           : (mine.empty() ? -1 : mine.front());
+
+    // Панель в фокусе (или только что показана) — её конфиг становится общим
+    // активным; иначе после отрисовки общий активный возвращается.
+    // Одно окно Controls: рисуется только выбранная вкладка, её конфиг и есть активный.
+    const bool claim = true;
+    struct ActiveSwap {
+        int& ref; int prev; bool keep;
+        ~ActiveSwap() { if (!keep) ref = prev; }
+    } swap_guard{ s.active_config_index, s.active_config_index, claim };
+    if (active_own[method] >= 0) s.active_config_index = active_own[method];
+
     // Чей конфиг правит эта панель — для ПКМ-рассылки "во все такие же".
     model.broadcast_source_tab = BroadcastTab::FastSync;
     model.broadcast_source_idx = s.active_config_index;
@@ -387,48 +587,59 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
     s.custom_schemes = model.custom_schemes;
     s.wrapper_schemes   = model.enabled_wrapper_schemes();
 
-    ImGui::Text("Fast Synchro");
-    ImGui::TextDisabled("Recurrent synchronization analysis (anti-sync error).");
-
-    // Run / Cancel / Run all... — сразу под пикером системы, над таб-баром: эти кнопки
-    // управляют активным конфигом и должны быть доступны без прокрутки.
-    // "Run all..." кладёт выбранные индексы в model.fastsync_queue; draw_gui тикает
-    // очередь после poll'ов.
-    {
-        const bool no_cfg = s.configs.empty();
-        RunAllGroup g;
-        g.pick_id = "pfs_";
-        g.n       = (int)s.configs.size();
-        g.label   = [&s](int i) { return s.configs[i].label; };
-        g.enqueue = [&model](int i) { model.enqueue_fastsync(i); };
-        draw_run_and_run_all("##run_all_fastsync", s.in_flight, no_cfg,
-                             s.in_flight || no_cfg, 160.0f,
-                             [&model, &s]() {
-                                 model.run_fastsync(s.active_config_index);
-                             },
-                             // Cancel — только у FastSync, между Run и Run all.
-                             [&s]() {
-                                 ImGui::SameLine();
-                                 if (s.in_flight && ImGui::Button("Cancel")) s.request_cancel();
-                             },
-                             { g },
-                             [&model]() { model.start_next_in_fastsync_queue(); },
-                             model.fastsync_queue().size());
+    if (gn) {
+        ImGui::Text("GN_observer");
+        ImGui::TextDisabled("Start of each window from ONE observed variable (Gauss-Newton).");
+    } else if (veck) {
+        ImGui::Text("BFN_vecK");
+        ImGui::TextDisabled("Forward-backward cycle; the error of ONE observed variable\n"
+                            "drives every slave equation through a gain vector K.");
+    } else if (rc) {
+        ImGui::Text("TRS_Riccati");
+        ImGui::TextDisabled("Forward-backward cycle from ONE observed variable; the gain\n"
+                            "vector follows the Riccati equation (extended Kalman filter).");
+    } else {
+        ImGui::Text("Fast Synchro (PID_TRS)");
+        ImGui::TextDisabled("Recurrent synchronization analysis (anti-sync error).");
     }
-    ImGui::Separator();
 
-    // Tab bar для config'ов.
+    // Tab bar конфигов этой вкладки (локальные индексы 0..mine.size()-1).
+    static int seen_local[kTrsMethods] = { -1, -1, -1, -1 };
+    static const char* const kTabsId[kTrsMethods]  = { "##fs_tabs", "##gn_tabs", "##vk_tabs", "##rc_tabs" };
+    static const char* const kTabPfx[kTrsMethods]  = { "fs_tab_", "gn_tab_", "vk_tab_", "rc_tab_" };
+    const int active_local = local_of(active_own[method]);
+    const int request = (active_local != seen_local[method]) ? active_local : -1;
+    const int added_before = (int)s.configs.size();
     const TabBarResult tabs = draw_config_tab_bar(
-        "##fs_tabs", "fs_tab_", (int)s.configs.size(),
-        s.in_flight, s.running_config_index,
-        [&s](int i) { return s.configs[i].label; },
+        kTabsId[method], kTabPfx[method], (int)mine.size(),
+        s.in_flight, s.in_flight ? local_of(s.running_config_index) : -1,
+        [&s, &mine](int i) { return s.configs[(size_t)mine[(size_t)i]].label; },
         {},
-        [&s]() { s.add_config(); });
-    if (tabs.active    >= 0) s.active_config_index = tabs.active;
-    if (tabs.to_remove >= 0) model.remove_fastsync_config(tabs.to_remove);
+        [&s, method]() { s.add_config(method); },
+        request);
+    if ((int)s.configs.size() > added_before) {
+        // «+»: новый конфиг — в конце вектора, он и становится активным.
+        active_own[method] = (int)s.configs.size() - 1;
+        s.active_config_index = active_own[method];
+        swap_guard.keep = true;
+        mine = own_list();
+    } else if (tabs.active >= 0 && request < 0 && tabs.active < (int)mine.size()) {
+        if (mine[(size_t)tabs.active] != active_own[method]) swap_guard.keep = true;
+        active_own[method] = mine[(size_t)tabs.active];
+        s.active_config_index = active_own[method];
+    }
+    seen_local[method] = local_of(active_own[method]);
+    if (tabs.to_remove >= 0 && tabs.to_remove < (int)mine.size()) {
+        const int g_rm = mine[(size_t)tabs.to_remove];
+        model.remove_fastsync_config(g_rm);
+        // Индексы сдвинулись: прежний активный — на следующий кадр (проверка выше).
+        if (swap_guard.prev > g_rm) --swap_guard.prev;
+        for (int& a : active_own) a = -1;
+        return;
+    }
 
-    if (s.configs.empty()) {
-        ImGui::TextDisabled("No FastSync configs. Press '+' to add one.");
+    if (mine.empty() || active_own[method] < 0) {
+        ImGui::TextDisabled("No %s configs. Press '+' to add one.", kTrsName[method]);
         return;
     }
     if (s.active_config_index < 0 || s.active_config_index >= (int)s.configs.size())
@@ -441,10 +652,16 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
     draw_label_rename("Label##fs_label", c.label);
     ImGui::Separator();
 
-    // Mode
+    // Mode. GN_TRS пока только On Attractor.
     ImGui::Text("Mode:");
     ImGui::RadioButton("On Attractor", &c.mode, 0); ImGui::SameLine();
+    const bool attr_only = gn || rc;
+    ImGui::BeginDisabled(attr_only && c.mode == 0);
     ImGui::RadioButton("On Grid",      &c.mode, 1);
+    ImGui::EndDisabled();
+    if (attr_only && c.mode != 0)
+        ImGui::TextColored(readable_text(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)),
+                           "%s works On Attractor only.", kTrsName[method]);
     ImGui::Separator();
 
     // Scheme
@@ -544,8 +761,15 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
             InputNumStr("transient",    c.transient_text, kFieldW);
         }
         bool window_changed = InputNumStr("window",           c.window_text, kFieldW);
-        bool iter_changed   = InputNumStr("iter of synch",    c.iter_of_synchr_text, kFieldW);
-        if (!window_changed && !iter_changed) {
+        if (gn && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Signal length per window: Gauss-Newton fits the start of the\n"
+                              "window to the observed variable over all its points.");
+        bool iter_changed   = false;
+        if (!gn) iter_changed = InputNumStr("iter of synch",    c.iter_of_synchr_text, kFieldW);
+        if (gn) {
+            // У GN_TRS нет циклов вперёд-назад: iter of synch и total sync time не нужны.
+        }
+        else if (!window_changed && !iter_changed) {
             // window/iter — источник истины в этом кадре (или ничего не
             // менялось, напр. только что загрузили сессию): пересчитываем
             // total sync time ДО отрисовки его поля, без задержки в кадр.
@@ -559,7 +783,7 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
         // рассылка из ПКМ пишут в total_time_text мимо возврата InputNumStr, и без пересчёта
         // window следующий кадр вернул бы total, выведенный из прежних window/iter.
         const std::string total_before = c.total_time_text;
-        if (InputNumStr("total sync time", c.total_time_text, kFieldW) || c.total_time_text != total_before) {
+        if (!gn && (InputNumStr("total sync time", c.total_time_text, kFieldW) || c.total_time_text != total_before)) {
             // Пользователь правит total → пересчитываем window (iter фиксирован).
             double total_v = parse_ratio_or(c.total_time_text, 0.0);
             double iter_v  = std::max(1.0, parse_ratio_or(c.iter_of_synchr_text, 0.0));
@@ -574,10 +798,65 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
     }
 
     // Synchro runtime (collapsible)
-    if (ucuda::ui_detail::block_header("Synchro runtime", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ucuda::ui_detail::block_header(gn ? "GN_observer runtime###fs_runtime" : "Synchro runtime###fs_runtime",
+                                       ImGuiTreeNodeFlags_DefaultOpen)) {
+      if (gn) {
+        if (!s.vars.empty()) {
+            if (c.gn_obs < 0 || c.gn_obs >= (int)s.vars.size()) c.gn_obs = 0;
+            const std::vector<const char*> items = c_str_list(s.vars);
+            item_w(kComboW, combo_items_need(items.data(), (int)items.size()));
+            ImGui::Combo("Observed var##gn_obs", &c.gn_obs, items.data(), (int)items.size());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("The receiver knows only this variable of the master.\n"
+                                  "Its start value comes from the signal; the other variables are solved for.");
+        }
+        // Оценщики GN_TRS: номера те же, что у PID_TRS (c.error_estim), без 3 и 7.
+        static const int   gn_ee_ids[]   = { 0, 1, 2, 4, 5, 6 };
+        static const char* gn_ee_names[] = {
+            "0: RMS of ||e|| over the window",
+            "1: # GN iterations to reach FS_error_trs",
+            "2: ||e|| at last point",
+            "4: err_stop / err_start",
+            "5: log10(err_stop / err_start)",
+            "6: log10(err_stop / err_start) / iter"
+        };
+        int ee_sel = 2;
+        for (int k = 0; k < IM_ARRAYSIZE(gn_ee_ids); ++k) if (gn_ee_ids[k] == c.error_estim) ee_sel = k;
+        item_w(280, combo_items_need(gn_ee_names, IM_ARRAYSIZE(gn_ee_names)));
+        if (ImGui::Combo("Error estim.##gn_ee", &ee_sel, gn_ee_names, IM_ARRAYSIZE(gn_ee_names)))
+            c.error_estim = gn_ee_ids[ee_sel];
+        if (c.error_estim == 3 || c.error_estim == 7) c.error_estim = 2;
+        switch (c.error_estim) {
+        case 0: ImGui::TextDisabled("Free run from the found start; RMS of ||e|| over the\n"
+                                    "window points, log10, floor FS error trs."); break;
+        case 1: ImGui::TextDisabled("Accepted Gauss-Newton iterations of the winning candidate\n"
+                                    "until ||e|| at the window start <= FS error trs\n"
+                                    "(0: the bank start is already there; 'iterations' if never)."); break;
+        case 2: ImGui::TextDisabled("Free run from the found start to the last window point;\n"
+                                    "log10 ||e||, floor FS error trs."); break;
+        default:
+            ImGui::TextDisabled("err_start: ||e|| of the bank start, err_stop: of the found start,\n"
+                                "both at the window start. 6 divides by the accepted GN iterations:\n"
+                                "the convergence rate per iteration (compare with PID_TRS per cycle).");
+        }
+      } else {
+        if (obsm) {
+            // Связь по одной наблюдаемой: только unidirectional (мастер не слушает слейв).
+            c.type_of_synch = 0;
+            if (!s.vars.empty()) {
+                if (c.gn_obs < 0 || c.gn_obs >= (int)s.vars.size()) c.gn_obs = 0;
+                const std::vector<const char*> items = c_str_list(s.vars);
+                item_w(kComboW, combo_items_need(items.data(), (int)items.size()));
+                ImGui::Combo("Observed var##obs_var", &c.gn_obs, items.data(), (int)items.size());
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The slave knows only this variable of the master.\n"
+                                      "Its error e = Xm_obs - Xs_obs is the only coupling signal.");
+            }
+        } else {
         static const char* tos_names[] = { "Unidirectional", "Bidirectional" };
         item_w(kComboW, combo_items_need(tos_names, IM_ARRAYSIZE(tos_names)));
         ImGui::Combo("Type of synch.", &c.type_of_synch, tos_names, IM_ARRAYSIZE(tos_names));
+        }
         // Формулировки правлены по факту кода (cudaLibrary.cu): и 0, и 2 —
         // евклидовы нормы по переменным, БЕЗ деления на их количество.
         // 0 усредняет по времени (RMS вдоль окна), 2 берёт одну точку.
@@ -612,11 +891,72 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
                 ImGui::TextColored(readable_text(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)),
                                    "Estimator 7 needs Unidirectional synchro; every cell comes out as diverged.");
         }
+      }   // !gn
         InputNumStr("FS error trs.", c.fs_error_trs_text, kFieldW);
+
+        // Ошибка синхронизации по всем переменным или по одной (g_fsErrVar в
+        // fastsync.cuh). Индекс 0 списка — «all» (err_var = -1), дальше переменные.
+        {
+            std::vector<std::string> ev_names;
+            ev_names.reserve(s.vars.size() + 1);
+            ev_names.push_back("all (||e||)");
+            for (const std::string& v : s.vars) ev_names.push_back(v + " only (|e_" + v + "|)");
+            const std::vector<const char*> items = c_str_list(ev_names);
+            if (c.err_var < -1 || c.err_var >= (int)s.vars.size()) c.err_var = -1;
+            int sel = c.err_var + 1;
+            item_w(kComboW, combo_items_need(items.data(), (int)items.size()));
+            if (ImGui::Combo("Error over##fs_err_var", &sel, items.data(), (int)items.size()))
+                c.err_var = sel - 1;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Variables in the sync error (estimators 0-6).\n"
+                                  "Use one variable when the observation cannot tell\n"
+                                  "solutions apart, e.g. Lorenz z: (x, y, z) and (-x, -y, z)\n"
+                                  "give the same z signal. Estimator 7 ignores this.");
+        }
 
         // Ускорение Андерсона цикла вперёд-назад. Без ускорения слейв идёт
         // x <- G(x); с ним — смешивание последних m образов G (FsAnderson в fastsync.cuh).
-        const bool aa_allowed = (c.type_of_synch == 0 && c.error_estim != 7);
+        if (gn) {
+            ImGui::Text("Start from the model bank");
+            ImGui::SetNextItemWidth(kFieldW);
+            ImGui::SliderInt("candidates k##gn_k", &c.gn_k, 1, 8);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Nearest bank windows that start Gauss-Newton. The winner has the least\n"
+                                  "residual of the observed variable. Bank windows closer than p points to\n"
+                                  "each other count as one (Theiler window).");
+            InputNumStr("search points p##gn_p", c.gn_p_text, kFieldW);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Points of the observed signal compared with the bank windows.");
+            InputNumStr("bank time##gn_bank_time", c.gn_bank_time_text, kFieldW);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Length of the free model trajectory after the transient.\n"
+                                  "Longer bank: closer starts, slower search.");
+            ImGui::Text("Gauss-Newton");
+            InputNumStr("iterations##gn_iters", c.gn_iters_text, kFieldW);
+            InputNumStr("fd step (relative)##gn_fd", c.gn_fd_text, kFieldW);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Jacobian by finite differences: one clone per unknown variable,\n"
+                                  "shifted by step * max(1, |x|).");
+        }
+        if (rc) {
+            ImGui::Text("Riccati gain");
+            InputNumStr("Q (gain pump)##rc_q", c.rc_q_text, kFieldW);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Constant pump of uncertainty P (process noise, r = 1).\n"
+                                  "Keeps P, and so the gain, from decaying to zero.\n"
+                                  "Larger Q: stronger coupling, faster, noisier.");
+            InputNumStr("P0 (start)##rc_p0", c.rc_p0_text, kFieldW);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Start value P = P0 * I. P carries over between passes and cycles.");
+            InputNumStr("fd step (relative)##rc_fd", c.gn_fd_text, kFieldW);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Jacobian of the model step by finite differences:\n"
+                                  "one clone per variable, shifted by step * max(1, |x|).");
+            ImGui::TextDisabled("Per step: P <- F P F' + Q|h| I, K = P[:,obs] / (P_obs,obs + 1/|h|),\n"
+                                "X <- step(X) + K (Xm_obs - step(X)_obs). Backward pass: step with -h.");
+        }
+        const bool aa_allowed = (c.type_of_synch == 0 && c.error_estim != 7 && !rc);
+        if (!gn && !rc) {
         ImGui::BeginDisabled(!aa_allowed);
         ImGui::Checkbox("Anderson acceleration##fs_anderson", &c.anderson);
         ImGui::EndDisabled();
@@ -634,6 +974,7 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
                                 "Speeds up cells with rho < 1; it cannot make rho > 1 cells\n"
                                 "converge from a far slave start.");
         }
+        }   // !gn
     }
 
     // Parameters (collapsible, placed under Synchro runtime)
@@ -664,15 +1005,17 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
     // On Attractor ведущий всегда мастер; On Grid — та сторона, которую
     // перебирает сетка (см. grid_swap_master_slave).
     const bool fs_master_leads   = (c.mode == 0) || !c.grid_swap_master_slave;
-    const bool fs_master_derived = c.ic_random_offset && !fs_master_leads;
+    const bool fs_master_derived = !gn && c.ic_random_offset && !fs_master_leads;
     const bool fs_slave_derived  = c.ic_random_offset &&  fs_master_leads;
     static bool ic_open = true;
+    // GN_TRS: вторая колонка — старт банка (слейва у него нет). Пустое поле —
+    // старт мастера + 1 (см. build_fastsync_request).
     if (ImGui::BeginTable("##fs_ic_table", 2)) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
         paired_header("Master init##fs_master_ic", ic_open);
         ImGui::TableSetColumnIndex(1);
-        paired_header("Slave init##fs_slave_ic", ic_open);
+        paired_header(gn ? "Bank init##gn_bank_ic" : "Slave init##fs_slave_ic", ic_open);
         if (ic_open) {
             for (const auto& v : s.vars) {
                 ImGui::TableNextRow();
@@ -681,13 +1024,21 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
                 paired_input(v.c_str(), c.ic_master, "icm_");
                 ImGui::EndDisabled();
                 ImGui::TableSetColumnIndex(1);
-                ImGui::BeginDisabled(fs_slave_derived);
-                paired_input(v.c_str(), c.ic_slave,  "ics_");
-                ImGui::EndDisabled();
+                if (gn) {
+                    paired_input(v.c_str(), c.gn_bank_ic, "gnb_");
+                } else {
+                    ImGui::BeginDisabled(fs_slave_derived);
+                    paired_input(v.c_str(), c.ic_slave,  "ics_");
+                    ImGui::EndDisabled();
+                }
             }
         }
         ImGui::EndTable();
     }
+    if (gn) {
+        ImGui::TextDisabled("Bank init: start of the free model trajectory (the bank).\n"
+                            "Empty field: master init + 1.");
+    } else {
 
     // Переключатель НУ второй системы: фиксированные (как раньше) либо
     // случайный отступ в eps-окрестности точки ведущей системы.
@@ -717,14 +1068,22 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
     }
 
     // Связь слейва с мастером: П-регулятор (K) либо ПИД (Kp, Ki, Kd на каждый проход).
+    // BFN_vecK и TRS_Riccati — без ПИД; у TRS_Riccati коэффициенты считает Риккати.
+    if (obsm) {
+        c.pid = false;
+    } else {
     ImGui::Checkbox("PID coupling (I, D terms)##fs_pid", &c.pid);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Off: slave step adds K (Xm - Xs), a proportional controller.\n"
                           "On: Kp e + Ki * integral of e + Kd * de/dt, time running along each pass.\n"
                           "The integral and the previous error reset at the start of every pass.");
+    }
 
     static bool k_open = true;
-    if (c.pid) {
+    if (rc) {
+        // Коэффициенты связи TRS_Riccati — из уравнения Риккати, таблицы K нет.
+    }
+    else if (c.pid) {
         // Одна таблица: строка — переменная, в каждой половине Kp Ki Kd.
         paired_header("Coupling gains##fs_pid_gains", k_open);
         const ImGuiTableFlags tf = ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV;
@@ -762,9 +1121,9 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
     else if (ImGui::BeginTable("##fs_k_table", 2)) {
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
-        paired_header("K forward (h>0)##fs_kf",  k_open);
+        paired_header(veck ? "K forward: e_obs into##fs_kf" : "K forward (h>0)##fs_kf",  k_open);
         ImGui::TableSetColumnIndex(1);
-        paired_header("K backward (h<0)##fs_kb", k_open);
+        paired_header(veck ? "K backward: e_obs into##fs_kb" : "K backward (h<0)##fs_kb", k_open);
         if (k_open) {
             for (const auto& v : s.vars) {
                 ImGui::TableNextRow();
@@ -775,7 +1134,13 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
             }
         }
         ImGui::EndTable();
+        if (veck)
+            ImGui::TextDisabled("Row v: the error of the observed variable, e = Xm_obs - Xs_obs,\n"
+                                "enters the equation of v with this gain. The backward gains\n"
+                                "usually differ in sign (Lorenz from x: Kf = (66, 62, 0),\n"
+                                "Kb = (101, -75, 0) for window 0.15).");
     }
+    }   // !gn: random IC, coupling
 
     // CSV output (collapsible, moved to the bottom)
     draw_csv_output_block("CSV output", "Save to file##fs_csv", c.csv_save_enabled,
@@ -784,7 +1149,37 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
                               ? "Writes one row per trajectory point: x[0],..,x[N-1],sync_error."
                               : "Writes 2 header lines (X/Y ranges) + n_pts x n_pts error matrix (row-major).");
 
-    if (c.last_run_ok) {
+    // Итог последнего расчёта. Конфиг общий, поэтому вкладка показывает итог,
+    // только если его посчитал её метод.
+    const bool own_result = (c.result.method == method);
+    if (c.last_run_ok && !own_result) {
+        const int rm = c.result.method;
+        ImGui::TextDisabled("Last result of this config: %s.", kTrsName[(rm >= 0 && rm < kTrsMethods) ? rm : 0]);
+    } else if (c.last_run_ok && gn) {
+        int hit = 0, fin = 0;
+        const double floor_lg = std::log10(parse_ratio_or(c.fs_error_trs_text, 1e-12)) + 1e-9;
+        for (double e : c.result.sync_error) { fin += std::isfinite(e); hit += (e <= floor_lg); }
+        const int n = c.result.n_pts_traj;
+        ImGui::TextColored(readable_text(ImVec4(0.4f, 1.0f, 0.4f, 1.0f)),
+            "OK: %d windows, sync_err [%.4g, %.4g]", n, c.result.min_val, c.result.max_val);
+        const int ee = c.result.snapshot.error_estim;
+        if (ee == 0 || ee == 2) {
+            ImGui::TextDisabled("at the error floor: %d (%.1f%%); no finite residual: %d",
+                                hit, n > 0 ? 100.0 * hit / n : 0.0, n - fin);
+        } else {
+            std::vector<double> v;
+            for (double e : c.result.sync_error) if (std::isfinite(e)) v.push_back(e);
+            if (!v.empty()) {
+                std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+                ImGui::TextDisabled("estimator %d: median %.4g; non-finite: %d", ee, v[v.size() / 2], n - fin);
+            }
+        }
+        if (!c.result.gn_work.empty()) {
+            std::vector<double> w = c.result.gn_work;
+            std::nth_element(w.begin(), w.begin() + w.size() / 2, w.end());
+            ImGui::TextDisabled("median scheme steps per window: %.0f", w[w.size() / 2]);
+        }
+    } else if (c.last_run_ok) {
         if (c.mode == 0)
             ImGui::TextColored(readable_text(ImVec4(0.4f, 1.0f, 0.4f, 1.0f)),
                 "OK: traj %d pts, sync_err [%.4g, %.4g]",
@@ -801,8 +1196,68 @@ void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
                     "diverged: %d of %d cells (maxValue / nan-inf)",
                     c.result.diverged_cells, c.result.total_cells);
         }
-    } else if (!c.last_error.empty()) {
-        draw_error_box("##fs_err", c.last_error, /*lines*/ 10);
+    } else if (!c.last_error.empty() && c.run_method == method) {
+        static const char* const kErrId[kTrsMethods] = { "##fs_err", "##gn_err", "##vk_err", "##rc_err" };
+        draw_error_box(kErrId[method], c.last_error, /*lines*/ 10);
     }
+}
+
+// Окно Controls Fast Synchro — как в Parametric: общие Run / Run all сверху, под ними
+// вкладки-методы, ниже общий раздел Plot windows. Run — активная подвкладка активной
+// вкладки; Run all — группы по вкладкам, отмеченное идёт в fastsync_queue.
+void draw_fastsync_controls(AppModel& model, SystemLibrary& lib) {
+    FastSyncAnalysisSession& s = model.fastsync_session;
+    const int tab = (s_fs_tab >= 0 && s_fs_tab < kTrsMethods) ? s_fs_tab : 0;
+    const int ci  = active_own[tab];
+    const bool ci_ok = ci >= 0 && ci < (int)s.configs.size() && fs_method_of(s.configs[(size_t)ci]) == tab;
+    {
+        static const char* const kPick[kTrsMethods] = { "pfs_", "gfs_", "vfs_", "rfs_" };
+        std::vector<RunAllGroup> groups;
+        for (int m = 0; m < kTrsMethods; ++m) {
+            std::vector<int> idx;
+            for (int i = 0; i < (int)s.configs.size(); ++i)
+                if (fs_method_of(s.configs[(size_t)i]) == m) idx.push_back(i);
+            groups.push_back(RunAllGroup{
+                kTrsName[m], kPick[m], (int)idx.size(),
+                [&s, idx](int i) { return s.configs[(size_t)idx[(size_t)i]].label; },
+                [&model, idx](int i) { model.enqueue_fastsync(idx[(size_t)i]); } });
+        }
+        draw_run_and_run_all("##run_all_fastsync", s.in_flight, !ci_ok,
+                             s.in_flight || s.configs.empty(), 160.0f,
+                             [&model, &s, tab, ci, ci_ok]() {
+                                 if (!ci_ok) return;
+                                 s.active_config_index = ci;
+                                 // Результат должен быть виден: пресета нет ни в одном окне —
+                                 // новое окно этой вкладки с ним.
+                                 bool shown = false;
+                                 for (const auto& w : model.fastsync_plot_windows)
+                                     shown |= (!w.members.empty() && w.members[0] == ci);
+                                 if (!shown) model.add_fastsync_plot_window(tab, { ci });
+                                 model.run_fastsync(ci);
+                             },
+                             // Cancel — между Run и Run all.
+                             [&s]() {
+                                 ImGui::SameLine();
+                                 if (s.in_flight && ImGui::Button("Cancel")) s.request_cancel();
+                             },
+                             groups,
+                             [&model]() { model.start_next_in_fastsync_queue(); },
+                             model.fastsync_queue().size());
+    }
+    ImGui::Separator();
+
+    if (ImGui::BeginTabBar("##fs_methods")) {
+        for (int m = 0; m < kTrsMethods; ++m) {
+            if (ImGui::BeginTabItem(kTrsName[m])) {
+                s_fs_tab = m;
+                draw_trs_controls(model, lib, m);
+                ImGui::EndTabItem();
+            }
+        }
+        ImGui::EndTabBar();
+    }
+
+    // Окна графиков: тип — вкладка, Members — подвкладка (как в Parametric).
+    draw_fs_plot_windows_manager(model, s_fs_tab, s.active_config_index);
 }
 }

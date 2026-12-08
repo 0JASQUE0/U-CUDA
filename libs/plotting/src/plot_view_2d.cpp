@@ -605,6 +605,13 @@ void Plot2DView::render(PlotRenderer& renderer,
     const bool grid_under = wp.grid && !wp.grid_on_top;
     const bool grid_top   = wp.grid && wp.grid_on_top;
     const float fbo_a     = grid_under ? 0.0f : ba;
+    // Прозрачный кадр очищается в чёрный (0,0,0,0): тогда сглаженные края, сжатые MSAA, и
+    // полупрозрачные линии лежат в нём с premultiplied-цветом (c·a, a), и в «5. Вывод FBO» он
+    // кладётся смешиванием (ONE, 1 − SRC_ALPHA). Очистка в цвет фона с обычным (SRC_ALPHA, …)
+    // при выводе умножала цвет на альфу второй раз — траектории тускнели при снятом Grid over data.
+    const float fbo_r = grid_under ? 0.0f : br;
+    const float fbo_g = grid_under ? 0.0f : bg;
+    const float fbo_b = grid_under ? 0.0f : bb;
     float mvp[16];
     // Границы — в экранной координате: VBO залит тем же преобразованием.
     // В ТОМ ЖЕ начале координат, в котором залит VBO (см. series_origin_x_):
@@ -717,7 +724,7 @@ void Plot2DView::render(PlotRenderer& renderer,
         renderer.draw_line_thick_2d(g.vbo, g.point_count, mvp, color, width);
     };
     if (!frame_cached) {
-        renderer.begin_frame(plot_w, plot_h, br, bg, bb, fbo_a);
+        renderer.begin_frame(plot_w, plot_h, fbo_r, fbo_g, fbo_b, fbo_a);
         for (int k = (int)series_cache_.size() - 1; k >= 0; --k) {
             if (!eff_visible(k)) continue;
             const GpuLineSeries& g = series_cache_.get(k);
@@ -798,10 +805,15 @@ void Plot2DView::render(PlotRenderer& renderer,
         dl->AddRectFilled(img_pos, ImVec2(img_pos.x + plot_w, img_pos.y + plot_h),
                           ImGui::ColorConvertFloat4ToU32(ImVec4(br, bg, bb, ba)));
         draw_grid_lines(dl);
+        // Кадр premultiplied (см. fbo_r): смешивание ONE, 1 − SRC_ALPHA только на эту картинку.
+        dl->AddCallback([](const ImDrawList*, const ImDrawCmd*) {
+            glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        }, nullptr);
     }
     dl->AddImage((ImTextureID)(intptr_t)renderer.texture_id(),
         img_pos, ImVec2(img_pos.x + plot_w, img_pos.y + plot_h),
         ImVec2(0, 1), ImVec2(1, 0));
+    if (grid_under) dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
     if (x_bands && sx1 != sx0) {
         const float strip_top = img_pos.y - band_height;
         dl->PushClipRect(ImVec2(img_pos.x, strip_top), ImVec2(img_pos.x + plot_w, img_pos.y + plot_h), true);

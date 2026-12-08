@@ -2100,9 +2100,12 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 	//
 	// Мастер в t0 — timedomain[startDataIndex] при любом type_of_synch: при bidir
 	// Xm ровно оттуда и проинициализирован парой строк выше.
+	// Ошибка по всем переменным или по одной (g_fsErrVar, fsErrRange).
+	int fsELo, fsEHi;
+	fsErrRange(amountOfX, fsELo, fsEHi);
 	numb err_start = 0;
 	if (error_estim == 4 || error_estim == 5 || error_estim == 6) {
-		for (int j = 0; j < amountOfX; ++j) {
+		for (int j = fsELo; j < fsEHi; ++j) {
 			numb e = timedomain[startDataIndex + j] - Xs[j];
 			err_start += e * e;
 		}
@@ -2134,27 +2137,27 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 
 			if (error_estim == 0) {
 				if (m == iterOfSynchr - 1) {
-					for (int j = 0; j < amountOfX; ++j)
+					for (int j = fsELo; j < fsEHi; ++j)
 						rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				}
 			}
 			else if (error_estim == 1) {			
 				if (i == amountOfIterations - 2) {
 					rms_error = 0;
-					for (int j = 0; j < amountOfX; ++j)
+					for (int j = fsELo; j < fsEHi; ++j)
 						rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				}
 			}
 			else if (error_estim == 2) {
 				if (m == iterOfSynchr - 1 && i == amountOfIterations - 2) {
 					rms_error = 0;
-					for (int j = 0; j < amountOfX; ++j)
+					for (int j = fsELo; j < fsEHi; ++j)
 						rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				}
 			}
 			else if (error_estim == 3) {
 				rms_error = 0;
-				for (int j = 0; j < amountOfX; ++j)
+				for (int j = fsELo; j < fsEHi; ++j)
 					rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				rms_error = (sqrt(rms_error));
 				if (rms_error <= FS_error_trs) {
@@ -2238,7 +2241,7 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 	// в автошкалу.
 	if (error_estim == 4 || error_estim == 5 || error_estim == 6) {
 		numb err_stop = 0;
-		for (int j = 0; j < amountOfX; ++j) {
+		for (int j = fsELo; j < fsEHi; ++j) {
 			numb e = (type_of_synch == 1 ? Xm[j] : timedomain[startDataIndex + j]) - Xs[j];
 			err_stop += e * e;
 		}

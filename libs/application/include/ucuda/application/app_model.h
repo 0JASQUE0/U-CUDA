@@ -518,6 +518,18 @@ public:
     void remove_dft1d_plot_window(int pos);
     void load_or_init_dft1d_plot_windows(const std::string& json);
 
+    // Окна графиков Fast Synchro (см. FastSyncPlotWindow) — как parametric_plot_windows:
+    // тип окна — вкладка (метод), members — её подвкладка. Файл _last_fastsync_windows.
+    std::vector<FastSyncPlotWindow> fastsync_plot_windows;
+    int  next_fastsync_plot_window_id = 1;
+    int  fastsync_layout_generation = 0;
+    bool fastsync_plot_windows_dirty = false;
+
+    void add_fastsync_plot_window(int method, std::vector<int> initial_members);
+    void remove_fastsync_plot_window(int pos);
+    // Пустой json — по окну на каждую вкладку, у которой есть подвкладки (первая из них).
+    void load_or_init_fastsync_plot_windows(const std::string& json);
+
     // Dynamic plot windows for Order mode (see OrderPlotWindow).
     std::vector<OrderPlotWindow> order_plot_windows;
     int  next_order_plot_window_id = 1;

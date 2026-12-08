@@ -255,6 +255,12 @@ void AppModel::tick(SystemLibrary& lib) {
             lib.save_session(model.loaded_name, "_last_fastsync",
                              session_to_json_fastsync(model.fastsync_session));
     }
+    if (model.fastsync_plot_windows_dirty) {
+        if (!model.loaded_name.empty())
+            lib.save_session(model.loaded_name, "_last_fastsync_windows",
+                             session_to_json_fastsync_windows(model.fastsync_plot_windows));
+        model.fastsync_plot_windows_dirty = false;
+    }
     // Order: тот же контракт, что у FastSync — без poll() in_flight никогда не
     // сбросится и "Running" повиснет навсегда. Сессию и окна пишет
     // autosave_order_session — по любому изменению, а не по завершении.

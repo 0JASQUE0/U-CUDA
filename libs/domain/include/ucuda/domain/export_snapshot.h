@@ -245,6 +245,14 @@ struct FastSyncSnapshot {
     int                anderson_m       = 0;
     double             anderson_beta    = 1.0;
     double             anderson_tau     = 1.0;
+    // Ошибка синхронизации: -1 — по всем переменным, j — только по переменной j.
+    int                err_var          = -1;
+    // GN_TRS (method == 1) — см. FastSyncRequest::method.
+    int                method           = 0;
+    int                gn_obs = 0, gn_k = 5, gn_p = 8, gn_iters = 15;
+    double             gn_bank_time = 50.0, gn_fd = 1e-7;
+    double             rc_q = 1000.0, rc_p0 = 100.0;   // TRS_Riccati (method == 3)
+    std::vector<double> gn_bank_ic;
     // ПИД-связь: k_forward/k_backward выше — Kp.
     bool                pid = false;
     std::vector<double> ki_forward, ki_backward;
