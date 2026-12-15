@@ -449,9 +449,12 @@ __device__ __forceinline__ void rcStep(numb* X, numb* P, const numb mNext, const
         const numb d = fdRel * fmax((numb)1, fabs(X[k]));
         Xc[k] += d;
         gnModelStep(Xc, values, hs, zeros);
-        for (int j = 0; j < AMOUNTOFX; ++j) F[j * AMOUNTOFX + k] = (Xc[j] - Xp[j]) / d;
+        // Деление в FP64 дорогое: одно на столбец, дальше умножение.
+        const numb rd = (numb)1 / d;
+        for (int j = 0; j < AMOUNTOFX; ++j) F[j * AMOUNTOFX + k] = (Xc[j] - Xp[j]) * rd;
     }
-    // Pp = F P Fᵀ + Q|h| I
+    // Pp = F P Fᵀ + Q|h| I. P симметрична, поэтому Pp и новая P считаются только в
+    // верхнем треугольнике (j >= i) и отражаются: симметрия точная, без усреднения.
     numb FP[AMOUNTOFX * AMOUNTOFX], Pp[AMOUNTOFX * AMOUNTOFX];
     for (int i = 0; i < AMOUNTOFX; ++i)
         for (int j = 0; j < AMOUNTOFX; ++j) {
@@ -460,24 +463,22 @@ __device__ __forceinline__ void rcStep(numb* X, numb* P, const numb mNext, const
             FP[i * AMOUNTOFX + j] = s;
         }
     for (int i = 0; i < AMOUNTOFX; ++i)
-        for (int j = 0; j < AMOUNTOFX; ++j) {
+        for (int j = i; j < AMOUNTOFX; ++j) {
             numb s = 0;
             for (int k = 0; k < AMOUNTOFX; ++k) s += FP[i * AMOUNTOFX + k] * F[j * AMOUNTOFX + k];
-            Pp[i * AMOUNTOFX + j] = s + ((i == j) ? Q * ah : (numb)0);
+            s += (i == j) ? Q * ah : (numb)0;
+            Pp[i * AMOUNTOFX + j] = s; Pp[j * AMOUNTOFX + i] = s;
         }
-    const numb S = Pp[obs * AMOUNTOFX + obs] + RC_R / ah;
+    const numb rS = (numb)1 / (Pp[obs * AMOUNTOFX + obs] + RC_R / ah);
     numb K[AMOUNTOFX];
-    for (int i = 0; i < AMOUNTOFX; ++i) K[i] = Pp[i * AMOUNTOFX + obs] / S;
+    for (int i = 0; i < AMOUNTOFX; ++i) K[i] = Pp[i * AMOUNTOFX + obs] * rS;
     if (moveX) {
         const numb e = mNext - Xp[obs];
         for (int i = 0; i < AMOUNTOFX; ++i) X[i] = Xp[i] + K[i] * e;
     }
     for (int i = 0; i < AMOUNTOFX; ++i)
-        for (int j = 0; j < AMOUNTOFX; ++j)
-            P[i * AMOUNTOFX + j] = Pp[i * AMOUNTOFX + j] - K[i] * Pp[obs * AMOUNTOFX + j];
-    for (int i = 0; i < AMOUNTOFX; ++i)
-        for (int j = i + 1; j < AMOUNTOFX; ++j) {
-            const numb s = (numb)0.5 * (P[i * AMOUNTOFX + j] + P[j * AMOUNTOFX + i]);
+        for (int j = i; j < AMOUNTOFX; ++j) {
+            const numb s = Pp[i * AMOUNTOFX + j] - K[i] * Pp[obs * AMOUNTOFX + j];
             P[i * AMOUNTOFX + j] = s; P[j * AMOUNTOFX + i] = s;
         }
     // Коэффициент этого шага — для клонов Беннеттина (оценщик 7).
