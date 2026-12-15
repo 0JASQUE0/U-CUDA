@@ -38,6 +38,12 @@ ucuda_runtime(fastsync_anderson_test)
 add_test(NAME fastsync_anderson_gpu COMMAND fastsync_anderson_test)
 set_tests_properties(fastsync_anderson_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "gpu")
 
+add_executable(fastsync_riccati_test fastsync_riccati_test.cpp)
+target_link_libraries(fastsync_riccati_test PRIVATE ucuda::cuda ucuda::equations ucuda::platform CUDA::cuda_driver)
+ucuda_runtime(fastsync_riccati_test)
+add_test(NAME fastsync_riccati_gpu COMMAND fastsync_riccati_test)
+set_tests_properties(fastsync_riccati_gpu PROPERTIES SKIP_RETURN_CODE 77 LABELS "gpu")
+
 add_executable(neural_cuba_test neural_cuba_test.cpp)
 target_link_libraries(neural_cuba_test PRIVATE ucuda::cuda ucuda::platform CUDA::cuda_driver)
 ucuda_runtime(neural_cuba_test)
