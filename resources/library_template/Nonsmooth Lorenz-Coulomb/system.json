@@ -1,0 +1,17 @@
+{
+  "name": "Nonsmooth Lorenz-Coulomb",
+  "note": "Lorenz system with Coulomb (dry) friction mu*sign(y) in the second equation. sign(y) = copysign(1, y)*ceil(fmin(abs(y), 1)): 1 for y > 0, -1 for y < 0, 0 at y = 0. Parameters sigma = 10, rho = 28, beta = 8/3, mu = 0.5. With x' = y instead of sigma*(y - x) the trajectory drifts off to infinity.",
+  "kind": "ode",
+  "mode": "Plain",
+  "plain_text": "x' = sigma*(y - x) \\\\\ny' = x*(rho - z) - y + mu*copysign(1, y)*ceil(fmin(abs(y), 1)) \\\\\nz' = x*y - beta*z",
+  "vars_text": "x, y, z",
+  "params_text": "sigma, rho, beta, mu",
+  "param_order": "AsInAlphabet",
+  "scheme_euler": false,
+  "scheme_rk4": true,
+  "scheme_dop853": true,
+  "scheme_cd": true,
+  "step_h": "0.005",
+  "init_conditions": {"x": "0.2", "y": "0.2", "z": "0.2"},
+  "param_values": {"sigma": "10", "rho": "28", "beta": "8/3", "mu": "0.5"}
+}

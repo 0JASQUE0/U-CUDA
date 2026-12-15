@@ -28,6 +28,7 @@ struct LS1DResult;
 struct LS2DResult;
 struct BasinsResult;
 struct FastSyncResult;
+struct FastSyncTrace;
 struct OrderResult;
 struct PerfResult;
 struct StabilityResult;
@@ -140,6 +141,10 @@ bool export_lle2d(const LLE2DResult&         res, const std::string& path);
 bool export_ls2d (const LS2DResult&          res, const std::string& path);
 bool export_basins(const BasinsResult&       res, const std::string& path);
 bool export_fastsync(const FastSyncResult&   res, const std::string& path);
+// История ошибки одной точки (окно «Error per iteration»): <path> — столбцы t, fwd_1, bwd_1, ...
+// (строка i — точка окна, t = i*h; ячейка без данных пустая), <path>_config.csv — настройки
+// расчёта (res.snapshot) и сама точка.
+bool export_fastsync_trace(const FastSyncResult& res, const FastSyncTrace& tr, const std::string& path);
 
 // Order / Performance — снимок настроек для <path>_config.csv. Результат
 // движка не носит ни схемы, ни параметров системы (в отличие от остальных

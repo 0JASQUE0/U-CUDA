@@ -331,6 +331,13 @@ struct FastSyncAnalysisSession : FastSyncAnalysisState {
     void remove_config(int i);
     bool run(ParametricEngine& engine, int config_idx);
     bool run_async(ParametricEngine& engine, int config_idx);
+    // История ошибки выбранной точки (FastSyncConfig::trace_point) — тот же in_flight,
+    // что у общего расчёта. false — нечего запускать (нет точки, нет траектории, GN, занят).
+    bool run_trace_async(ParametricEngine& engine, int config_idx);
+    // Первый конфиг с trace_pending, если сессия свободна; иначе ничего.
+    bool start_pending_trace(ParametricEngine& engine);
+    // Идёт расчёт истории точки, а не общий (running_config_index — его конфиг).
+    bool running_trace = false;
     void request_cancel();
     bool poll();
 };

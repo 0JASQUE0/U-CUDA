@@ -2046,12 +2046,19 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 	const unsigned long long icCell,
 	const int gsWarmup,
 	const volatile int* cancelFlag,
-	int* progressCounter)
+	int* progressCounter,
+	numb* trace)
 {
+	// trace != nullptr — история ошибки одной точки (fsTraceAttrCUDA): на каждом
+	// проходе m пишется ||Xm − Xs|| (переменные fsErrRange) в каждой точке окна,
+	// trace[(2m + dir) * amountOfIterations + i], dir 0 — вперёд, 1 — назад, i — индекс
+	// точки окна (время i*h). Ранних выходов оценщиков 1 и 3 и Беннеттина тогда нет:
+	// проходы те же, что у обычного расчёта, возвращаемое значение не нужно.
+
 	// error_estim 7 — Беннеттин поверх того же цикла вперёд-назад; окно мастера
 	// залито заранее (fillFSMasterTrajectory). Только unidirectional — см.
 	// комментарий у fsBenettinCycleExponent.
-	if (error_estim == 7) {
+	if (error_estim == 7 && trace == nullptr) {
 		if (type_of_synch != 0)
 			return fsDivergedError();
 		return fsBenettinCycleExponent(timedomain + startDataIndex, values, h, amountOfIterations,
@@ -2134,6 +2141,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				for (int j = 0; j < amountOfX; ++j)
 					Xm[j] = timedomain[startDataIndex + i * amountOfX + j];
 			}
+			if (trace != nullptr)
+				trace[(size_t)(2 * m) * amountOfIterations + i] = fsErrNorm(Xm, Xs, fsELo, fsEHi);
 
 			if (error_estim == 0) {
 				if (m == iterOfSynchr - 1) {
@@ -2160,7 +2169,7 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				for (int j = fsELo; j < fsEHi; ++j)
 					rms_error = rms_error + (Xm[j] - Xs[j]) * (Xm[j] - Xs[j]);
 				rms_error = (sqrt(rms_error));
-				if (rms_error <= FS_error_trs) {
+				if (rms_error <= FS_error_trs && trace == nullptr) {
 					return (numb)(i + 1)*h;
 				}
 
@@ -2180,9 +2189,15 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 
 		}
 
+		if (trace != nullptr) {
+			const numb* Mend = (type_of_synch == 0)
+				? timedomain + startDataIndex + (amountOfIterations - 1) * amountOfX : Xm;
+			trace[(size_t)(2 * m) * amountOfIterations + amountOfIterations - 1] = fsErrNorm(Mend, Xs, fsELo, fsEHi);
+		}
+
 		if (error_estim == 1) {
 			rms_error = (sqrt(rms_error));
-			if ( rms_error <= FS_error_trs ) {
+			if ( rms_error <= FS_error_trs && trace == nullptr ) {
 				//delete[] Xm;
 				//delete[] Xs;
 				//delete[] X_prev;
@@ -2204,6 +2219,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				for (int j = 0; j < amountOfX; ++j)
 					Xm[j] = timedomain[startDataIndex + i * amountOfX + j];
 			}
+			if (trace != nullptr)
+				trace[(size_t)(2 * m + 1) * amountOfIterations + i] = fsErrNorm(Xm, Xs, fsELo, fsEHi);
 
 			if (type_of_synch == 1) { // bidirectional sycnhro
 				for (int j = 0; j < amountOfX; ++j) {
@@ -2217,6 +2234,11 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 				fsCouple(Xm, X_prev, K_local, values, h, 0, pidM);
 			}
 
+		}
+
+		if (trace != nullptr) {
+			const numb* Mbeg = (type_of_synch == 0) ? timedomain + startDataIndex : Xm;
+			trace[(size_t)(2 * m + 1) * amountOfIterations] = fsErrNorm(Mbeg, Xs, fsELo, fsEHi);
 		}
 
 		// Xs = G(x_k) -> x_{k+1}: смешивание Андерсона или откат после разлёта.

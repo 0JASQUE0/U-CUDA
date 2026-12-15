@@ -179,6 +179,14 @@ __device__ __forceinline__ void fsErrRange(const int n, int& lo, int& hi)
 	else                 { lo = 0; hi = n; }
 }
 
+// ||a − b|| по переменным [lo, hi) — точка истории ошибки (fsTraceAttrCUDA, rcTrsAttrCUDA).
+__device__ __forceinline__ numb fsErrNorm(const numb* a, const numb* b, const int lo, const int hi)
+{
+	numb e2 = 0;
+	for (int j = lo; j < hi; ++j) { const numb e = a[j] - b[j]; e2 += e * e; }
+	return sqrt(e2);
+}
+
 struct FsAnderson {
 	numb dX[FS_AA_M][AMOUNTOFX];   // столбцы истории, старый — 0, новый — nh-1
 	numb dF[FS_AA_M][AMOUNTOFX];

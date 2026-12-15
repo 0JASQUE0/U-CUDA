@@ -107,6 +107,37 @@ extern "C" __global__ void fillFSMasterTrajectory(
 }
 
 // ---------------------------------------------------------------------------
+// История ошибки одной точки аттрактора (PID_TRS, BFN_vecK): тот же цикл
+// вперёд-назад, что у calculateDiscreteModelforFastSynchroCUDA, в один поток.
+// window — окно мастера этой точки (LW точек, залито fillFSMasterTrajectory из
+// состояния точки), icCell — индекс точки (отступ Random IC тот же, что в общем
+// расчёте). trace — 2 * cycles * LW, раскладка — см. loopCalculateDiscreteModelForFastSynchro.
+extern "C" __global__ void fsTraceAttrCUDA(
+    const int LW,
+    const numb h,
+    const numb* values,
+    const numb* kF,
+    const numb* kB,
+    const int cycles,
+    const numb maxValue,
+    numb* window,
+    const numb* initSlave,
+    const int icRandomOffset,
+    const numb icEps,
+    const unsigned long long icSeed,
+    const unsigned long long icCell,
+    const int gsWarmup,
+    numb* trace,
+    const volatile int* cancelFlag,
+    int*  progressCounter)
+{
+    if (threadIdx.x != 0 || blockIdx.x != 0) return;
+    loopCalculateDiscreteModelForFastSynchro(initSlave, values, h, kF, kB, (numb)cycles, LW, AMOUNTOFX,
+        maxValue, window, 0, icRandomOffset, icEps, icSeed, icCell, gsWarmup,
+        cancelFlag, progressCounter, trace);
+}
+
+// ---------------------------------------------------------------------------
 // GN_TRS — восстановление старта окна по ОДНОЙ наблюдаемой переменной методом
 // Гаусса–Ньютона (вкладка GN_TRS). Обратного прохода и связи нет.
 //
@@ -520,14 +551,20 @@ extern "C" __global__ void rcTrsAttrCUDA(
     const numb maxValue,
     numb* output,
     const volatile int* cancelFlag,
-    int*  progressCounter)
+    int*  progressCounter,
+    // История ошибки одной точки (nPts = 1): cellBase — индекс точки для отступа
+    // Random IC, trace — 2 * cycles * LW, trace[(2m + dir) * LW + i] = ||M[i] − Xs||
+    // в точке i окна, dir 0 — вперёд, 1 — назад. Ранних выходов и Беннеттина нет.
+    // Обычный расчёт: 0 и nullptr.
+    const int cellBase,
+    numb* trace)
 {
     const int idx = threadIdx.x + blockIdx.x * blockDim.x;
     if (idx >= nPts) return;
     if (cancelFlag != nullptr && *cancelFlag != 0) { output[idx] = fsDivergedError(); return; }
     const numb* M = timeDomain + (size_t)idx * (size_t)preScaller * AMOUNTOFX;
 
-    if (error_estim == 7) {
+    if (error_estim == 7 && trace == nullptr) {
         output[idx] = rcBenettin(M, LW, obs, values, h, Q, P0, fdRel, maxValue, cycles, icEps, gsWarmup);
         if (progressCounter != nullptr) atomicAdd(progressCounter, 1);
         return;
@@ -538,7 +575,7 @@ extern "C" __global__ void rcTrsAttrCUDA(
     for (int i = 0; i < AMOUNTOFX * AMOUNTOFX; ++i) P[i] = 0;
     for (int i = 0; i < AMOUNTOFX; ++i) P[i * AMOUNTOFX + i] = P0;
     for (int j = 0; j < AMOUNTOFX; ++j)
-        Xs[j] = icRandomOffset ? M[j] + icEps * fsRandSymmetric(icSeed, (unsigned long long)idx, j) : initSlave[j];
+        Xs[j] = icRandomOffset ? M[j] + icEps * fsRandSymmetric(icSeed, (unsigned long long)(idx + cellBase), j) : initSlave[j];
 
     int lo, hi;
     fsErrRange(AMOUNTOFX, lo, hi);
@@ -552,18 +589,26 @@ extern "C" __global__ void rcTrsAttrCUDA(
         for (int i = 0; i < LW - 1; ++i) {
             numb e2 = 0;
             for (int j = lo; j < hi; ++j) { const numb e = M[(size_t)i * AMOUNTOFX + j] - Xs[j]; e2 += e * e; }
+            if (trace != nullptr) trace[(size_t)(2 * m) * LW + i] = sqrt(e2);
             if (error_estim == 0 && m == cycles - 1) rms += e2;
             if ((error_estim == 1 && i == LW - 2) || (error_estim == 2 && m == cycles - 1 && i == LW - 2)) rms = e2;
-            if (error_estim == 3 && sqrt(e2) <= (numb)FS_error_trs) { res = (numb)(i + 1) * h; done = true; break; }
+            if (error_estim == 3 && trace == nullptr && sqrt(e2) <= (numb)FS_error_trs) { res = (numb)(i + 1) * h; done = true; break; }
             rcStep(Xs, P, M[(size_t)(i + 1) * AMOUNTOFX + obs], obs, values, h, Q, fdRel, zk, true);
         }
         if (done) break;
+        if (trace != nullptr)
+            trace[(size_t)(2 * m) * LW + LW - 1] = fsErrNorm(M + (size_t)(LW - 1) * AMOUNTOFX, Xs, lo, hi);
         if (error_estim == 1) {
-            if (sqrt(rms) <= (numb)FS_error_trs) { res = (numb)(m + 1); done = true; break; }
+            if (trace == nullptr && sqrt(rms) <= (numb)FS_error_trs) { res = (numb)(m + 1); done = true; break; }
             rms = 0;
         }
-        for (int i = LW - 1; i > 0; --i)
+        for (int i = LW - 1; i > 0; --i) {
+            if (trace != nullptr)
+                trace[(size_t)(2 * m + 1) * LW + i] = fsErrNorm(M + (size_t)i * AMOUNTOFX, Xs, lo, hi);
             rcStep(Xs, P, M[(size_t)(i - 1) * AMOUNTOFX + obs], obs, values, -h, Q, fdRel, zk, true);
+        }
+        if (trace != nullptr)
+            trace[(size_t)(2 * m + 1) * LW] = fsErrNorm(M, Xs, lo, hi);
     }
 
     if (!done) {

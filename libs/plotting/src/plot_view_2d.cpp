@@ -218,6 +218,15 @@ void Plot2DView::fit_y() {
         axis_range_from_data(ymin, ymax, series_ylog_cached, pad_y, pad_frac, pad_degenerate_rel, y_axis.view_min, y_axis.view_max);
 }
 
+ImVec2 Plot2DView::data_to_screen(double x, double y) const {
+    const double sx = last_xlog_ ? std::log10(x > 0.0 ? x : 1e-300) : x;
+    const double sy = last_ylog_ ? std::log10(y > 0.0 ? y : 1e-300) : y;
+    const double dx = last_sx1_ - last_sx0_, dy = last_sy1_ - last_sy0_;
+    const float w = last_plot_max.x - last_plot_min.x, h = last_plot_max.y - last_plot_min.y;
+    return ImVec2(last_plot_min.x + (float)(dx != 0.0 ? (sx - last_sx0_) / dx : 0.5) * w,
+                  last_plot_min.y + (float)(dy != 0.0 ? (last_sy1_ - sy) / dy : 0.5) * h);
+}
+
 void Plot2DView::render(PlotRenderer& renderer,
     ImVec2 block_origin, ImVec2 avail_size,
     int owner_id,
@@ -900,6 +909,10 @@ void Plot2DView::render(PlotRenderer& renderer,
     std::snprintf(id_buf, sizeof(id_buf), "##plot_%d", owner_id);
     ImGui::InvisibleButton(id_buf, ImVec2((float)plot_w, (float)plot_h),
         ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    last_sx0_ = sx0; last_sx1_ = sx1; last_sy0_ = sy0; last_sy1_ = sy1;
+    last_xlog_ = xlog; last_ylog_ = ylog;
+    last_plot_min = img_pos;
+    last_plot_max = ImVec2(img_pos.x + (float)plot_w, img_pos.y + (float)plot_h);
     if (plot_probe_enabled()) {   // UI tests: data -> screen of this frame's view (plot_axis.h)
         const float pw = (float)plot_w, ph = (float)plot_h;
         plot_probe_note(ImGui::GetItemID(), [=](double x, double y) {

@@ -1034,6 +1034,10 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
     o << "\"invert_depth\":"      << (c.invert_depth ? "true" : "false") << ",";
     o << "\"plot_3d\":"           << (c.plot_3d ? "true" : "false") << ",";
     o << "\"axis_z_var\":"        << c.axis_z_var            << ",";
+    o << "\"trace_mode\":"        << (c.trace_mode ? "true" : "false") << ",";
+    o << "\"trace_point\":"       << c.trace_point           << ",";
+    o << "\"trace_iter\":"        << c.trace_iter            << ",";
+    o << "\"trace_cumulative\":"  << (c.trace_cumulative ? "true" : "false") << ",";
     o << "\"csv_save_enabled\":"  << (c.csv_save_enabled ? "true" : "false") << ",";
     o << "\"csv_output_path\":";  jstr(o, c.csv_output_path);  o << ",";
     o << "\"ic_master\":";        jmap(o, c.ic_master);        o << ",";
@@ -1111,6 +1115,11 @@ bool read_fastsync_field(JP& p, FastSyncConfig& c, const std::string& key) {
     else if (key == "invert_depth")        c.invert_depth        = p.boolean();
     else if (key == "plot_3d")             c.plot_3d             = p.boolean();
     else if (key == "axis_z_var")          c.axis_z_var          = std::stoi(p.str_or_num());
+    // История ошибки точки; старые сессии — режим выключен, точки нет.
+    else if (key == "trace_mode")          c.trace_mode          = p.boolean();
+    else if (key == "trace_point")         c.trace_point         = std::stoi(p.str_or_num());
+    else if (key == "trace_iter")          c.trace_iter          = std::stoi(p.str_or_num());
+    else if (key == "trace_cumulative")    c.trace_cumulative    = p.boolean();
     else if (key == "csv_save_enabled")    c.csv_save_enabled    = p.boolean();
     else if (key == "csv_output_path")     c.csv_output_path     = p.str();
     else if (key == "decimator_view")      p.skip_value();   // legacy, не используется
