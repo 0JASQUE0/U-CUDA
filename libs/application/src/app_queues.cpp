@@ -428,7 +428,12 @@ bool AppModel::start_next_in_neural_queue() {
 }
 
 bool AppModel::start_next_in_fastsync_queue() {
-    return run_next_queued(fastsync_session, fastsync_queue_, parametric_engine);
+    if (run_next_queued(fastsync_session, fastsync_queue_, parametric_engine)) return true;
+    // История ошибки выбранной точки (щелчок по траектории) — после очереди общих расчётов.
+    if (fastsync_session.in_flight || !fastsync_queue_.empty()) return false;
+    bool pending = false;
+    for (const auto& c : fastsync_session.configs) pending = pending || c.trace_pending;
+    return pending && fastsync_session.start_pending_trace(ensure_engine());
 }
 
 void AppModel::remove_bifurcation_diagram(int i) {

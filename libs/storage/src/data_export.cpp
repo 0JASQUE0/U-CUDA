@@ -1050,6 +1050,40 @@ bool export_fastsync(const FastSyncResult& res, const std::string& path)
     return true;
 }
 
+bool export_fastsync_trace(const FastSyncResult& res, const FastSyncTrace& tr, const std::string& path)
+{
+    if (tr.lw <= 0 || tr.cycles <= 0 || tr.err.size() < (size_t)2 * tr.cycles * tr.lw) return false;
+    std::ofstream cfg(path + "_config.csv");
+    if (!cfg.is_open()) return false;
+    write_fastsync_config(cfg, res.snapshot);
+    cfg << std::setprecision(set_precision);
+    cfg << "error history point = " << tr.point << "\n";
+    cfg << "error history x0 =";
+    for (size_t j = 0; j < tr.x0.size(); ++j) cfg << (j ? ", " : " ") << tr.x0[j];
+    cfg << "\n";
+    cfg << "error history = ||Xm - Xs|| over "
+        << (tr.err_var < 0 ? std::string("all variables") : "variable #" + std::to_string(tr.err_var))
+        << "; fwd_k / bwd_k - forward / backward pass of iteration k; t = i*h inside the window\n";
+    cfg.close();
+
+    std::ofstream out(path);
+    if (!out.is_open()) return false;
+    out << std::setprecision(set_precision);
+    out << "t";
+    for (int m = 1; m <= tr.cycles; ++m) out << ",fwd_" << m << ",bwd_" << m;
+    out << "\n";
+    for (int i = 0; i < tr.lw; ++i) {
+        out << (double)i * tr.h;
+        for (int c = 0; c < 2 * tr.cycles; ++c) {
+            const double v = tr.err[(size_t)c * tr.lw + i];
+            out << ',';
+            if (std::isfinite(v)) out << v;
+        }
+        out << "\n";
+    }
+    return true;
+}
+
 // Order / Performance
 
 static void write_order_config(std::ofstream& out, const OrderSnapshot& s, bool perf)

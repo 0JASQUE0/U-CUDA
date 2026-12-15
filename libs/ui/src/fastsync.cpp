@@ -15,6 +15,55 @@ static int fs_method_of(const FastSyncConfig& c) {
 }
 
 namespace ucuda::ui_detail {
+// Режим истории ошибки: щелчок ЛКМ без сдвига (без Ctrl/Shift) по полю [pmin, pmax] выбирает
+// ближайшую к курсору точку траектории не дальше 15 px; proj(i, out) — экранная позиция точки i,
+// false — точку не видно. -1 — выбора в этом кадре нет. Сдвиг мыши — по-прежнему пан/вращение.
+static int fs_pick_point(unsigned oid, ImVec2 pmin, ImVec2 pmax, int n,
+                         const std::function<bool(int, ImVec2&)>& proj) {
+    static std::map<unsigned, ImVec2> press;
+    ImGuiIO& io = ImGui::GetIO();
+    const bool inside = ImGui::IsMouseHoveringRect(pmin, pmax)
+                     && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+    if (inside && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyCtrl && !io.KeyShift && !io.KeyAlt)
+        press[oid] = io.MousePos;
+    auto it = press.find(oid);
+    if (it == press.end() || !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) return -1;
+    const ImVec2 p0 = it->second;
+    press.erase(it);
+    const float dx = io.MousePos.x - p0.x, dy = io.MousePos.y - p0.y;
+    if (dx * dx + dy * dy > 9.0f || !ImGui::IsMouseHoveringRect(pmin, pmax)) return -1;
+    int best = -1;
+    float best_d2 = 15.0f * 15.0f;
+    ImVec2 q;
+    for (int i = 0; i < n; ++i) {
+        if (!proj(i, q)) continue;
+        const float ex = q.x - io.MousePos.x, ey = q.y - io.MousePos.y;
+        const float d2 = ex * ex + ey * ey;
+        if (d2 < best_d2) { best_d2 = d2; best = i; }
+    }
+    return best;
+}
+
+// Маркер выбранной точки: кольцо с тёмной обводкой, в пределах поля.
+static void fs_draw_point_marker(ImVec2 p, ImVec2 pmin, ImVec2 pmax) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(pmin, pmax, true);
+    dl->AddCircle(p, 7.0f, IM_COL32(0, 0, 0, 230), 20, 4.0f);
+    dl->AddCircle(p, 7.0f, IM_COL32(255, 255, 255, 255), 20, 2.0f);
+    dl->AddCircleFilled(p, 2.0f, IM_COL32(255, 255, 255, 255));
+    dl->PopClipRect();
+}
+
+// Новая выбранная точка: история ставится в очередь (сессия может быть занята).
+static void fs_select_trace_point(FastSyncConfig& c, int point) {
+    if (point < 0) return;
+    c.trace_point = point;
+    c.trace = FastSyncTrace{};
+    c.trace.point = point;
+    c.trace_generation++;
+    c.trace_pending = true;
+}
+
 // График одного конфига ci в окне win_id. Виды и кэши — по (окно, конфиг): один и тот же
 // конфиг может лежать в нескольких окнах со своим зумом.
 static void draw_fastsync_plot_cfg(AppModel& model, const GuiCallbacks& cb, const int ci, const int win_id,
@@ -208,6 +257,22 @@ static void draw_fastsync_plot_cfg(AppModel& model, const GuiCallbacks& cb, cons
                       c.data_generation * 1000000 + axes_key, s3, vis, vis, fit);
             v3.popup_extras = nullptr;
 
+            if (c.trace_mode && c.run_method != 1) {
+                const ImVec2 pmin = v3.last_img_pos;
+                const ImVec2 pmax(pmin.x + v3.last_img_size.x, pmin.y + v3.last_img_size.y);
+                auto proj = [&](int i, ImVec2& out) {
+                    const double* row = &c.result.traj_full[(size_t)i * nX];
+                    float zc = 0.0f;
+                    out = project_to_screen(v3.last_mvp, (float)row[vx], (float)row[vy], (float)row[vz],
+                                            pmin, v3.last_img_size.x, v3.last_img_size.y, &zc);
+                    return zc >= -1.0f && zc <= 1.0f;
+                };
+                fs_select_trace_point(c, fs_pick_point(base_oid, pmin, pmax, n_in, proj));
+                ImVec2 q;
+                if (c.trace_point >= 0 && c.trace_point < n_in && proj(c.trace_point, q))
+                    fs_draw_point_marker(q, pmin, pmax);
+            }
+
             if (show_cb)
             draw_colorbar(ImGui::GetWindowDrawList(),
                           ImVec2(v3.last_img_pos.x + v3.last_img_size.x + kColorbarGap,
@@ -325,6 +390,18 @@ static void draw_fastsync_plot_cfg(AppModel& model, const GuiCallbacks& cb, cons
                  /*owner_id*/ (int)base_oid, gen_token,
                  series_in, vis, vis, fit);
         v.popup_extras = nullptr; // не утечь callback в другой кадр
+
+        if (c.trace_mode && c.run_method != 1) {
+            auto proj = [&](int i, ImVec2& out) {
+                const double* row = &c.result.traj_full[(size_t)i * nX];
+                out = v.data_to_screen(row[vx], row[vy]);
+                return true;
+            };
+            fs_select_trace_point(c, fs_pick_point(base_oid, v.last_plot_min, v.last_plot_max, n_in, proj));
+            ImVec2 q;
+            if (c.trace_point >= 0 && c.trace_point < n_in && proj(c.trace_point, q))
+                fs_draw_point_marker(q, v.last_plot_min, v.last_plot_max);
+        }
 
         // Colorbar справа — общая реализация (draw_colorbar). Марджины плота обязаны
         // совпадать с Plot2DView (он рисует внутри plot_avail): продублированные здесь
@@ -473,6 +550,158 @@ static void draw_fs_plot_windows_manager(AppModel& model, const int method, cons
     if (ImGui::Button("Reset windows layout")) model.fastsync_layout_generation++;
 }
 
+// Окна «Error per iteration»: по одному на конфиг с включённым режимом истории (не GN).
+// По X — время внутри окна синхронизации, по Y — ||Xm − Xs|| (лог-ось); на итерацию две
+// кривые: прямой проход сплошной (0 → window), обратный пунктиром (window → 0).
+// Счётчик итераций выбирает k; «Show 1..k» — все итерации до k, иначе только k-я.
+static void draw_fastsync_trace_windows(AppModel& model, const GuiCallbacks& cb) {
+    FastSyncAnalysisSession& s = model.fastsync_session;
+    auto& renderers = ui_resource<std::map<int, std::unique_ptr<PlotRenderer>>, 3031>();
+    auto& views     = ui_resource<std::map<int, std::unique_ptr<Plot2DView>>, 3032>();
+    struct TraceSeries { int gen = -1, k0 = -1, k1 = -1; std::vector<std::vector<double>> pts; };
+    auto& series_cache = ui_resource<std::map<int, TraceSeries>, 3033>();
+
+    for (int ci = 0; ci < (int)s.configs.size(); ++ci) {
+        FastSyncConfig& c = s.configs[(size_t)ci];
+        if (!c.trace_mode || c.run_method == 1 || c.mode != 0) continue;
+
+        const std::string title = "Error per iteration: " + c.label + "###fs_trace_" + std::to_string(ci);
+        ImGui::SetNextWindowPos(ImVec2(120.0f + 30.0f * (float)(ci % 5), 120.0f + 30.0f * (float)(ci % 5)),
+                                ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(760, 520), ImGuiCond_FirstUseEver);
+        bool open = true;
+        if (ImGui::Begin(title.c_str(), &open)) {
+            ImGui::PushID(ci);
+            const FastSyncTrace& tr = c.trace;
+            const bool busy = s.in_flight && s.running_trace && s.running_config_index == ci;
+            const int nX = c.result.amountOfX_traj;
+
+            if (c.trace_point < 0) {
+                ImGui::TextDisabled("Click a point of the coloured trajectory (2D or 3D plot).");
+            } else {
+                // Точка: номер, время от начала траектории (после транзиента) и состояние.
+                const int pre = std::max(1, parse_int_or(c.pre_scaller_text, 1));
+                std::string where = "Point #" + std::to_string(c.trace_point);
+                if (c.last_run_ok && c.result.mode == 0 && c.trace_point < c.result.n_pts_traj && nX > 0) {
+                    char buf[64];
+                    std::snprintf(buf, sizeof(buf), "   t = %.6g   (", (double)c.trace_point * pre * c.result.snapshot.h);
+                    where += buf;
+                    for (int j = 0; j < nX; ++j) {
+                        std::snprintf(buf, sizeof(buf), "%s%s = %.6g", j ? ", " : "",
+                                      j < (int)s.vars.size() ? s.vars[(size_t)j].c_str() : "x",
+                                      c.result.traj_full[(size_t)c.trace_point * nX + j]);
+                        where += buf;
+                    }
+                    where += ")";
+                    if (c.trace_point < (int)c.result.sync_error.size()) {
+                        std::snprintf(buf, sizeof(buf), "   map value = %.6g", c.result.sync_error[(size_t)c.trace_point]);
+                        where += buf;
+                    }
+                }
+                ImGui::TextUnformatted(where.c_str());
+            }
+
+            // Счётчик итераций.
+            const int cycles = tr.cycles > 0 ? tr.cycles : std::max(1, parse_int_or(c.iter_of_synchr_text, 100));
+            int k = (c.trace_iter <= 0 || c.trace_iter > cycles) ? cycles : c.trace_iter;
+            item_w(140);
+            if (ImGui::InputInt("Iteration##fs_trace_iter", &k, 1, 10)) c.trace_iter = std::clamp(k, 1, cycles);
+            k = std::clamp(k, 1, cycles);
+            ImGui::SameLine(); ImGui::Text("of %d", cycles);
+            ImGui::SameLine();
+            if (ImGui::Button("First##fs_trace_first")) c.trace_iter = 1;
+            ImGui::SameLine();
+            if (ImGui::Button("Last##fs_trace_last")) c.trace_iter = 0;
+            ImGui::SameLine();
+            ImGui::Checkbox("Show 1..k##fs_trace_cum", &c.trace_cumulative);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("On: iterations 1..k (colour runs from the first to the last).\nOff: iteration k only.");
+            k = (c.trace_iter <= 0 || c.trace_iter > cycles) ? cycles : c.trace_iter;
+
+            if (busy) {
+                const float p = s.progress_token ? s.progress_token->load() : 0.0f;
+                ImGui::Text("Computing the error history... %.0f%%", 100.0f * p);
+            } else if (c.trace_pending) {
+                ImGui::TextDisabled(c.last_run_ok ? "Waiting for the running job..." : "Press Run first.");
+            } else if (!tr.error.empty()) {
+                ImGui::TextColored(readable_text(ImVec4(1.0f, 0.45f, 0.35f, 1.0f)), "%s", tr.error.c_str());
+            }
+
+            const bool have = tr.ok && tr.lw > 1 && tr.cycles > 0
+                           && tr.err.size() >= (size_t)2 * tr.cycles * tr.lw && tr.point == c.trace_point;
+            if (have) {
+                const int k1 = std::min(k, tr.cycles);
+                const int k0 = c.trace_cumulative ? 1 : k1;
+                TraceSeries& ts = series_cache[ci];
+                const bool rebuilt = ts.gen != c.trace_generation || ts.k0 != k0 || ts.k1 != k1;
+                if (rebuilt) {
+                    ts.gen = c.trace_generation; ts.k0 = k0; ts.k1 = k1;
+                    ts.pts.assign((size_t)2 * (k1 - k0 + 1), {});
+                    for (int m = k0; m <= k1; ++m)
+                        for (int dir = 0; dir < 2; ++dir) {
+                            std::vector<double>& p = ts.pts[(size_t)2 * (m - k0) + dir];
+                            p.resize((size_t)2 * tr.lw);
+                            const double* e = &tr.err[(size_t)(2 * (m - 1) + dir) * tr.lw];
+                            for (int q = 0; q < tr.lw; ++q) {
+                                // Обратный проход идёт по времени окна от window к 0.
+                                const int i = dir == 0 ? q : tr.lw - 1 - q;
+                                p[(size_t)2 * q]     = (double)i * tr.h;
+                                // inf (разлёт) сломал бы автоподгонку осей: разрыв, как у NaN.
+                                p[(size_t)2 * q + 1] = std::isfinite(e[i]) ? e[i]
+                                                     : std::numeric_limits<double>::quiet_NaN();
+                            }
+                        }
+                }
+
+                auto& rslot = renderers[ci];
+                if (!rslot) rslot = std::make_unique<PlotRenderer>();
+                auto& vslot = views[ci];
+                if (!vslot) {
+                    vslot = std::make_unique<Plot2DView>();
+                    vslot->y_axis.display_log = true;
+                    vslot->show_zero_x = false;
+                    vslot->show_zero_y = false;
+                }
+                Plot2DView& v = *vslot;
+                v.x_axis.name = "t in window";
+                v.y_axis.name = (tr.err_var >= 0 && tr.err_var < (int)s.vars.size())
+                              ? "|e_" + s.vars[(size_t)tr.err_var] + "|" : std::string("||e||");
+                const int n_it = k1 - k0 + 1;
+                v.show_legend = n_it <= 4;
+
+                std::vector<PlotSeriesInput> in((size_t)2 * n_it);
+                for (int m = k0; m <= k1; ++m) {
+                    const float t = (n_it > 1) ? (float)(m - k0) / (float)(n_it - 1) : 1.0f;
+                    const ImVec4 col = ImGui::ColorConvertU32ToFloat4(
+                        cmap_sample_id(0.1f + 0.8f * t, colormap_id_or(c.colormap_idx, kColormapTurbo)));
+                    for (int dir = 0; dir < 2; ++dir) {
+                        PlotSeriesInput& si = in[(size_t)2 * (m - k0) + dir];
+                        si.points   = ts.pts[(size_t)2 * (m - k0) + dir].data();
+                        si.n_points = tr.lw;
+                        si.color    = ImVec4(col.x, col.y, col.z, 1.0f);
+                        si.label    = (dir == 0 ? "Forward " : "Backward ") + std::to_string(m);
+                        if (dir == 1) { si.dash_period_px = 10.0f; si.dash_on_px = 6.0f; }
+                    }
+                }
+                std::vector<bool> vis(in.size(), true);
+                const int token = (int)(((unsigned)c.trace_generation * 7919u + (unsigned)k0 * 131071u
+                                         + (unsigned)k1) & 0x3fffffffu);
+                v.popup_extras = [&c, &cb, busy]() {
+                    draw_export_menu_item(busy, cb, [&c](const std::string& p) {
+                        data_export::export_fastsync_trace(c.result, c.trace, p);
+                    });
+                };
+                v.render(*rslot, ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail(),
+                         0x5F70000 + ci, token, in, vis, vis, rebuilt);
+                v.popup_extras = nullptr;
+            }
+            ImGui::PopID();
+        }
+        ImGui::End();
+        if (!open) c.trace_mode = false;
+    }
+}
+
 void draw_fastsync_plot_windows(AppModel& model, const GuiCallbacks& cb) {
     auto& renderers = ui_resource<std::map<int, std::unique_ptr<PlotRenderer>>, 3030>();
     FastSyncAnalysisSession& s = model.fastsync_session;
@@ -514,6 +743,7 @@ void draw_fastsync_plot_windows(AppModel& model, const GuiCallbacks& cb) {
         renderers.erase(model.fastsync_plot_windows[(size_t)to_remove].id);
         model.remove_fastsync_plot_window(to_remove);
     }
+    draw_fastsync_trace_windows(model, cb);
 }
 }
 
@@ -722,6 +952,16 @@ static void draw_trs_controls(AppModel& model, SystemLibrary& lib, const int met
             if (c.axis_z_var < 0 || c.axis_z_var >= (int)s.vars.size()) c.axis_z_var = 2;
             item_w(kComboW, combo_items_need(items.data(), (int)items.size()));
             ImGui::Combo("Display Z var", &c.axis_z_var, items.data(), (int)items.size());
+        }
+        // История ошибки по итерациям: щелчок по точке траектории — окно ошибки.
+        if (!gn) {
+            if (ImGui::Checkbox("Error per iteration (click a point)##fs_trace", &c.trace_mode)) {
+                if (c.trace_mode && c.trace_point >= 0 && c.trace.err.empty()) c.trace_pending = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Click a point of the coloured trajectory (2D or 3D) to see the sync\n"
+                                  "error ||Xm - Xs|| inside the window on every forward and backward pass.\n"
+                                  "The coloured map itself is computed as before.");
         }
         ImGui::Separator();
     }

@@ -226,7 +226,8 @@ __device__ numb loopCalculateDiscreteModelForFastSynchro(
 	const unsigned long long icCell = 0,
 	const int gsWarmup = 0,
 	const volatile int* cancelFlag = nullptr,
-	int* progressCounter = nullptr);
+	int* progressCounter = nullptr,
+	numb* trace = nullptr);
 
 // Один шаг дискретной модели: новое состояние пишется обратно в x.
 __device__ __host__ __forceinline__  void calculateDiscreteModel(numb* x, UCUDA_TP(const numb ucuda_t) const numb* values, const numb h);

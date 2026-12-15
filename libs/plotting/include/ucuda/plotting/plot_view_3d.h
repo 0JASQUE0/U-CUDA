@@ -96,6 +96,9 @@ public:
     // Прямоугольник картинки, которым отработал последний render (для колорбара вызывающего).
     ImVec2 last_img_pos  = ImVec2(0, 0);
     ImVec2 last_img_size = ImVec2(0, 0);
+    // MVP последнего render() в координатах ДАННЫХ (масштаб осей уже внутри): с project_to_screen
+    // и last_img_pos/size переводит точку данных в пиксели (FastSync: выбор точки щелчком).
+    float last_mvp[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 
     void render(PlotRenderer& renderer,
         ImVec2 avail_pos, ImVec2 avail_size,

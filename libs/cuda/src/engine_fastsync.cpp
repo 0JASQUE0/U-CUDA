@@ -188,7 +188,10 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             // модуль без gnTrsAttrCUDA в списке имён не подхватился.
             if (gn) exprs.push_back("gnTrsAttrCUDA");
             if (rc) exprs.push_back("rcTrsAttrCUDA");
-            if (!compile_fs_module(src_template_fs_attr, gn ? ":fs_attr_gn" : (rc ? ":fs_attr_rc" : ":fs_attr"),
+            // История ошибки точки — ядро того же модуля, что и общий расчёт: щелчок по
+            // точке модуль не пересобирает. ":tr" — модули до этого ядра в кэше не годятся.
+            if (!gn) exprs.push_back("fsTraceAttrCUDA");
+            if (!compile_fs_module(src_template_fs_attr, gn ? ":fs_attr_gn" : (rc ? ":fs_attr_rc:tr" : ":fs_attr:tr"),
                                    req.amountOfX, req.krs_body,
                                    req.type_of_synch, req.error_estim, req.fs_error_trs,
                                    anderson_m > 0, req.pid,
@@ -198,6 +201,134 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             if (!set_fs_err_var(cached_fs_attr.module, err_var, err)) return fail(err);
             if (!set_fs_cpl_obs(cached_fs_attr.module, cpl_obs, err)) return fail(err);
             if (rc && cached_fs_attr.kernel_rc == nullptr) return fail("TRS_Riccati: kernel rcTrsAttrCUDA not found");
+
+            // История ошибки одной точки (trace_point): окно мастера из состояния точки,
+            // затем тот же цикл вперёд-назад в один поток с записью ||Xm − Xs|| на каждом шаге.
+            if (req.trace_point >= 0) {
+                FastSyncTrace& tr = res.trace;
+                tr.point   = req.trace_point;
+                tr.method  = res.method;
+                tr.cycles  = req.iter_of_synchr;
+                tr.h       = req.h;
+                tr.err_var = err_var;
+                tr.x0      = req.trace_x0;
+                auto tfail = [&](const std::string& m) -> FastSyncResult& { tr.error = m; return fail(m); };
+                if (gn) return tfail("GN_observer: no per-iteration error history");
+                if (!rc && cached_fs_attr.kernel_fs_trace == nullptr) return tfail("kernel fsTraceAttrCUDA not found");
+                if ((int)req.trace_x0.size() != req.amountOfX) return tfail("trace_x0.size() != amountOfX");
+                if (req.window <= (numb)0.0) return tfail("window must be > 0");
+                const int LW = (int)(req.window / req.h);          // как amountOfNTPoints ниже
+                if (LW < 2) return tfail("window must hold at least 2 points");
+                const size_t n_tr = (size_t)2 * (size_t)req.iter_of_synchr * (size_t)LW;
+                if (n_tr > ((size_t)1 << 28)) return tfail("error history too long (2 x iterations x window / h > 2^28)");
+                tr.lw = LW;
+
+                struct DevBufs { std::vector<void*> p; ~DevBufs() { for (void* q : p) cudaFree(q); } } bufs;
+                auto dalloc = [&](size_t bytes) -> numb* {
+                    void* q = nullptr;
+                    if (cudaMalloc(&q, bytes > 0 ? bytes : sizeof(numb)) != cudaSuccess) return nullptr;
+                    bufs.p.push_back(q);
+                    return (numb*)q;
+                };
+                const size_t nx = (size_t)req.amountOfX;
+                numb* d_win = dalloc((size_t)LW * nx * sizeof(numb));
+                numb* d_tr  = dalloc(n_tr * sizeof(numb));
+                numb* d_x0  = dalloc(nx * sizeof(numb));
+                numb* d_xs  = dalloc(nx * sizeof(numb));
+                numb* d_val = dalloc(req.values.size() * sizeof(numb));
+                numb* d_kf  = dalloc(k_bytes);
+                numb* d_kb  = dalloc(k_bytes);
+                numb* d_out = dalloc(sizeof(numb));
+                if (!d_win || !d_tr || !d_x0 || !d_xs || !d_val || !d_kf || !d_kb || !d_out)
+                    return tfail("cudaMalloc (error history) failed");
+                {
+                    const std::vector<numb> nanv(n_tr, std::numeric_limits<numb>::quiet_NaN());
+                    bool okc = cudaMemcpy(d_tr, nanv.data(), n_tr * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
+                            && cudaMemcpy(d_x0, to_numb(req.trace_x0).data(), nx * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
+                            && cudaMemcpy(d_xs, to_numb(req.ic_slave).data(), nx * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
+                            && cudaMemcpy(d_kf, to_numb(kF_all).data(), k_bytes, cudaMemcpyHostToDevice) == cudaSuccess
+                            && cudaMemcpy(d_kb, to_numb(kB_all).data(), k_bytes, cudaMemcpyHostToDevice) == cudaSuccess;
+                    if (okc && !req.values.empty())
+                        okc = cudaMemcpy(d_val, to_numb(req.values).data(), req.values.size() * sizeof(numb),
+                                         cudaMemcpyHostToDevice) == cudaSuccess;
+                    if (!okc) return tfail("cudaMemcpy (error history) failed");
+                }
+                RunSignals sig;
+                if (!sig.alloc(err)) return tfail(err);
+                struct SigGuard { RunSignals& s; ~SigGuard() { s.release(); } } sig_guard{ sig };
+                int* d_cancel_arg   = sig.cancelArg();
+                int* d_progress_arg = sig.progressArg();
+                auto cancelled_or = [&](const std::string& m) -> FastSyncResult& {
+                    if (req.cancel && req.cancel->load()) { res.cancelled = true; tr.error = "Cancelled by user"; res.error = tr.error; return res; }
+                    return tfail(m);
+                };
+
+                // 1. Окно мастера: LW точек из состояния точки, без транзиента.
+                {
+                    numb   h_arg = req.h;
+                    size_t skip_arg = 0;
+                    int    pts_arg = LW;
+                    sig.resetTicks();
+                    void* a_fill[] = { &d_val, &h_arg, &d_x0, &skip_arg, &pts_arg, &d_win,
+                                       &d_cancel_arg, &d_progress_arg };
+                    CUresult r = cuLaunchKernel(cached_fs_attr.kernel_fs_fill, 1, 1, 1, 1, 1, 1,
+                                                0, nullptr, a_fill, nullptr);
+                    if (r != CUDA_SUCCESS) return tfail("cuLaunchKernel(fs trace fill): " + cu_err(r));
+                    // Окно — малая доля работы: 5 % бара.
+                    if (!wait_with_signals(0, sig, req.cancel, req.progress, 0.0, (double)LW * 20.0, err))
+                        return tfail(err);
+                    cudaDeviceSynchronize();
+                    if (req.cancel && req.cancel->load()) return cancelled_or("");
+                }
+                // 2. Проходы вперёд-назад с записью ошибки.
+                {
+                    numb   h_arg = req.h;
+                    int    LW_i = LW, cycles_i = req.iter_of_synchr;
+                    numb   maxValue_arg = (numb)req.max_value;
+                    int    icRandom_i = req.ic_random_offset ? 1 : 0;
+                    numb   icEps_arg  = (numb)req.ic_eps;
+                    unsigned long long icSeed_arg = req.ic_seed;
+                    int    gsWarmup_i = req.gs_warmup;
+                    double ticks_total = 1.0;
+                    CUresult r;
+                    sig.resetTicks();
+                    if (rc) {
+                        int  one = 1, pre_i = 1, obs_i = req.gn_obs, cell_i = req.trace_point;
+                        numb q_arg = (numb)req.rc_q, p0_arg = (numb)req.rc_p0, fd_arg = (numb)req.gn_fd;
+                        void* a_rc[] = {
+                            &one, &LW_i, &h_arg, &d_val, &d_win, &pre_i,
+                            &d_xs, &icRandom_i, &icEps_arg, &icSeed_arg, &gsWarmup_i, &cycles_i, &obs_i,
+                            &q_arg, &p0_arg, &fd_arg, &maxValue_arg,
+                            &d_out, &d_cancel_arg, &d_progress_arg, &cell_i, &d_tr
+                        };
+                        r = cuLaunchKernel(cached_fs_attr.kernel_rc, 1, 1, 1, 1, 1, 1, 0, nullptr, a_rc, nullptr);
+                    } else {
+                        unsigned long long cell_arg = (unsigned long long)req.trace_point;
+                        void* a_tr[] = {
+                            &LW_i, &h_arg, &d_val, &d_kf, &d_kb, &cycles_i, &maxValue_arg, &d_win,
+                            &d_xs, &icRandom_i, &icEps_arg, &icSeed_arg, &cell_arg, &gsWarmup_i,
+                            &d_tr, &d_cancel_arg, &d_progress_arg
+                        };
+                        r = cuLaunchKernel(cached_fs_attr.kernel_fs_trace, 1, 1, 1, 1, 1, 1, 0, nullptr, a_tr, nullptr);
+                        ticks_total = (double)req.iter_of_synchr;   // тик — цикл синхронизации
+                    }
+                    if (r != CUDA_SUCCESS) return tfail("cuLaunchKernel(fs trace): " + cu_err(r));
+                    if (!wait_with_signals(0, sig, req.cancel, req.progress,
+                                           ticks_total * 0.05 / 0.95, ticks_total / 0.95, err))
+                        return tfail(err);
+                    cudaError_t e = cudaDeviceSynchronize();
+                    if (e != cudaSuccess) return tfail(std::string("fs trace: ") + cudaGetErrorString(e));
+                    if (req.cancel && req.cancel->load()) return cancelled_or("");
+                }
+                std::vector<numb> h_tr(n_tr);
+                if (cudaMemcpy(h_tr.data(), d_tr, n_tr * sizeof(numb), cudaMemcpyDeviceToHost) != cudaSuccess)
+                    return tfail("memcpy error history D2H failed");
+                tr.err.assign(h_tr.begin(), h_tr.end());
+                tr.ok  = true;
+                res.ok = true;
+                if (req.progress) req.progress->store(1.0f);
+                return res;
+            }
 
             const int amountOfNTPoints      = (int)(req.window / req.h);
             const int amountOfCTPoints      = (int)(req.t_max / req.h);
@@ -364,12 +495,14 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 numb   maxValue_arg = req.max_value;
                 int* d_cancel_arg   = sig.cancelArg();
                 int* d_progress_arg = sig.progressArg();
+                int   cellBase_i = 0;
+                numb* d_trace_arg = nullptr;
                 sig.resetTicks();
                 void* args_rc[] = {
                     &nPts_int, &LW_i, &h_arg, &d_values, &d_timeDomain, &pre_i,
                     &d_Xs, &icRandom_i, &icEps_arg, &icSeed_arg, &gsWarmup_i, &cycles_i, &obs_i,
                     &q_arg, &p0_arg, &fd_arg, &maxValue_arg,
-                    &d_output, &d_cancel_arg, &d_progress_arg
+                    &d_output, &d_cancel_arg, &d_progress_arg, &cellBase_i, &d_trace_arg
                 };
                 int blockSize = launch_block_size(0);
                 int gridSize  = (nPts + blockSize - 1) / blockSize;

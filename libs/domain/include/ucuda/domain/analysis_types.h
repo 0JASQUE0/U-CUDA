@@ -1078,9 +1078,33 @@ struct FastSyncRequest {
     // var-names для шапки CSV (mode 0 attractor). Совпадает по длине с amountOfX.
     std::vector<std::string> var_names;
 
+    // История ошибки одной точки (mode 0, методы 0, 2, 3): trace_point >= 0 — вместо
+    // общего расчёта только окно этой точки, залитое из её состояния trace_x0
+    // (FastSyncResult::traj_full прошлого расчёта), и ||Xm − Xs|| на каждом шаге каждого
+    // прохода (FastSyncResult::trace). Окно мастера совпадает с окном общего расчёта
+    // бит-в-бит: тот же шаг модели из того же состояния.
+    int                 trace_point = -1;
+    std::vector<double> trace_x0;     // length = amountOfX
+
     // Cancel + progress — мирорят Bifurcation*Request.
     std::shared_ptr<std::atomic<bool>>  cancel;
     std::shared_ptr<std::atomic<float>> progress;
+};
+
+// История ошибки синхронизации одной точки аттрактора (FastSyncRequest::trace_point).
+struct FastSyncTrace {
+    bool ok = false;
+    std::string error;
+    int    point  = -1;    // индекс точки в traj_full / sync_error
+    int    method = 0;
+    int    cycles = 0;     // iter_of_synchr
+    int    lw     = 0;     // точек в окне
+    double h      = 0.0;
+    int    err_var = -1;   // -1 — норма по всем переменным
+    std::vector<double> x0;    // состояние мастера в точке
+    // err[(2m + dir) * lw + i] — ||Xm − Xs|| в точке i окна (время i*h) на проходе m,
+    // dir 0 — вперёд (i = 0 → lw−1), 1 — назад (i = lw−1 → 0). NaN — не посчитано.
+    std::vector<double> err;
 };
 
 struct FastSyncResult {
@@ -1121,6 +1145,9 @@ struct FastSyncResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::FastSyncSnapshot snapshot;
+
+    // Ответ на запрос с trace_point >= 0 (остальные поля тогда пусты).
+    FastSyncTrace trace;
 };
 
 // ---------------------------------------------------------------------------

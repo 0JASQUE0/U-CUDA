@@ -1192,6 +1192,21 @@ struct FastSyncConfig {
     bool        plot_3d          = false;
     int         axis_z_var       = 2;
 
+    // История ошибки по итерациям (mode 0, вкладки кроме GN_observer): при trace_mode
+    // щелчок по точке цветной траектории (2D или 3D) выбирает trace_point, и в отдельном
+    // окне — ||Xm − Xs|| в окне синхронизации на каждом проходе (FastSyncTrace).
+    // trace_iter — счётчик итераций окна (1..iter_of_synchr, 0 — последняя);
+    // trace_cumulative — показывать итерации 1..trace_iter, а не одну.
+    // Сохраняются в сессии; сама история — нет, она пересчитывается после Run.
+    bool        trace_mode       = false;
+    int         trace_point      = -1;
+    int         trace_iter       = 0;
+    bool        trace_cumulative = true;
+    // Runtime: история выбранной точки и флаг «пересчитать, когда сессия освободится».
+    FastSyncTrace trace;
+    bool        trace_pending    = false;
+    int         trace_generation = 0;
+
     // Состояние
     FastSyncResult result;
     bool        last_run_ok = false;

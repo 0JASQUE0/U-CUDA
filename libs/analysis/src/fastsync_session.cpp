@@ -61,6 +61,9 @@ void FastSyncAnalysisSession::add_config(int method) {
         c.last_error.clear();
         c.data_generation = 0;
         c.fit_request = false;
+        c.trace = FastSyncTrace{};
+        c.trace_pending = false;
+        c.trace_point = -1;
     } else {
         for (const auto& v : vars) {
             c.ic_master[v] = "0"; c.ic_slave[v] = "0";
@@ -224,6 +227,18 @@ void apply_fastsync_result(FastSyncConfig& c, FastSyncResult&& r) {
     if (!c.result.ok) c.last_error = c.result.error;
     c.data_generation++;
     c.fit_request = true;
+    // Новая траектория — старая история точки к ней не относится. Точка остаётся
+    // выбранной: в режиме истории её история пересчитывается (start_pending_trace).
+    c.trace = FastSyncTrace{};
+    c.trace_generation++;
+    c.trace_pending = c.trace_mode && c.result.ok && c.result.mode == 0
+                   && c.trace_point >= 0 && c.trace_point < c.result.n_pts_traj;
+}
+
+void apply_fastsync_trace(FastSyncConfig& c, FastSyncResult&& r) {
+    c.trace = std::move(r.trace);
+    if (!r.ok && c.trace.error.empty()) c.trace.error = r.error;
+    c.trace_generation++;
 }
 }
 
@@ -260,12 +275,61 @@ bool FastSyncAnalysisSession::run_async(ParametricEngine& engine, int config_idx
     req.progress = progress_token;
 
     in_flight = true;
+    running_trace = false;
     running_config_index = config_idx;
     compute_start_time = std::chrono::steady_clock::now();
     run_future = std::async(std::launch::async, [&engine, req = std::move(req)]() {
         return engine.run_fastsync(req);
     });
     return true;
+}
+
+
+bool FastSyncAnalysisSession::run_trace_async(ParametricEngine& engine, int config_idx) {
+    if (in_flight) return false;
+    if (config_idx < 0 || config_idx >= (int)configs.size()) return false;
+    FastSyncConfig& c = configs[config_idx];
+    c.trace_pending = false;
+    const FastSyncResult& R = c.result;
+    if (!c.trace_mode || c.run_method == 1 || !c.last_run_ok || R.mode != 0) return false;
+    if (c.trace_point < 0 || c.trace_point >= R.n_pts_traj || R.amountOfX_traj != (int)vars.size()) return false;
+
+    FastSyncRequest req = build_fastsync_request(*this, c);
+    if (req.krs_body.empty()) {
+        c.trace = FastSyncTrace{};
+        c.trace.point = c.trace_point;
+        c.trace.error = krs_empty_error(custom_schemes, sys, c.scheme);
+        c.trace_generation++;
+        return false;
+    }
+    req.mode        = 0;
+    req.trace_point = c.trace_point;
+    const double* row = &R.traj_full[(size_t)c.trace_point * (size_t)R.amountOfX_traj];
+    req.trace_x0.assign(row, row + R.amountOfX_traj);
+    req.csv_output_path.clear();
+
+    cancel_token   = std::make_shared<std::atomic<bool>>(false);
+    progress_token = std::make_shared<std::atomic<float>>(0.0f);
+    req.cancel   = cancel_token;
+    req.progress = progress_token;
+    in_flight = true;
+    running_trace = true;
+    running_config_index = config_idx;
+    compute_start_time = std::chrono::steady_clock::now();
+    run_future = std::async(std::launch::async, [&engine, req = std::move(req)]() {
+        return engine.run_fastsync(req);
+    });
+    return true;
+}
+
+
+bool FastSyncAnalysisSession::start_pending_trace(ParametricEngine& engine) {
+    if (in_flight) return false;
+    for (int i = 0; i < (int)configs.size(); ++i)
+        if (configs[(size_t)i].trace_pending) {
+            if (run_trace_async(engine, i)) return true;
+        }
+    return false;
 }
 
 
@@ -277,7 +341,7 @@ void FastSyncAnalysisSession::request_cancel() {
 bool FastSyncAnalysisSession::poll() {
     if (!in_flight) return false;
     if (!run_future.valid()) {
-        in_flight = false; running_config_index = -1;
+        in_flight = false; running_config_index = -1; running_trace = false;
         cancel_token.reset(); progress_token.reset();
         return false;
     }
@@ -286,6 +350,21 @@ bool FastSyncAnalysisSession::poll() {
     FastSyncResult r = run_future.get();
     bool cancelled = r.cancelled;
     int idx = running_config_index;
+    if (running_trace) {
+        // История точки: результат общего расчёта не трогаем, сессию не сохраняем.
+        if (idx >= 0 && idx < (int)configs.size()) {
+            FastSyncConfig& c = configs[(size_t)idx];
+            // Пока считалось, могли выбрать другую точку — тогда её очередь.
+            if (cancelled) c.trace_pending = false;
+            else if (r.trace.point == c.trace_point) apply_fastsync_trace(c, std::move(r));
+        }
+        in_flight = false;
+        running_trace = false;
+        running_config_index = -1;
+        cancel_token.reset();
+        progress_token.reset();
+        return true;   // сессия сохраняется: в ней выбранная точка
+    }
     std::string label = (idx >= 0 && idx < (int)configs.size() && !configs[idx].label.empty())
                             ? configs[idx].label : std::string("fastsync");
     if (!cancelled && idx >= 0 && idx < (int)configs.size()) {

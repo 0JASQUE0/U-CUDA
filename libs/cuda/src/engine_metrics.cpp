@@ -1033,6 +1033,7 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
                 else if (sym_name == "calculateDiscreteModelICCforFastSynchro")  fresh.kernel_fs_grid = f;
                 else if (sym_name == "gnTrsAttrCUDA")                            fresh.kernel_gn      = f;
                 else if (sym_name == "rcTrsAttrCUDA")                            fresh.kernel_rc      = f;
+                else if (sym_name == "fsTraceAttrCUDA")                          fresh.kernel_fs_trace = f;
             }
             return true;
         }, err);

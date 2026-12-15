@@ -191,6 +191,7 @@ void Plot3DView::render(PlotRenderer& renderer,
     // идёт в координатах данных через этот же mvp.
     for (int i = 0; i < 3; ++i)
         for (int r = 0; r < 4; ++r) mvp[i * 4 + r] *= scale_[i];
+    for (int i = 0; i < 16; ++i) last_mvp[i] = mvp[i];
 
     float bgc[4];
     plot_bg_color(bgc[0], bgc[1], bgc[2], bgc[3]);

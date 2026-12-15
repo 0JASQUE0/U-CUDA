@@ -117,6 +117,11 @@ public:
     float last_margin_top    = 20.0f;
     float last_margin_right  = 20.0f;
     float last_margin_bottom = 46.0f;
+    // Данные -> экран по виду последнего render() (тот же расчёт, что у плота). Нужен вызывающему,
+    // чтобы выбрать точку щелчком и пометить её (FastSync: история ошибки точки).
+    ImVec2 data_to_screen(double x, double y) const;
+    // Прямоугольник поля данных последнего render().
+    ImVec2 last_plot_min = ImVec2(0, 0), last_plot_max = ImVec2(0, 0);
     float shared_margin_left = 0.0f; // optional aligned layout for stacked plots
 
     bool show_legend = true;
@@ -321,6 +326,9 @@ public:
         const std::vector<PlotXBand>* x_bands = nullptr);
 
 private:
+    // Вид последнего render() для data_to_screen: экранные границы (после лог-переноса).
+    double last_sx0_ = 0, last_sx1_ = 1, last_sy0_ = 0, last_sy1_ = 1;
+    bool   last_xlog_ = false, last_ylog_ = false;
     GpuLineSeriesSet series_cache_;
     // Ломаная серии для PlotRenderer::draw_polyline_2d: тройки (x, y, s) — точки, прорежённые в
     // экранных координатах (ближе 0.75 px к предыдущей оставленной — пропуск), в координатах VBO,
