@@ -991,7 +991,8 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
                            ModuleLru<CachedFastSyncModule>& pool,
                            CachedFastSyncModule& slot,
                            std::string& err,
-                           bool activate )
+                           bool activate,
+                           const std::string& rc_jac_body )
     {
         cuCtxSetCurrent(context);
         char trs_buf[64];
@@ -1005,6 +1006,7 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
                         + ":r" + trs_buf;
         if (anderson_v) key += ":aa";
         if (pid_v)      key += ":pid";   // Ki, Kd — данные, не код
+        if (!rc_jac_body.empty()) key += ":rj" + hash_key(rc_jac_body, amountOfX);
         return compile_into(pool, key, slot, activate, [&](CachedFastSyncModule& fresh) {
             CUmodule mod = nullptr;
             std::vector<std::string> lowered;
@@ -1015,7 +1017,9 @@ bool ParametricEngine::Impl::compile_fs_module(const std::string& src_template,
                                 { "{{FS_ERROR_TRS}}",  std::string(trs_buf) },
                                 { "{{FS_ANDERSON}}",   anderson_v ? "1" : "0" },
                                 { "{{FS_PID}}",        pid_v ? "1" : "0" },
-                                { "{{KRS_BODY}}",      krs_body } },
+                                { "{{KRS_BODY}}",      krs_body },
+                                { "{{RC_ANALYTIC_JAC}}", rc_jac_body.empty() ? "0" : "1" },
+                                { "{{RC_JAC_BODY}}",   rc_jac_body } },
                               expr_kernels,
                               mod, lowered, err))
                 return false;

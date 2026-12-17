@@ -1058,6 +1058,13 @@ struct FastSyncRequest {
     double gn_fd         = 1e-7;   // относительный шаг разностного якобиана (методы 1, 3)
     double rc_q          = 1000.0; // TRS_Riccati: подкачка неуверенности Q (r = 1)
     double rc_p0         = 100.0;  // TRS_Riccati: стартовая P = P0·I
+    double rc_p_turn     = 0.0;    // TRS_Riccati: подкачка на развороте P += rc_p_turn·I, 0 — выкл.
+    // TRS_Riccati: якобиан шага из символьного df/dX (codegen_rhs_jacobian) вместо
+    // разностей gn_fd. rc_jac_body — тело J[i*N + j] = ...; пусто — недоступно
+    // (причина в rc_jac_error), тогда при rc_analytic_jac расчёт отказывает.
+    bool        rc_analytic_jac = false;
+    std::string rc_jac_body;
+    std::string rc_jac_error;
     std::vector<double> gn_bank_ic;   // старт банка, length = amountOfX
     // Ускорение Андерсона для цикла вперёд-назад (тоже #define в NVRTC).
     // anderson_m — глубина истории 1..5, 0 = выключено. Движок сам выключает его
@@ -1105,6 +1112,9 @@ struct FastSyncTrace {
     // err[(2m + dir) * lw + i] — ||Xm − Xs|| в точке i окна (время i*h) на проходе m,
     // dir 0 — вперёд (i = 0 → lw−1), 1 — назад (i = lw−1 → 0). NaN — не посчитано.
     std::vector<double> err;
+    // Только TRS_Riccati: v[...] в той же раскладке — V = eᵀP⁻¹e по всем переменным
+    // (ошибка в единицах неуверенности P, монотонна у фильтра Калмана). Иначе пусто.
+    std::vector<double> v;
 };
 
 struct FastSyncResult {

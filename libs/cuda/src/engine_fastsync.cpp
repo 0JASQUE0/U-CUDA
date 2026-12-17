@@ -120,8 +120,14 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
         if (rc) {
             if (req.mode != 0)          return fail("TRS_Riccati: only On Attractor mode");
             if (!(req.gn_fd > 0.0))     return fail("TRS_Riccati: finite-difference step must be > 0");
-            if (!(req.rc_q >= 0.0) || !(req.rc_p0 > 0.0)) return fail("TRS_Riccati: need Q >= 0 and P0 > 0");
+            if (!(req.rc_q >= 0.0) || !(req.rc_p0 > 0.0) || !(req.rc_p_turn >= 0.0))
+                return fail("TRS_Riccati: need Q >= 0, P0 > 0 and P turn pump >= 0");
+            if (req.rc_analytic_jac && req.rc_jac_body.empty())
+                return fail("TRS_Riccati: analytic Jacobian is not available"
+                            + (req.rc_jac_error.empty() ? std::string() : " (" + req.rc_jac_error + ")"));
+            res.snapshot.rc_analytic_jac = req.rc_analytic_jac;
             res.snapshot.gn_fd = req.gn_fd; res.snapshot.rc_q = req.rc_q; res.snapshot.rc_p0 = req.rc_p0;
+            res.snapshot.rc_p_turn = req.rc_p_turn;
         }
         const int cpl_obs = veck ? req.gn_obs : -1;
         if (gn) {
@@ -195,7 +201,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                                    req.amountOfX, req.krs_body,
                                    req.type_of_synch, req.error_estim, req.fs_error_trs,
                                    anderson_m > 0, req.pid,
-                                   exprs, pool_fs_attr, cached_fs_attr, err)) return fail(err);
+                                   exprs, pool_fs_attr, cached_fs_attr, err, true,
+                                   (rc && req.rc_analytic_jac) ? req.rc_jac_body : std::string())) return fail(err);
             if (anderson_m > 0 && !set_fs_anderson_params(cached_fs_attr.module, anderson_m,
                                                           req.anderson_beta, req.anderson_tau, err)) return fail(err);
             if (!set_fs_err_var(cached_fs_attr.module, err_var, err)) return fail(err);
@@ -232,7 +239,9 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 };
                 const size_t nx = (size_t)req.amountOfX;
                 numb* d_win = dalloc((size_t)LW * nx * sizeof(numb));
-                numb* d_tr  = dalloc(n_tr * sizeof(numb));
+                // TRS_Riccati пишет во вторую половину буфера V = eᵀP⁻¹e.
+                const size_t n_buf = rc ? 2 * n_tr : n_tr;
+                numb* d_tr  = dalloc(n_buf * sizeof(numb));
                 numb* d_x0  = dalloc(nx * sizeof(numb));
                 numb* d_xs  = dalloc(nx * sizeof(numb));
                 numb* d_val = dalloc(req.values.size() * sizeof(numb));
@@ -242,8 +251,8 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 if (!d_win || !d_tr || !d_x0 || !d_xs || !d_val || !d_kf || !d_kb || !d_out)
                     return tfail("cudaMalloc (error history) failed");
                 {
-                    const std::vector<numb> nanv(n_tr, std::numeric_limits<numb>::quiet_NaN());
-                    bool okc = cudaMemcpy(d_tr, nanv.data(), n_tr * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
+                    const std::vector<numb> nanv(n_buf, std::numeric_limits<numb>::quiet_NaN());
+                    bool okc = cudaMemcpy(d_tr, nanv.data(), n_buf * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
                             && cudaMemcpy(d_x0, to_numb(req.trace_x0).data(), nx * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
                             && cudaMemcpy(d_xs, to_numb(req.ic_slave).data(), nx * sizeof(numb), cudaMemcpyHostToDevice) == cudaSuccess
                             && cudaMemcpy(d_kf, to_numb(kF_all).data(), k_bytes, cudaMemcpyHostToDevice) == cudaSuccess
@@ -295,10 +304,11 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                     if (rc) {
                         int  one = 1, pre_i = 1, obs_i = req.gn_obs, cell_i = req.trace_point;
                         numb q_arg = (numb)req.rc_q, p0_arg = (numb)req.rc_p0, fd_arg = (numb)req.gn_fd;
+                        numb pt_arg = (numb)req.rc_p_turn;
                         void* a_rc[] = {
                             &one, &LW_i, &h_arg, &d_val, &d_win, &pre_i,
                             &d_xs, &icRandom_i, &icEps_arg, &icSeed_arg, &gsWarmup_i, &cycles_i, &obs_i,
-                            &q_arg, &p0_arg, &fd_arg, &maxValue_arg,
+                            &q_arg, &p0_arg, &pt_arg, &fd_arg, &maxValue_arg,
                             &d_out, &d_cancel_arg, &d_progress_arg, &cell_i, &d_tr
                         };
                         r = cuLaunchKernel(cached_fs_attr.kernel_rc, 1, 1, 1, 1, 1, 1, 0, nullptr, a_rc, nullptr);
@@ -320,10 +330,12 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                     if (e != cudaSuccess) return tfail(std::string("fs trace: ") + cudaGetErrorString(e));
                     if (req.cancel && req.cancel->load()) return cancelled_or("");
                 }
-                std::vector<numb> h_tr(n_tr);
-                if (cudaMemcpy(h_tr.data(), d_tr, n_tr * sizeof(numb), cudaMemcpyDeviceToHost) != cudaSuccess)
+                std::vector<numb> h_tr(n_buf);
+                if (cudaMemcpy(h_tr.data(), d_tr, n_buf * sizeof(numb), cudaMemcpyDeviceToHost) != cudaSuccess)
                     return tfail("memcpy error history D2H failed");
-                tr.err.assign(h_tr.begin(), h_tr.end());
+                tr.err.assign(h_tr.begin(), h_tr.begin() + (std::ptrdiff_t)n_tr);
+                tr.v.clear();
+                if (rc) tr.v.assign(h_tr.begin() + (std::ptrdiff_t)n_tr, h_tr.end());
                 tr.ok  = true;
                 res.ok = true;
                 if (req.progress) req.progress->store(1.0f);
@@ -492,6 +504,7 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 unsigned long long icSeed_arg = req.ic_seed;
                 int    gsWarmup_i = req.gs_warmup, cycles_i = req.iter_of_synchr, obs_i = req.gn_obs;
                 numb   q_arg = (numb)req.rc_q, p0_arg = (numb)req.rc_p0, fd_arg = (numb)req.gn_fd;
+                numb   pt_arg = (numb)req.rc_p_turn;
                 numb   maxValue_arg = req.max_value;
                 int* d_cancel_arg   = sig.cancelArg();
                 int* d_progress_arg = sig.progressArg();
@@ -501,7 +514,7 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 void* args_rc[] = {
                     &nPts_int, &LW_i, &h_arg, &d_values, &d_timeDomain, &pre_i,
                     &d_Xs, &icRandom_i, &icEps_arg, &icSeed_arg, &gsWarmup_i, &cycles_i, &obs_i,
-                    &q_arg, &p0_arg, &fd_arg, &maxValue_arg,
+                    &q_arg, &p0_arg, &pt_arg, &fd_arg, &maxValue_arg,
                     &d_output, &d_cancel_arg, &d_progress_arg, &cellBase_i, &d_trace_arg
                 };
                 int blockSize = launch_block_size(0);

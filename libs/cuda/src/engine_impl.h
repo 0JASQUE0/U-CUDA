@@ -1279,7 +1279,8 @@ struct ParametricEngine::Impl : EngineModuleBuilder {
                            ModuleLru<CachedFastSyncModule>& pool,
                            CachedFastSyncModule& slot,
                            std::string& err,
-                           bool activate = true)
+                           bool activate = true,
+                           const std::string& rc_jac_body = std::string())   // TRS_Riccati: пусто — разности
     ;
 
 

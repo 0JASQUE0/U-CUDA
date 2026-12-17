@@ -1,4 +1,5 @@
 ﻿#include "session_internal.h"
+#include "ucuda/equations/codegen.hpp"   // codegen_rhs_jacobian
 using namespace ucuda::analysis_detail;
 
 
@@ -192,6 +193,12 @@ FastSyncRequest build_fastsync_request(const FastSyncAnalysisSession& s,
     if (req.method == 2 || req.method == 3) { req.type_of_synch = 0; req.pid = false; }
     req.rc_q         = std::fabs(parse_d(c.rc_q_text, 1000.0));
     req.rc_p0        = std::fabs(parse_d(c.rc_p0_text, 100.0));
+    req.rc_p_turn    = c.rc_turn_pump ? std::fabs(parse_d(c.rc_turn_text, 1000.0)) : 0.0;
+    req.rc_analytic_jac = (req.method == 3) && c.rc_analytic_jac;
+    if (req.rc_analytic_jac) {
+        try { req.rc_jac_body = codegen_rhs_jacobian(s.sys, &req.rc_jac_error); }
+        catch (const std::exception& e) { req.rc_jac_body.clear(); req.rc_jac_error = e.what(); }
+    }
     req.gn_obs       = (c.gn_obs >= 0 && c.gn_obs < req.amountOfX) ? c.gn_obs : 0;
     req.gn_k         = std::clamp(c.gn_k, 1, 8);
     req.gn_p         = std::max(2, parse_i(c.gn_p_text, 8));

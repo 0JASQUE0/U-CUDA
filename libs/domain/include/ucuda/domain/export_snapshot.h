@@ -252,6 +252,8 @@ struct FastSyncSnapshot {
     int                gn_obs = 0, gn_k = 5, gn_p = 8, gn_iters = 15;
     double             gn_bank_time = 50.0, gn_fd = 1e-7;
     double             rc_q = 1000.0, rc_p0 = 100.0;   // TRS_Riccati (method == 3)
+    double             rc_p_turn = 0.0;                // TRS_Riccati: подкачка P на развороте
+    bool               rc_analytic_jac = false;        // TRS_Riccati: символьный якобиан
     std::vector<double> gn_bank_ic;
     // ПИД-связь: k_forward/k_backward выше — Kp.
     bool                pid = false;

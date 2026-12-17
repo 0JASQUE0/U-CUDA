@@ -683,9 +683,13 @@ static void write_fastsync_common(std::ofstream& out, const FastSyncSnapshot& s)
                               ? s.var_names[(size_t)s.gn_obs] : std::to_string(s.gn_obs);
         if (s.method == 2)
             out << "method = BFN_vecK (error of " << obs << " into every equation, gains k_forward / k_backward)\n";
-        else
+        else {
             out << "method = TRS_Riccati (observed " << obs << ", Riccati gain): Q = " << s.rc_q
-                << ", P0 = " << s.rc_p0 << ", r = 1, fd step = " << s.gn_fd << "\n";
+                << ", P0 = " << s.rc_p0 << ", P turn pump = " << s.rc_p_turn
+                << ", r = 1, Jacobian = ";
+            if (s.rc_analytic_jac) out << "analytic (I + sA + s^2 A^2 / 2)\n";
+            else                   out << "finite differences, fd step = " << s.gn_fd << "\n";
+        }
     }
 }
 
@@ -1064,6 +1068,9 @@ bool export_fastsync_trace(const FastSyncResult& res, const FastSyncTrace& tr, c
     cfg << "error history = ||Xm - Xs|| over "
         << (tr.err_var < 0 ? std::string("all variables") : "variable #" + std::to_string(tr.err_var))
         << "; fwd_k / bwd_k - forward / backward pass of iteration k; t = i*h inside the window\n";
+    const bool with_v = tr.v.size() == tr.err.size();
+    if (with_v)
+        cfg << "V_fwd_k / V_bwd_k = e^T P^-1 e over all variables (TRS_Riccati)\n";
     cfg.close();
 
     std::ofstream out(path);
@@ -1071,6 +1078,8 @@ bool export_fastsync_trace(const FastSyncResult& res, const FastSyncTrace& tr, c
     out << std::setprecision(set_precision);
     out << "t";
     for (int m = 1; m <= tr.cycles; ++m) out << ",fwd_" << m << ",bwd_" << m;
+    if (with_v)
+        for (int m = 1; m <= tr.cycles; ++m) out << ",V_fwd_" << m << ",V_bwd_" << m;
     out << "\n";
     for (int i = 0; i < tr.lw; ++i) {
         out << (double)i * tr.h;
@@ -1079,6 +1088,12 @@ bool export_fastsync_trace(const FastSyncResult& res, const FastSyncTrace& tr, c
             out << ',';
             if (std::isfinite(v)) out << v;
         }
+        if (with_v)
+            for (int c = 0; c < 2 * tr.cycles; ++c) {
+                const double v = tr.v[(size_t)c * tr.lw + i];
+                out << ',';
+                if (std::isfinite(v)) out << v;
+            }
         out << "\n";
     }
     return true;
