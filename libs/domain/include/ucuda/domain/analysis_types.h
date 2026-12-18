@@ -515,6 +515,11 @@ struct LLE1DResult {
 // (cudaLibrary.cu:LSKernelCUDA). Поля Request — копия LLE1DRequest (тот же
 // набор управляющих параметров, eps и NT). Result — матрица nPts × amountOfX.
 
+enum class LSPlane {
+    Class, P, Pseudo, HypQ, HypQ1, Expansion, Speed,
+    Below, Nonexp1, Nonexp4, Nonexp16, MinRate, Count
+};
+
 struct LS1DRequest {
     std::string krs_body;
     int amountOfX = 0;
@@ -549,6 +554,9 @@ struct LS1DRequest {
 
     // See Bifurcation1DRequest::progress.
     std::shared_ptr<std::atomic<float>> progress;
+    bool classify = false;
+    LyapClassOptions lc;
+    std::string lc_axis;
 };
 
 struct LS1DResult {
@@ -574,6 +582,7 @@ struct LS1DResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::LS1DSnapshot snapshot;
+    std::vector<double> classification;  // LSPlane-major, same cell order as the spectrum
 };
 
 // LLE 2D — λ(p1, p2) на квадратной сетке n_pts × n_pts. Алгоритм тот же (LLEKernelCUDA): kernel
@@ -821,6 +830,9 @@ struct LS2DRequest {
 
     // See Bifurcation1DRequest::progress.
     std::shared_ptr<std::atomic<float>> progress;
+    bool classify = false;
+    LyapClassOptions lc;
+    std::string lc_axis, lc_axis_y;
 };
 
 struct LS2DResult {
@@ -851,6 +863,7 @@ struct LS2DResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::LS2DSnapshot snapshot;
+    std::vector<double> classification;  // LSPlane-major, same cell order as the spectrum
 };
 
 // Basins of Attraction — карта классификации траекторий на сетке n_pts × n_pts начальных условий

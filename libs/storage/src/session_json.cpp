@@ -1,4 +1,5 @@
 ﻿#include "session_json_internal.h"
+#include <iomanip>
 
 namespace ucuda::storage_detail {
 
@@ -626,12 +627,34 @@ void write_ls_curve(std::ostringstream& o, const LSCurveConfig& c) {
     o << ",\"param_hi_2_text\":";    jstr(o, c.param_hi_2_text);
     o << ",\"display_exponent_idx\":" << c.display_exponent_idx;
     o << ",\"colormap_idx\":"         << c.colormap_idx;
+    if (c.classify) {
+        const auto precision = o.precision();
+        o << std::setprecision(17) << R"(,"classify":true)"
+          << R"(,"lc_angle":)" << c.lc.angle
+          << R"(,"lc_angle_hyp":)" << c.lc.angle_hyp
+          << R"(,"lc_gap":)" << c.lc.gap
+          << R"(,"lc_zero":)" << c.lc.zero
+          << R"(,"lc_speed":)" << c.lc.speed
+          << R"(,"lc_window":)" << c.lc.window
+          << R"(,"lc_backtrans":)" << c.lc.backtrans
+          << R"(,"lc_p":)" << c.lc.p;
+        o.precision(precision);
+    }
     o << "}";
 }
 
 
 bool read_ls_curve_field(JP& p, LSCurveConfig& c, const std::string& key) {
     if      (key == "label")              c.label             = p.str();
+    else if (key == "classify") c.classify = p.boolean();
+    else if (key == "lc_angle") c.lc.angle = std::stod(p.str_or_num());
+    else if (key == "lc_angle_hyp") c.lc.angle_hyp = std::stod(p.str_or_num());
+    else if (key == "lc_gap") c.lc.gap = std::stod(p.str_or_num());
+    else if (key == "lc_zero") c.lc.zero = std::stod(p.str_or_num());
+    else if (key == "lc_speed") c.lc.speed = std::stod(p.str_or_num());
+    else if (key == "lc_window") c.lc.window = std::stoi(p.str_or_num());
+    else if (key == "lc_backtrans") c.lc.backtrans = std::stoi(p.str_or_num());
+    else if (key == "lc_p") c.lc.p = std::stoi(p.str_or_num());
     else if (key == "continuation")       c.continuation      = p.boolean();
     else if (key == "continuation_reverse") c.continuation_reverse = p.boolean();
     else if (key == "use_gpu")            c.use_gpu           = p.boolean();

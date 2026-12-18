@@ -427,6 +427,7 @@ bool EngineSources::load_sources(std::string& err) {
         src_template_dft_hsweep = read_text_file(root + "dft1d_hsweep.template.cu",     e); if (!e.empty()) { err = e; return false; }
         src_template_lle      = read_text_file(root + "lle1d.template.cu",              e); if (!e.empty()) { err = e; return false; }
         src_template_lle_2d   = read_text_file(root + "lle2d.template.cu",              e); if (!e.empty()) { err = e; return false; }
+        src_template_lyapclass = read_text_file(root + "lyapclass.template.cu", e); if (!e.empty()) { err = e; return false; }
         src_template_ls       = read_text_file(root + "ls1d.template.cu",               e); if (!e.empty()) { err = e; return false; }
         src_template_ls_2d    = read_text_file(root + "ls2d.template.cu",               e); if (!e.empty()) { err = e; return false; }
         src_template_bif2d    = read_text_file(root + "bifurcation2d.template.cu",     e); if (!e.empty()) { err = e; return false; }
@@ -1086,17 +1087,26 @@ bool ParametricEngine::Impl::compile_lle_2d_if_needed(const std::string& krs_bod
     }
 
 bool ParametricEngine::Impl::compile_ls_if_needed(const std::string& krs_body, int amountOfX,
-                              int par_or_var, std::string& err, bool activate ) {
+                              int par_or_var, std::string& err, bool activate, bool classify ) {
         cuCtxSetCurrent(context);
         std::string key = hash_key(krs_body, amountOfX) + ":ls:pov" + std::to_string(par_or_var);
+        if (classify) key += ":lyapclass";
         return compile_into(pool_ls, key, cached_ls, activate, [&](CachedLsModule& fresh) {
+            // Sources are loaded lazily by compile_into, so assemble the template here.
+            std::string source = src_template_ls;
+            if (classify) {
+                source = src_template_lyapclass;
+                auto at = source.find("{{LS_SOURCE}}");
+                if (at == std::string::npos) { err = "Invalid lyapclass template"; return false; }
+                source.replace(at, 13, src_template_ls);
+            }
             CUmodule mod = nullptr;
             std::vector<std::string> mg;
-            if (!build_module(snapshot_sources(time_prefix(krs_body) + lyap_nx_prefix(krs_body) + src_template_ls), "ls1d.cu",
+            if (!build_module(snapshot_sources(time_prefix(krs_body) + lyap_nx_prefix(krs_body) + source), "ls1d.cu",
                               { { "{{AMOUNT_OF_X}}", std::to_string(amountOfX) },
                                 { "{{KRS_BODY}}",    krs_body },
                                 { "{{PAR_OR_VAR}}",  std::to_string(par_or_var) } },
-                              { "LSKernelCUDA" },
+                              { classify ? "LyapClassCUDA" : "LSKernelCUDA" },
                               mod, mg, err))
                 return false;
 
@@ -1108,17 +1118,26 @@ bool ParametricEngine::Impl::compile_ls_if_needed(const std::string& krs_body, i
     }
 
 bool ParametricEngine::Impl::compile_ls_2d_if_needed(const std::string& krs_body, int amountOfX,
-                                 int par_or_var, std::string& err, bool activate ) {
+                                 int par_or_var, std::string& err, bool activate, bool classify ) {
         cuCtxSetCurrent(context);
         std::string key = hash_key(krs_body, amountOfX) + ":ls2d:pov" + std::to_string(par_or_var);
+        if (classify) key += ":lyapclass";
         return compile_into(pool_ls_2d, key, cached_ls_2d, activate, [&](CachedLsModule& fresh) {
+            // Sources are loaded lazily by compile_into, so assemble the template here.
+            std::string source = src_template_ls_2d;
+            if (classify) {
+                source = src_template_lyapclass;
+                auto at = source.find("{{LS_SOURCE}}");
+                if (at == std::string::npos) { err = "Invalid lyapclass template"; return false; }
+                source.replace(at, 13, src_template_ls_2d);
+            }
             CUmodule mod = nullptr;
             std::vector<std::string> mg;
-            if (!build_module(snapshot_sources(time_prefix(krs_body) + lyap_nx_prefix(krs_body) + src_template_ls_2d), "ls2d.cu",
+            if (!build_module(snapshot_sources(time_prefix(krs_body) + lyap_nx_prefix(krs_body) + source), "ls2d.cu",
                               { { "{{AMOUNT_OF_X}}", std::to_string(amountOfX) },
                                 { "{{KRS_BODY}}",    krs_body },
                                 { "{{PAR_OR_VAR}}",  std::to_string(par_or_var) } },
-                              { "LSKernelCUDA" },
+                              { classify ? "LyapClassCUDA" : "LSKernelCUDA" },
                               mod, mg, err))
                 return false;
 

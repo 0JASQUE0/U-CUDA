@@ -4,6 +4,8 @@
 #include "tab_phase.h"
 #include "tab_basins.h"
 #include <iomanip>
+#include <cmath>
+#include <limits>
 #include <sstream>
 
 namespace ucuda::ui_detail {
@@ -19,6 +21,10 @@ struct LeafViews {
     BifurcationPointCache bif_points;
     std::optional<unsigned> basins_owner;
     int cmap_seen = -2;
+    bool show_class = false;
+    int layer_gen = -1;
+    std::vector<double> layer_data;
+    double layer_min = 0, layer_max = 1;
     int exp_seen  = -999;
     int display_exponent = -1;
     int swap_seen = -1;
@@ -179,20 +185,70 @@ void draw_2d_leaf(AppModel& model, TreeSession& ts, const TreeNode& n, TreeLeafR
         hv.colormap = (HeatmapColormap)colormap_id_or(*cmap, model.heatmap_colormap);
     }
 
+    hv.class_palette = false;
     const double* ls_plane = nullptr;
     double ls_vmin = 0.0, ls_vmax = 1.0;
     int ls_gen = gen;
     {
         HeatmapToolbarOpts topts;
         // Колормап доп. окна живёт в его виде: основной хранится в конфиге.
-        if (primary) topts.persist_colormap = [&](int cm) { *cmap = cm; v.cmap_seen = cm; ts.dirty = true; };
-        if (ls_cfg) topts.extras = [&]() {
+        if (primary) topts.persist_colormap = [cmap,&v,&ts](int cm) { *cmap = cm; v.cmap_seen = cm; ts.dirty = true; };
+        if (ls_cfg) topts.extras = [ls_cfg,exp_store,&hv,&v,&ts]() {
             if (!ls_cfg->last_run_2d_ok || ls_cfg->result_2d.n_exponents <= 0) return;
             draw_ls_exponent_picker(hv, ls_cfg->result_2d.n_exponents,
-                                    [&](int j) { *exp_store = j; v.exp_seen = j; ts.dirty = true; });
-            ls_resolve_plane(*ls_cfg, hv.display_exponent_idx, ls_plane, ls_vmin, ls_vmax, ls_gen);
+                                    [&](int j) { *exp_store = j; v.exp_seen = j; ts.dirty = true; },
+                                    !ls_cfg->result_2d.classification.empty());
         };
         draw_heatmap_toolbar(hv, topts);
+    }
+    // The toolbar may be hidden or drawn later in a popup. Resolve the data here.
+    if (ls_cfg && has) {
+        const auto& result = ls_cfg->result_2d;
+        int& index = hv.display_exponent_idx;
+        if (index >= result.n_exponents || index < (int)TreeLSLayer::Speed ||
+            (index < -1 && result.classification.empty())) index = 0;
+        if (index >= -1) {
+            ls_resolve_plane(*ls_cfg, index, ls_plane, ls_vmin, ls_vmax, ls_gen);
+        } else {
+            const auto layer = (TreeLSLayer)index;
+            const size_t count = (size_t)n_pts*n_pts;
+            if (result.classification.size() != count*(size_t)LSPlane::Count) return;
+            auto plane = [&](LSPlane k) { return result.classification.data()+(size_t)k*count; };
+            ls_gen = gen*64 + 40-index;
+            if (layer == TreeLSLayer::Class) {
+                hv.class_palette = true;
+                hv.value_name = "Class";
+                ls_plane = plane(LSPlane::Class);
+                ls_vmin = -1; ls_vmax = 4;
+            } else if (layer == TreeLSLayer::Expansion || layer == TreeLSLayer::Speed) {
+                const bool speed = layer == TreeLSLayer::Speed;
+                hv.value_name = speed ? "min/mean" : "Expansion";
+                ls_plane = plane(speed ? LSPlane::Speed : LSPlane::Expansion);
+            } else {
+                hv.value_name = "log10(rad)";
+                if (v.layer_gen != ls_gen || v.layer_data.size() != count) {
+                    v.layer_gen = ls_gen;
+                    v.layer_data.resize(count);
+                    v.layer_min = std::numeric_limits<double>::infinity();
+                    v.layer_max = -v.layer_min;
+                    for (size_t i=0; i<count; ++i) {
+                        double angle = plane(LSPlane::Pseudo)[i];
+                        if (layer == TreeLSLayer::Hyper) {
+                            angle = plane(LSPlane::HypQ)[i];
+                            if (!result.snapshot.lc.map) angle = std::fmin(angle,plane(LSPlane::HypQ1)[i]);
+                        }
+                        double z = std::isfinite(angle) ? std::log10(std::max(angle,1e-16)) : NAN;
+                        v.layer_data[i] = z;
+                        if (std::isfinite(z)) {
+                            v.layer_min = std::min(v.layer_min,z);
+                            v.layer_max = std::max(v.layer_max,z);
+                        }
+                    }
+                }
+                ls_plane = v.layer_data.data();
+                if (std::isfinite(v.layer_min)) { ls_vmin = v.layer_min; ls_vmax = v.layer_max; }
+            }
+        }
     }
     if (!has) {
         ImGui::TextDisabled(busy ? "Computing..." : "No data yet. Press Run.");
@@ -243,6 +299,9 @@ void draw_2d_leaf(AppModel& model, TreeSession& ts, const TreeNode& n, TreeLeafR
         hv.value_name = "period";
         hv.value_is_regime_code = true;
     }
+    if (hv.class_palette) hv.draw_class_legend();
+    else if (ls_cfg && hv.display_exponent_idx<=-3 && hv.display_exponent_idx>=-4)
+        ImGui::TextDisabled("log10(rad)");
     const double* vals = ls_plane ? ls_plane : values;
     // Основное окно гасит запрос конфига; любое окно подгоняется под новое поколение данных.
     const bool take_fit = (primary && *fit) || v.gen_fit != gen;
@@ -291,6 +350,12 @@ void draw_1d_leaf(AppModel& model, TreeSession& ts, const TreeNode& n, TreeLeafR
     } else {
         auto& c = rt.ls->curves[0];
         ok = c.last_run_ok; data_gen = c.data_generation; busy = rt.ls->in_flight;
+        if (c.result.classification.empty()) v.show_class = false;
+        else if (ImGui::Checkbox("Class##ls_class_1d", &v.show_class)) {
+            v.gen_fit = -1;
+            view.view_valid = false;
+        }
+        if (v.show_class) view.y_axis.name = "Class";
         lo = parse_ratio_or(c.param_lo_text, 0.0); hi = parse_ratio_or(c.param_hi_text, 1.0);
         log = c.log_scale; cont = c.continuation; n_text = c.n_pts_text; fit = &c.fit_request;
     }
@@ -428,7 +493,30 @@ void draw_1d_leaf(AppModel& model, TreeSession& ts, const TreeNode& n, TreeLeafR
         auto& c = rt.ls->curves[0];
         const auto& r = c.result;
         const int np = r.n_pts, ne = r.n_exponents;
-        if (ne > 0 && np > 0 && (int)r.spectrum.size() == np) {
+        if (v.show_class && np>0 && r.classification.size()>=(size_t)np) {
+            bufs.resize(1);
+            auto& cache = bufs[0];
+            if (cache.update({&r, data_gen, np, -2, lo, hi, log, false, false, swap},
+                             [&](std::vector<double>& buf) {
+                buf.clear();
+                auto add = [&](double x, double y) {
+                    buf.push_back(swap ? y : x);
+                    buf.push_back(swap ? x : y);
+                };
+                for (int p=0; p<np; ++p) {
+                    const double x = sweep_value_at(p,np,lo,hi,log,false,false);
+                    if (p) add(x,r.classification[p-1]);
+                    add(x,r.classification[p]);
+                }
+            })) view.series_generation = -1;
+            PlotSeriesInput si;
+            si.points = cache.data.data();
+            si.n_points = (int)(cache.data.size()/2);
+            si.color = ic_base_color(0);
+            si.label = "Class";
+            series.push_back(si);
+            series_gen = data_gen*64+40;
+        } else if (ne > 0 && np > 0 && (int)r.spectrum.size() == np) {
             bufs.resize(ne);
             for (int j = 0; j < ne; ++j) {
                 auto& cache = bufs[j];

@@ -19,8 +19,8 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "codegen.hpp"
-#include "parametric_engine.h"
+#include "ucuda/equations/codegen.hpp"
+#include "ucuda/cuda/parametric_engine.h"
 
 using clk = std::chrono::steady_clock;
 static double secs(clk::time_point a) { return std::chrono::duration<double>(clk::now() - a).count(); }
@@ -328,7 +328,87 @@ int main(int argc, char** argv) {
         bool ok = false, cancelled = false;
         std::string summary;
 
-        if (task == "bif1d") {
+        if (task == "lyapclass1d" || task == "lyapclass2d" || task == "lyapclass_point") {
+            LyapClassOptions o;
+            o.window = job.integer("lc_window",400);
+            o.backtrans = job.integer("lc_backtrans",200);
+            o.p = job.integer("lc_p",0);
+            o.angle = job.num("lc_angle",o.angle);
+            o.angle_hyp = job.num("lc_angle_hyp",o.angle_hyp);
+            o.gap = job.num("lc_gap",.001);
+            o.zero = job.num("lc_zero",-1);
+            o.speed = job.num("lc_speed",o.speed);
+            o.map = s.is_map;
+            o.point = task == "lyapclass_point";
+            bool grid = task == "lyapclass2d";
+            Axis ax{}, ay{};
+            if (o.point) {
+                ax.pidx = 0;
+                ax.lo = ax.hi = vals[0];
+            } else ax = resolve_axis(s,job,"");
+            if (grid) ay = resolve_axis(s,job,"_y");
+            if (n==1) {
+                ax.hi = ax.lo;
+                ay.hi = ay.lo;
+            }
+            auto setup = [&](auto& r) {
+                fill_common(r,body,s,ic,vals,job);
+                fill_axis1(r,ax);
+                r.n_pts = o.point ? 1 : n;
+                r.NT = job.num("nt",1);
+                r.eps = job.num("eps",1e-4);
+                r.vector_transient = job.num("vector_transient",0);
+                r.progress = prog.p;
+            };
+            LyapClassResult res;
+            if (grid) {
+                LS2DRequest r;
+                setup(r);
+                fill_axis2(r,ay);
+                res = eng.run_lyapclass_2d(r,o);
+            } else {
+                LS1DRequest r;
+                setup(r);
+                fill_cont(r,job);
+                res = eng.run_lyapclass_1d(r,o);
+            }
+            ok = res.ok;
+            err = res.error;
+            cancelled = res.cancelled;
+            if (ok && !cancelled) {
+                auto f = open_csv(file,prec);
+                if (o.point) {
+                    if (res.blocks.empty()) throw std::runtime_error("no valid lyapclass blocks");
+                    f << "block";
+                    for (int j=1; j<=N; ++j) f << ",x_" << j;
+                    for (int j=1; j<=N; ++j) f << ",rate_" << j;
+                    f << ",angle_pseudo,angle_hyp_q,angle_hyp_q1";
+                    for (int j=1; j<=N-res.cells[0][N]; ++j)
+                        for (int k=1; k<=N; ++k) f << ",ess_" << j << "_" << k;
+                    f << ",speed";
+                } else {
+                    f << ax.name;
+                    if (grid) f << ',' << ay.name;
+                    for (int j=1; j<=N; ++j) f << ",lambda_" << j;
+                    f << ",p,class,min_angle_pseudo,frac_angle_below,min_angle_hyp_q,min_angle_hyp_q1"
+                         ",frac_vol_nonexp_1,frac_vol_nonexp_4,frac_vol_nonexp_16,min_vol_rate,min_speed_ratio";
+                }
+                f << '\n';
+                const auto& data = o.point ? res.blocks : res.cells;
+                for (size_t i=0; i<data.size(); ++i) {
+                    if (o.point) f << i+1;
+                    else {
+                        f << node(ax.lo,ax.hi,i%n,n,ax.log);
+                        if (grid) f << ',' << node(ay.lo,ay.hi,i/n,n,ay.log);
+                    }
+                    for (double v : data[i]) f << ',' << v;
+                    f << '\n';
+                }
+                f.close();
+                if (!f) throw std::runtime_error("CSV write failed");
+                summary = std::to_string(data.size())+" rows";
+            }
+        } else if (task == "bif1d") {
             Bifurcation1DRequest r; fill_common(r, body, s, ic, vals, job);
             Axis a = resolve_axis(s, job, ""); fill_axis1(r, a); fill_cont(r, job);
             r.n_pts = n; r.writable_var = wvar; r.pre_scaller = job.integer("prescaler", 1);
@@ -496,7 +576,7 @@ int main(int argc, char** argv) {
                 summary = std::to_string(res.n_pts) + " points x " + std::to_string(res.n_freq) + " frequencies";
             }
         } else {
-            throw std::runtime_error("unknown task '" + task + "' (bif1d, lle1d, ls1d, bif2d, lle2d, ls2d, basins, metrics, dft1d)");
+            throw std::runtime_error("unknown task '" + task + "' (lyapclass1d, lyapclass2d, lyapclass_point, bif1d, lle1d, ls1d, bif2d, lle2d, ls2d, basins, metrics, dft1d)");
         }
 
         const double wall = secs(t0);

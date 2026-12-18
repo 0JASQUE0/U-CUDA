@@ -719,6 +719,7 @@ uniform sampler2D u_cmap_lut;  // 256x200 RGB8, строка N-1 = карта sl
 uniform float u_vmin;
 uniform float u_vmax;
 uniform int   u_colormap;
+uniform vec3  u_class_colors[6];
 uniform int   u_discrete_n;  // 0 = continuous, N>0 = quantize t into N bands
 uniform int   u_reverse;     // 1 = t := 1-t before colormap sampling
 uniform vec3  u_nodata;      // цвет спец-значений (>=1e30/NaN/Inf), см. draw_heatmap
@@ -737,6 +738,10 @@ vec3 shade(vec2 uv) {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
         return vec3(0.08, 0.08, 0.10);
     float v = textureLod(u_tex, uv, 0.0).r;
+    if (u_discrete_n == -1) {
+        int idx = (v >= -1.0 && v <= 4.0) ? int(v + 1.0) : 0;
+        return u_class_colors[idx];
+    }
     // <= -1e30 — ячейку не досчитал Stop (HeatmapView::cell_not_computed): сплошной средне-серый,
     // заметно светлее тёмного «нет данных» (u_nodata) и фона, чтобы не путать с расходимостью.
     if (v <= -1.0e30 && !isinf(v)) return vec3(0.40, 0.40, 0.42);
@@ -1700,7 +1705,7 @@ void PlotRenderer::draw_heatmap(GLuint tex, float vmin, float vmax, int colormap
                                 const float* nodata_rgb,
                                 const float* below_rgb,
                                 const float* above_rgb,
-                                bool smooth) {
+                                bool smooth, const float* class_colors) {
     if (!program_heatmap_ || !tex) return;
     if (!heatmap_vbo_) {
         // Fullscreen triangle-strip: 4 точки × (pos.xy, uv.xy). Текстурные
@@ -1732,7 +1737,9 @@ void PlotRenderer::draw_heatmap(GLuint tex, float vmin, float vmax, int colormap
                                                 colormap_id_or(colormap_id, 0));
     if (loc_heatmap_uv_off_   >= 0) glUniform2f(loc_heatmap_uv_off_, uv_off_x, uv_off_y);
     if (loc_heatmap_uv_scale_ >= 0) glUniform2f(loc_heatmap_uv_scale_, uv_scale_x, uv_scale_y);
-    if (loc_heatmap_discrete_n_ >= 0) glUniform1i(loc_heatmap_discrete_n_, n_discrete);
+    if (loc_heatmap_discrete_n_ >= 0) glUniform1i(loc_heatmap_discrete_n_, class_colors ? -1 : n_discrete);
+    if (class_colors)
+        glUniform3fv(glGetUniformLocation(program_heatmap_, "u_class_colors[0]"), 6, class_colors);
     if (loc_heatmap_reverse_  >= 0) glUniform1i(loc_heatmap_reverse_, reverse ? 1 : 0);
     if (loc_heatmap_nodata_   >= 0) {
         static const float kDefaultNoData[3] = { 0.12f, 0.12f, 0.14f };

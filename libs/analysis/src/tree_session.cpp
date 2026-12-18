@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <set>
+#include <sstream>
+#include <iomanip>
 
 // --- TreeLeafRuntime ---
 
@@ -764,6 +766,13 @@ std::string TreeSession::leaf_signature(int leaf_id) const {
     }
     if (rt.ls && !rt.ls->curves.empty()) {
         sa(o, "seps", rt.ls->curves[0].eps_text); sa(o, "snt", rt.ls->curves[0].nt_text);
+        if (rt.ls->curves[0].classify) {
+            const auto& lc = rt.ls->curves[0].lc;
+            std::ostringstream settings;
+            settings << std::setprecision(17) << lc.angle << ',' << lc.angle_hyp << ',' << lc.gap
+                     << ',' << lc.zero << ',' << lc.speed << ',' << lc.window << ',' << lc.backtrans << ',' << lc.p;
+            sa(o, "classify", settings.str());
+        }
     }
     if (rt.phase) {
         sa(o, "dc", rt.phase->decimation);

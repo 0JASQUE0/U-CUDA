@@ -35,6 +35,11 @@ enum class TreeNodeKind {
 // Слот размерности для цвета: 0 System, 1 — 2D, 2 — 1D, 3 — 0D. Лист красится по родителю.
 [[nodiscard]] int tree_kind_dim_slot(TreeNodeKind k);
 
+// Non-negative LS layer IDs are exponents, -1 is their sum.
+enum class TreeLSLayer : int { Class = -2, Pseudo = -3, Hyper = -4, Expansion = -5, Speed = -6 };
+
+[[nodiscard]] const char* tree_ls_layer_title(int index);
+
 struct TreeNode {
     int          id     = 0;
     int          parent = 0;          // 0 у корня

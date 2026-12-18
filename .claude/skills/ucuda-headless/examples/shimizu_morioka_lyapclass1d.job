@@ -1,0 +1,22 @@
+# Shimizu-Morioka, cut alpha = 0.4 (Kazakov, Koryakin, Safonov, Shilnikov, arXiv:2512.14919):
+# Lorenz attractor for lambda in (0.769, 1.1967), quasiattractor below, stable cycle above.
+task = lyapclass1d
+vars = x,y,z
+params = alpha,lambda
+values = 0.4,0.9
+rhs = y
+rhs = x - lambda*y - x*z
+rhs = -alpha*z + x^2
+sweep = lambda
+range = 0.6,1.3
+n = 141
+out = shimizu_morioka
+scheme = RK4
+ic = 0.1,0,0
+h = 0.01
+nt = 0.1
+eps = 1e-7
+transient = 500
+vector_transient = 50
+tmax = 5000
+lc_angle = 0.005

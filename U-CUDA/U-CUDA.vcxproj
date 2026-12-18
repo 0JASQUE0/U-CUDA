@@ -292,6 +292,9 @@ if errorlevel 1 exit /b %errorlevel%
     <ClInclude Include="..\libs\cuda\include\ucuda\cuda\phase_portrait_nvrtc.h" />
     <ClInclude Include="..\libs\cuda\include\ucuda\cuda\rqa.h" />
     <ClInclude Include="..\libs\cuda\include\ucuda\cuda\runtime_settings.h" />
+    <ClInclude Include="..\libs\cuda\src\device\lyapclass.h" />
+    <ClInclude Include="..\libs\cuda\src\device\lyapclass_math.cuh" />
+    <ClInclude Include="..\libs\cuda\src\device\lyapclass.cuh" />
     <ClInclude Include="..\libs\cuda\src\device\clustering.cuh" />
     <ClInclude Include="..\libs\cuda\src\device\fastsync.cuh" />
     <ClInclude Include="..\libs\cuda\src\device\integration.cuh" />

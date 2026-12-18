@@ -455,7 +455,7 @@ bool take_heatmap_toolbar_head_used();
 
 
 void draw_ls_exponent_picker(HeatmapView& hv, int n_exponents,
-                                    const std::function<void(int)>& on_pick);
+                                    const std::function<void(int)>& on_pick, bool classified = false);
 
 
 void ls_resolve_plane(LSCurveConfig& cact, int k,

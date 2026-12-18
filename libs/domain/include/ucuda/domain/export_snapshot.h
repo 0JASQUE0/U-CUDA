@@ -1,6 +1,13 @@
 ﻿#pragma once
 #include <string>
 #include <vector>
+struct LyapClassOptions {
+    int window = 400, backtrans = 200, p = 0;
+    double angle = .01, gap = .001, zero = -1;
+    bool map = false, point = false;
+    double speed = 0, angle_hyp = .05;
+};
+
 namespace data_export {
 // Snapshot structs — exactly the data engine currently prints into _config.csv.
 // Names follow the engine's local variable names (tMax / TT / etc.) so the
@@ -82,6 +89,8 @@ struct LLE1DSnapshot {
 // LS1D shares the same header layout as LLE1D (engine writes "1D LS" instead
 // of "1D LLE") — same fields. Kept as a distinct type for clarity at call site.
 struct LS1DSnapshot {
+    LyapClassOptions lc;
+    std::string lc_axis;
     bool   gpu_fmad = true;   // см. Bif1DSnapshot::gpu_fmad
     std::vector<double> values;
     std::vector<double> initial_conditions;
@@ -147,6 +156,9 @@ struct LLE2DSnapshot {
 };
 
 struct LS2DSnapshot {
+    LyapClassOptions lc;
+    std::string lc_axis, lc_axis_y;
+    bool log_scale = false, log_scale_2 = false;
     bool   gpu_fmad = true;   // см. Bif1DSnapshot::gpu_fmad
     std::vector<double> values;
     std::vector<double> initial_conditions;

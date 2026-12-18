@@ -922,9 +922,23 @@ std::vector<int> spiral_coords_from_center(int N) {
 namespace ucuda::analysis_detail {
 
 
+static std::string ls_axis(const LyapunovSpectrumAnalysisSession& s, int param, int var,
+                           bool over_var, bool over_h) {
+    if (over_h) return "h";
+    if (over_var && var>=0 && var<(int)s.vars.size()) return s.vars[var];
+    return param>=0 && param<(int)s.params.size() ? s.params[param] : "s";
+}
+
 LS1DRequest build_ls1d_request(const LyapunovSpectrumAnalysisSession& s,
                                       const LSCurveConfig& c) {
     LS1DRequest req;
+    req.classify = c.classify;
+    if (c.classify) {
+        req.lc = c.lc;
+        req.lc.map = s.sys.is_map;
+        req.lc.point = false;
+        req.lc_axis = ls_axis(s,c.param_index,c.var_sweep_index,c.sweep_over_var,c.sweep_over_h);
+    }
     req.continuation         = c.continuation;
     req.continuation_reverse = c.continuation_reverse;
     req.use_cpu              = !c.use_gpu;
@@ -990,6 +1004,14 @@ namespace ucuda::analysis_detail {
 LS2DRequest build_ls2d_request(const LyapunovSpectrumAnalysisSession& s,
                                       const LSCurveConfig& c) {
     LS2DRequest req;
+    req.classify = c.classify;
+    if (c.classify) {
+        req.lc = c.lc;
+        req.lc.map = s.sys.is_map;
+        req.lc.point = false;
+        req.lc_axis = ls_axis(s,c.param_index,c.var_sweep_index,c.sweep_over_var,c.sweep_over_h);
+        req.lc_axis_y = ls_axis(s,c.param_index_2,c.var_sweep_index_2,c.sweep_over_var_2,c.sweep_over_h_2);
+    }
     req.krs_body  = sweep_krs(s.custom_schemes, s.sys, c.scheme, c.adaptive);
     req.amountOfX = (int)s.vars.size();
 
@@ -1052,9 +1074,8 @@ void apply_ls2d_result(LSCurveConfig& c, LS2DResult&& r) {
     if (!c.result_2d.ok) c.last_error = c.result_2d.error;
     // Clamp выбранной экспоненты под новый n_exponents (если N изменился).
     // -1 ("sum L_i") не трогаем — сумма валидна для любого N.
-    if (c.result_2d.n_exponents > 0 &&
-        c.display_exponent_idx != -1 &&
-        c.display_exponent_idx >= c.result_2d.n_exponents) {
+    if ((c.result_2d.n_exponents > 0 && c.display_exponent_idx >= c.result_2d.n_exponents) ||
+        (c.display_exponent_idx < -1 && c.result_2d.classification.empty())) {
         c.display_exponent_idx = 0;
     }
     c.data_generation_2d++;

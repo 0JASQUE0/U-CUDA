@@ -222,7 +222,8 @@ std::vector<TreeWindowRow> tree_window_rows(const TreeSession& session, const Tr
         std::string name = "Window " + std::to_string(i + 2);
         if (node.kind == TreeNodeKind::LS2D) {
             const int exponent = node.extra_views[i];
-            name += exponent < 0 ? " (sum)" : " (L" + std::to_string(exponent + 1) + ")";
+            if (exponent < -1) name += std::string(" (") + tree_ls_layer_title(exponent) + ")";
+            else name += exponent == -1 ? " (sum)" : " (L" + std::to_string(exponent + 1) + ")";
         }
         rows.push_back({i + 1, 'w', true, std::move(name)});
     }
@@ -730,7 +731,33 @@ bool draw_leaf_panel(AppModel& model, TreeSession& ts, TreeNode& n) {
     case TreeNodeKind::LS2D: case TreeNodeKind::LS1D: {
         const ConfigFieldScope<LSCurveConfig> leaf_scope(model, "Tree", rt.ls->curves, 0);
         ch |= InputNumStr("eps", rt.ls->curves[0].eps_text, kFieldW);
-        ch |= InputNumStr("NT", rt.ls->curves[0].nt_text, kFieldW);
+        auto& curve = rt.ls->curves[0];
+        ch |= InputNumStr("NT", curve.nt_text, kFieldW);
+        ch |= ImGui::Checkbox("Classification##ls_classify", &curve.classify);
+        if (curve.classify) {
+            auto& lc = curve.lc;
+            auto real = [&](const char* label, double& value) {
+                ImGui::SetNextItemWidth(kFieldW);
+                ch |= ImGui::InputDouble(label, &value, 0, 0, "%.10g");
+            };
+            auto integer = [&](const char* label, int& value) {
+                ImGui::SetNextItemWidth(kFieldW);
+                ch |= ImGui::InputInt(label, &value, 0, 0);
+            };
+            real("lc_angle", lc.angle);
+            real("lc_angle_hyp", lc.angle_hyp);
+            integer("Window S##lc_window", lc.window);
+            integer("Warm-up B##lc_backtrans", lc.backtrans);
+            if (ImGui::TreeNode("Advanced##lc_more")) {
+                real("lc_gap", lc.gap);
+                real("lc_zero", lc.zero);
+                real("lc_speed", lc.speed);
+                integer("lc_p", lc.p);
+                ImGui::TextDisabled("Auto: lc_zero = -1, lc_p = 0");
+                ImGui::TreePop();
+            }
+            ImGui::TextWrapped("GPU, fixed step. The number of blocks T/NT must exceed B.");
+        }
         break;
     }
     case TreeNodeKind::Phase: {

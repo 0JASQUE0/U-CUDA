@@ -1,0 +1,27 @@
+{
+  "name": "Kuptsov-Kuznetsov-Sataev amplitude SW",
+  "note": "Uniformly hyperbolic attractor of Smale-Williams type, proved for these amplitude equations. P. V. Kuptsov, S. P. Kuznetsov, I. R. Sataev, Phys. Lett. A (2008), arXiv:0804.3677, Eq. (6): a' = A a cos(2pi t/T) - |a|^2 a - i eps b, b' = -A b cos(2pi t/T) - |b|^2 b - i eps a^2, a = ar + i ai, b = br + i bi. Paper: A = 3, T = 5, eps = 0.05; Lambda1*T = 0.691. U-CUDA lyapclass (RK4, h = 0.01): lambda1*T = 0.689, min angle 0.045-0.052.",
+  "kind": "ode",
+  "mode": "Plain",
+  "plain_text": "ar' = A*ar*cos(6.283185307179586*t/T) - (ar^2 + ai^2)*ar + eps*bi \\\\\nai' = A*ai*cos(6.283185307179586*t/T) - (ar^2 + ai^2)*ai - eps*br \\\\\nbr' = -A*br*cos(6.283185307179586*t/T) - (br^2 + bi^2)*br + 2*eps*ar*ai \\\\\nbi' = -A*bi*cos(6.283185307179586*t/T) - (br^2 + bi^2)*bi - eps*(ar^2 - ai^2)",
+  "vars_text": "ar, ai, br, bi",
+  "params_text": "A, T, eps",
+  "param_order": "AsInAlphabet",
+  "scheme_euler": false,
+  "scheme_cromer": false,
+  "scheme_midpoint": false,
+  "scheme_rk4": true,
+  "scheme_cd": true,
+  "step_h": "0.01",
+  "init_conditions": {
+    "ar": "0.5",
+    "ai": "0.1",
+    "br": "0.1",
+    "bi": "0"
+  },
+  "param_values": {
+    "A": "3",
+    "T": "5",
+    "eps": "0.05"
+  }
+}

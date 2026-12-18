@@ -1063,7 +1063,11 @@ __device__ __forceinline__ void ucudaGramSchmidtN(const numb* __restrict__ a, nu
 }
 
 #if !defined(UCUDA_PRUNE_KERNELS) || defined(UCUDA_KEEP_LSKernelCUDA)
+#ifdef UCUDA_LYAPCLASS
+__global__ void LyapClassCUDA(
+#else
 __global__ void LSKernelCUDA(
+#endif
 	const int nPts,
 	const int nPtsLimiter,
 	const numb NT,
@@ -1091,7 +1095,11 @@ __global__ void LSKernelCUDA(
 	const volatile int* cancelFlag,
 	int* progressCounter,
 	const int progressStride,
-	const numb vectorTransient)
+	const numb vectorTransient
+#ifdef UCUDA_LYAPCLASS
+    , int lcWindow, int lcBurn, numb lcAngle, int lcPoint, int lcMap
+#endif
+    )
 {
 	extern __shared__ numb s[];
 
@@ -1194,7 +1202,12 @@ __global__ void LSKernelCUDA(
 	const unsigned long long ppSeed = 1234567891ULL;
 	curandState_t state;
 
-	curand_init(ppSeed, (unsigned long long)idx, 0, &state);
+#ifdef UCUDA_LYAPCLASS
+    // Additional QR batches must not restart the LS sequence at zero.
+    curand_init(ppSeed, (unsigned long long)amountOfCalculatedPoints + idx, 0, &state);
+#else
+    curand_init(ppSeed, (unsigned long long)idx, 0, &state);
+#endif
 
 	for (int j = 0; j < UCUDA_LYAP_K(amountOfInitialConditions); ++j)
 	{
@@ -1254,7 +1267,12 @@ __global__ void LSKernelCUDA(
 	//numb result = 0;
 	size_t sinceTick = 0, sinceCancel = 0;   // прогресс и Stop по NT-блокам — см. ucudaBlockSignals
 
-	for (int i = 0; i < warmBlocks + sizeOfBlock; ++i)
+#ifdef UCUDA_LYAPCLASS
+    lyapclass::Window<AMOUNTOFX> lc;
+    lc.init(resultArray + (size_t)nPtsLimiter*AMOUNTOFX, idx, nPtsLimiter,
+            lcWindow, lcBurn, lcAngle, lcPoint != 0);
+#endif
+    for (int i = 0; i < warmBlocks + sizeOfBlock; ++i)
 	{
 		UCUDA_NVAR(ucudaBlock0, ucudaStep)   // клоны идут блок с того же момента, что и x
 		flag = loopCalculateDiscreteModel_int(x, localValues, h_local, blockIters, amountOfInitialConditions, 1, 0, maxValue, nullptr, idx * sizeOfBlock,
@@ -1293,6 +1311,16 @@ __global__ void LSKernelCUDA(
 		// Развёрнутый вариант — до 8 переменных: дальше базис N² не помещается в регистры.
 		if (AMOUNTOFX <= 8 && amountOfInitialConditions == AMOUNTOFX) ucudaGramSchmidtN(y, z, denominators);
 		else gramSchmidtProcess(y, z, amountOfInitialConditions, denominators);
+#endif
+#ifdef UCUDA_LYAPCLASS
+        if (i >= warmBlocks && i-warmBlocks < sizeOfBlock-lcBurn)
+            lc.sample_speed(i-warmBlocks, x, UCUDA_TA((numb)ucudaStep*h_local)
+                            localValues, h_local, lcMap != 0);
+        if (i >= warmBlocks && !lc.push(i-warmBlocks, sizeOfBlock, x, y, z, denominators, eps, NT, cancelFlag)) {
+            for (int j=0; j<AMOUNTOFX; ++j) resultArray[idx*AMOUNTOFX+j] = nan("");
+            ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
+            return;
+        }
 #endif
 
 		//denominator[amountOfInitialConditions];

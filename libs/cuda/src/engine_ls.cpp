@@ -1,4 +1,6 @@
 ﻿#include "engine_impl.h"
+#include "device/lyapclass.h"
+#include <climits>
 using namespace ucuda::cuda_detail;
 
 bool EngineModuleCache::wait_with_signals(cudaStream_t stream, RunSignals& sig,
@@ -104,7 +106,182 @@ LS1DResult ParametricEngine::Impl::run_ls1d_ad_seq(const LS1DRequest& req) {
         return res;
     }
 
-LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
+namespace {
+template<class Request>
+std::string validate_class(const Request& r, const LyapClassOptions& o) {
+    if (r.adaptive.enabled || lyap_dim(r.krs_body,r.amountOfX)!=r.amountOfX)
+        return "lyapclass requires a fixed-step map or ODE";
+    if (r.amountOfX<2 || r.amountOfX>kMaxAmountOfX || o.p<0 || o.p>=r.amountOfX)
+        return "lyapclass requires 2 <= n <= 32 and 0 <= lc_p < n";
+    if (o.window<=0 || o.backtrans<0 || o.window>INT_MAX-o.backtrans ||
+        !(r.t_max/r.NT >= o.backtrans+1.0 && r.t_max/r.NT+r.vector_transient/r.NT<INT_MAX) ||
+        !(r.vector_transient>=0 && std::isfinite(r.h) && std::isfinite(r.eps)
+          && std::isfinite(r.transient_time) && std::isfinite(r.NT)))
+        return "invalid lyapclass window or time range (need tmax/NT > lc_backtrans)";
+    if (!(o.angle>=0 && o.angle<=1.570796326794897 && o.gap>=0 && std::isfinite(o.gap)
+          && o.angle_hyp>=0 && o.angle_hyp<=1.5707963267948966
+          && o.speed>=0 && std::isfinite(o.speed)
+          && (o.zero==-1 || (o.zero>=0 && std::isfinite(o.zero)))))
+        return "invalid lyapclass threshold";
+    return {};
+}
+
+// Layout after the regular LS spectrum: split statistics, QR ring, optional point rows.
+size_t extra_words(int n, int blocks, const LyapClassOptions& o) {
+    return lyapclass::stats_size(n) + (size_t)(o.window+o.backtrans)*lyapclass::frame_size(n)
+           + (o.point ? (size_t)(blocks-o.backtrans)*lyapclass::row_size(n) : 0);
+}
+
+// Preserve all CSV diagnostics, with the seven display planes first.
+template<class Result>
+void retain_class(Result& ls, const LyapClassResult& out) {
+    const size_t count = out.cells.size();
+    const int n = ls.n_exponents;
+    ls.snapshot.lc = out.options;
+    auto& planes = ls.classification;
+    planes.assign(count*(size_t)LSPlane::Count,NAN);
+    for (size_t i=0; i<count; ++i) {
+        auto put = [&](LSPlane plane,double value) { planes[(size_t)plane*count+i] = value; };
+        const auto& row = out.cells[i];
+        if (row.size()!=(size_t)n+11) { put(LSPlane::Class,-1); continue; }
+        const auto* v = row.data()+n;
+        put(LSPlane::Class,v[1]);
+        put(LSPlane::P,v[0]);
+        put(LSPlane::Pseudo,v[2]);
+        put(LSPlane::HypQ,v[4]);
+        put(LSPlane::HypQ1,v[5]);
+        put(LSPlane::Expansion,1-v[6]);
+        put(LSPlane::Speed,v[10]);
+        put(LSPlane::Below,v[3]);
+        put(LSPlane::Nonexp1,v[6]);
+        put(LSPlane::Nonexp4,v[7]);
+        put(LSPlane::Nonexp16,v[8]);
+        put(LSPlane::MinRate,v[9]);
+    }
+}
+
+void collect_class(LyapClassResult& result, size_t index, int n, int blocks,
+                   const numb* le, const numb* stats, const numb* rows) {
+    const auto& o = result.options;
+    auto& cell = result.cells[index];
+    cell.assign(n+11,NAN);
+    cell[n+1] = -1;
+    if (std::abs(le[0])==999 || le[0]==UCUDA_CANCELLED_VALUE) return;
+    for (int i=0; i<n; ++i) if (!std::isfinite(le[i])) return;
+    const double zero = o.zero<0 ? std::max(.0001,.001*std::abs(le[0])) : o.zero;
+    // For a flow the exponent closest to zero is the flow direction: it is neither
+    // expanding nor a sign of chaos (a limit cycle has lambda_1 ~ +0 from finite time).
+    // A non-autonomous system (explicit t) has no such exponent and is classified like a map.
+    const bool flow_dir = !o.map && !result.nonautonomous;
+    int flow = -1;
+    if (flow_dir) {
+        flow = 0;
+        for (int i=1; i<n; ++i) if (std::abs(le[i])<std::abs(le[flow])) flow = i;
+    }
+    int p = o.p, q = 0;
+    double sum = 0;
+    for (int i=0; i<n; ++i) {
+        cell[i] = le[i];
+        sum += le[i];
+        if (!o.p && sum>0 && i+1<n) p = i+1;
+        if (i!=flow && le[i]>zero) ++q;
+    }
+    const int count = blocks-o.backtrans;
+    if (!o.map) {
+        double mean = stats[lyapclass::speed_sum]/count;
+        if (mean>0 && std::isfinite(mean)) cell[n+10] = stats[lyapclass::speed_min]/mean;
+    }
+    cell[n] = p;
+    cell[n+1] = 0;
+    if (q && q<n) cell[n+4] = stats[6*q];
+    if (flow_dir && q+1<n) cell[n+5] = stats[6*(q+1)];
+    if (p) {
+        auto a = stats+6*p;
+        cell[n+2] = a[0];
+        cell[n+3] = a[1]/count;
+        cell[n+6] = a[2]/blocks;
+        if (blocks>=4) cell[n+7] = a[3]/(blocks-3);
+        if (blocks>=16) cell[n+8] = a[4]/(blocks-15);
+        cell[n+9] = a[5];
+        if (q) {
+            const double threshold = std::max(o.angle,o.angle_hyp);
+            const bool hyper = cell[n+4]>=threshold && (!flow_dir ||
+                (cell[n+5]>=threshold && (o.speed==0 || cell[n+10]>=o.speed)));
+            cell[n+1] = le[p-1]-le[p]<o.gap ? 4 : a[0]<o.angle ? 1 : hyper ? 3 : 2;
+        }
+    }
+    if (o.point) for (int k=0; k<count; ++k) {
+        auto row = rows+(size_t)k*lyapclass::row_size(n);
+        auto theta = row+2*n;
+        result.blocks.emplace_back(row,theta);
+        auto& b = result.blocks.back();
+        b.push_back(theta[p]);
+        b.push_back(q<n ? theta[q] : NAN);
+        b.push_back(flow_dir && q+1<n ? theta[q+1] : NAN);
+        b.insert(b.end(),theta+n+p*n,theta+n+n*n);
+        b.push_back(row[lyapclass::row_size(n)-1]);
+    }
+}
+}
+
+LyapClassResult ParametricEngine::run_lyapclass_1d(const LS1DRequest& req, LyapClassOptions options) {
+    LyapClassResult out;
+    out.options = options;
+    out.nonautonomous = step_body_uses_time(req.krs_body);
+    out.error = validate_class(req,options);
+    if (req.use_cpu || req.continuation || (options.point && req.n_pts!=1))
+        out.error = "lyapclass requires independent GPU points and n=1 in point mode";
+    if (!out.error.empty()) return out;
+    auto run = req;
+    run.csv_output_path.clear();
+    auto res = impl_->run_ls_1d(run,&out);
+    out.ok = res.ok;
+    out.error = res.error;
+    out.cancelled = res.cancelled;
+    if (req.classify && res.ok) {
+        retain_class(res,out);
+        res.snapshot.lc_axis = req.lc_axis;
+        if (!res.cancelled && !req.csv_output_path.empty() &&
+            !data_export::export_ls1d(res,req.csv_output_path)) {
+            out.ok = false;
+            out.error = "Cannot export classified LS result";
+        }
+        out.ls1d = std::move(res);
+    }
+    return out;
+}
+
+LyapClassResult ParametricEngine::run_lyapclass_2d(const LS2DRequest& req, LyapClassOptions options) {
+    LyapClassResult out;
+    out.options = options;
+    out.nonautonomous = step_body_uses_time(req.krs_body);
+    out.error = validate_class(req,options);
+    if (options.point || req.n_pts>46340) out.error = "invalid lyapclass grid";
+    if (!out.error.empty()) return out;
+    auto run = req;
+    run.csv_output_path.clear();
+    auto res = impl_->run_ls_2d(run,&out);
+    out.ok = res.ok;
+    out.error = res.error;
+    out.cancelled = res.cancelled;
+    if (req.classify && res.ok) {
+        retain_class(res,out);
+        res.snapshot.lc_axis = req.lc_axis;
+        res.snapshot.lc_axis_y = req.lc_axis_y;
+        res.snapshot.log_scale = req.log_scale;
+        res.snapshot.log_scale_2 = req.log_scale_2;
+        if (!res.cancelled && !req.csv_output_path.empty() &&
+            !data_export::export_ls2d(res,req.csv_output_path)) {
+            out.ok = false;
+            out.error = "Cannot export classified LS result";
+        }
+        out.ls2d = std::move(res);
+    }
+    return out;
+}
+
+
+LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req, LyapClassResult* lc) {
         LS1DResult res;
         auto fail = [&](const std::string& msg) -> LS1DResult& { res.error = msg; return res; };
 
@@ -166,7 +343,7 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
         if (!ensure_init(err)) return fail(err);
         cuCtxSetCurrent(context);
         if (ad ? !compile_lyap_ad_if_needed(req.adaptive, req.krs_body, req.amountOfX, req.sweep_over_var ? 0 : 1, err)
-               : !compile_ls_if_needed(req.krs_body, req.amountOfX, req.sweep_over_var ? 0 : 1, err)) return fail(err);
+               : !compile_ls_if_needed(req.krs_body, req.amountOfX, req.sweep_over_var ? 0 : 1, err, true, lc != nullptr)) return fail(err);
 
         const double tMax                       = req.t_max;
         const double NT                         = req.NT;
@@ -206,12 +383,27 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
         // 1/16 свободной памяти — вместе это резало чанк без причины.
         size_t perSystemBytes = sizeof(numb) * ((size_t)amountOfInitialConditions + (ad ? 4 : 0));
         if (perSystemBytes == 0) perSystemBytes = sizeof(numb);
+        LyapClassOptions options;
+        int lcPoint = 0, lcMap = 0;
+        size_t extra = 0;
+        if (lc) {
+            options = lc->options;
+            lcPoint = options.point;
+            lcMap = options.map;
+            extra = extra_words(amountOfInitialConditions,amountOfPointsInBlock,options);
+            perSystemBytes += extra*sizeof(numb);
+            if (perSystemBytes>freeMemory) return fail("lyapclass QR window exceeds GPU memory budget");
+            lc->cells.resize(nPts);
+        }
         size_t nPtsLimiter = freeMemory / perSystemBytes;
         if (nPtsLimiter == 0)            nPtsLimiter = (size_t)blockSize_setup;
         if (nPtsLimiter > (size_t)nPts)  nPtsLimiter = (size_t)nPts;
         size_t originalNPtsLimiter = nPtsLimiter;
 
         // h_lsResult хранит nPtsLimiter × N row-major.
+        std::vector<numb> lcStats(lc ? nPtsLimiter*6*amountOfInitialConditions : 0);
+        std::vector<numb> lcRows(lcPoint ? (size_t)(amountOfPointsInBlock-options.backtrans)
+                                  *lyapclass::row_size(amountOfInitialConditions) : 0);
         std::vector<numb> h_lsResult(nPtsLimiter * (size_t)amountOfInitialConditions);
         std::vector<numb> h_adStats(ad ? nPtsLimiter * 4 : 0);
 
@@ -259,7 +451,7 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
         LS_CHECK(cudaMalloc((void**)&d_indicesOfMutVars,  1 * sizeof(int)),                                                             "cudaMalloc d_indicesOfMutVars");
         LS_CHECK(cudaMalloc((void**)&d_initialConditions, (size_t)amountOfInitialConditions * sizeof(numb)),                          "cudaMalloc d_initialConditions");
         LS_CHECK(cudaMalloc((void**)&d_values,            (size_t)amountOfValues * sizeof(numb)),                                     "cudaMalloc d_values");
-        LS_CHECK(cudaMalloc((void**)&d_lsResult,          nPtsLimiter * (size_t)amountOfInitialConditions * sizeof(numb)),            "cudaMalloc d_lsResult");
+        LS_CHECK(cudaMalloc((void**)&d_lsResult,          nPtsLimiter * (size_t)amountOfInitialConditions * sizeof(numb) + nPtsLimiter*extra*sizeof(numb)),            lc ? "cudaMalloc lyapclass QR window" : "cudaMalloc d_lsResult");
         if (!sig.alloc(res.error)) { cleanup(); return res; }
         // Шагов на точку: транзиент плюс NT-блоки по NT/h шагов.
         // Тики ставит только ведущая траектория (см. ядро), поэтому копии не считаем.
@@ -366,7 +558,10 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
                 &amountOfIC_arg, &d_values, &amountOfValues_arg,
                 &amountOfIterations_arg, &preScaller_arg, &writableVar_arg, &maxValue_arg,
                 &d_lsResult, &hSweepAxis_arg, &transientTime_arg, &logAxisMask_arg,
-                &d_cancel_arg, &d_progress_arg, &progressStride_arg, &vectorTransient_arg
+                &d_cancel_arg, &d_progress_arg, &progressStride_arg, &vectorTransient_arg,
+                // CUDA reads exactly the parameters in the compiled signature.
+                // Only LyapClassCUDA declares this suffix.
+                &options.window, &options.backtrans, &options.angle, &lcPoint, &lcMap
             };
 
             // Shared = (3N + 2N² + nValues) * sizeof(numb) * blockSize
@@ -396,6 +591,15 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
                                 cudaMemcpyDeviceToHost),
                      "memcpy h_lsResult");
             LS_CHECK(cudaDeviceSynchronize(), "sync after D2H");
+            if (lc) {
+                size_t words = (size_t)nPtsLimiter*amountOfInitialConditions;
+                LS_CHECK(cudaMemcpy(lcStats.data(), d_lsResult+words, 6*words*sizeof(numb),
+                                     cudaMemcpyDeviceToHost), "lyapclass statistics");
+                if (lcPoint) {
+                    LS_CHECK(cudaMemcpy(lcRows.data(), d_lsResult+words+extra-lcRows.size(),
+                                         lcRows.size()*sizeof(numb), cudaMemcpyDeviceToHost), "lyapclass rows");
+                }
+            }
             if (ad) {
                 LS_CHECK(cudaMemcpy(h_adStats.data(), adArgs.stats, (size_t)nPtsLimiter * 4 * sizeof(numb),
                               cudaMemcpyDeviceToHost), "memcpy adStats");
@@ -411,6 +615,9 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
             }
             for (size_t k = 0; k < nPtsLimiter; ++k) {
                 size_t global_idx = originalNPtsLimiter * iter + k;
+                if (lc) collect_class(*lc, global_idx, amountOfInitialConditions, amountOfPointsInBlock,
+                                      h_lsResult.data()+k*amountOfInitialConditions,
+                                      lcStats.data()+6*k*amountOfInitialConditions, lcRows.data());
                 double param_val  = req.log_scale ? getValueByIdx_log_local(global_idx, nPts, ranges[0], ranges[1])
                                                    : getValueByIdx_local(global_idx, nPts, ranges[0], ranges[1]);
 
@@ -442,7 +649,7 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req) {
         return res;
     }
 
-LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
+LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req, LyapClassResult* lc) {
         LS2DResult res;
         auto fail = [&](const std::string& msg) -> LS2DResult& { res.error = msg; return res; };
 
@@ -578,7 +785,7 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
         if (!ensure_init(err)) return fail(err);
         cuCtxSetCurrent(context);
         if (ad ? !compile_lyap_ad_if_needed(req.adaptive, req.krs_body, req.amountOfX, par_or_var, err)
-               : !compile_ls_2d_if_needed(req.krs_body, req.amountOfX, par_or_var, err)) return fail(err);
+               : !compile_ls_2d_if_needed(req.krs_body, req.amountOfX, par_or_var, err, true, lc != nullptr)) return fail(err);
 
         const double tMax                       = req.t_max;
         const double NT                         = req.NT;
@@ -620,12 +827,27 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
         // 1/16 свободной памяти — вместе это резало чанк без причины.
         size_t perSystemBytes = sizeof(numb) * ((size_t)N + (ad ? 4 : 0));
         if (perSystemBytes == 0) perSystemBytes = sizeof(numb);
+        LyapClassOptions options;
+        int lcPoint = 0, lcMap = 0;
+        size_t extra = 0;
+        if (lc) {
+            options = lc->options;
+            lcPoint = options.point;
+            lcMap = options.map;
+            extra = extra_words(amountOfInitialConditions,amountOfPointsInBlock,options);
+            perSystemBytes += extra*sizeof(numb);
+            if (perSystemBytes>freeMemory) return fail("lyapclass QR window exceeds GPU memory budget");
+            lc->cells.resize(total_cells);
+        }
         size_t nPtsLimiter = freeMemory / perSystemBytes;
         if (nPtsLimiter == 0)             nPtsLimiter = (size_t)blockSize_setup;
         if (nPtsLimiter > total_cells)    nPtsLimiter = total_cells;
         size_t originalNPtsLimiter = nPtsLimiter;
 
         // h_lsResult — nPtsLimiter × N row-major (как в run_ls_1d).
+        std::vector<numb> lcStats(lc ? nPtsLimiter*6*amountOfInitialConditions : 0);
+        std::vector<numb> lcRows(lcPoint ? (size_t)(amountOfPointsInBlock-options.backtrans)
+                                  *lyapclass::row_size(amountOfInitialConditions) : 0);
         std::vector<numb> h_lsResult(nPtsLimiter * (size_t)N);
         std::vector<numb> h_adStats(ad ? nPtsLimiter * 4 : 0);
 
@@ -673,7 +895,7 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
         LS2_CHECK(cudaMalloc((void**)&d_indicesOfMutVars,  2 * sizeof(int)),                                   "cudaMalloc d_indicesOfMutVars");
         LS2_CHECK(cudaMalloc((void**)&d_initialConditions, (size_t)N * sizeof(numb)),                        "cudaMalloc d_initialConditions");
         LS2_CHECK(cudaMalloc((void**)&d_values,            (size_t)amountOfValues * sizeof(numb)),           "cudaMalloc d_values");
-        LS2_CHECK(cudaMalloc((void**)&d_lsResult,          nPtsLimiter * (size_t)N * sizeof(numb)),          "cudaMalloc d_lsResult");
+        LS2_CHECK(cudaMalloc((void**)&d_lsResult,          nPtsLimiter * (size_t)N * sizeof(numb) + nPtsLimiter*extra*sizeof(numb)),          lc ? "cudaMalloc lyapclass QR window" : "cudaMalloc d_lsResult");
         if (!sig.alloc(res.error)) { cleanup(); return res; }
         // Шагов на точку: транзиент плюс NT-блоки по NT/h шагов.
         // Тики ставит только ведущая траектория (см. ядро), поэтому копии не считаем.
@@ -783,7 +1005,10 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
                 &amountOfIC_arg, &d_values, &amountOfValues_arg,
                 &amountOfIterations_arg, &preScaller_arg, &writableVar_arg, &maxValue_arg,
                 &d_lsResult, &hSweepAxis_arg, &transientTime_arg, &logAxisMask_arg,
-                &d_cancel_arg, &d_progress_arg, &progressStride_arg, &vectorTransient_arg
+                &d_cancel_arg, &d_progress_arg, &progressStride_arg, &vectorTransient_arg,
+                // CUDA reads exactly the parameters in the compiled signature.
+                // Only LyapClassCUDA declares this suffix.
+                &options.window, &options.backtrans, &options.angle, &lcPoint, &lcMap
             };
 
             unsigned int shared = (unsigned int)((3 * N + 2 * N * N + amountOfValues)
@@ -810,6 +1035,15 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
                                  cudaMemcpyDeviceToHost),
                       "memcpy h_lsResult");
             LS2_CHECK(cudaDeviceSynchronize(), "sync after D2H");
+            if (lc) {
+                size_t words = (size_t)cur_limiter*amountOfInitialConditions;
+                LS2_CHECK(cudaMemcpy(lcStats.data(), d_lsResult+words, 6*words*sizeof(numb),
+                                     cudaMemcpyDeviceToHost), "lyapclass statistics");
+                if (lcPoint) {
+                    LS2_CHECK(cudaMemcpy(lcRows.data(), d_lsResult+words+extra-lcRows.size(),
+                                         lcRows.size()*sizeof(numb), cudaMemcpyDeviceToHost), "lyapclass rows");
+                }
+            }
             if (ad) {
                 LS2_CHECK(cudaMemcpy(h_adStats.data(), adArgs.stats, cur_limiter * 4 * sizeof(numb),
                               cudaMemcpyDeviceToHost), "memcpy adStats");
@@ -833,6 +1067,9 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req) {
                     out_idx = kernel_idx;
                 }
                 // Первая экспонента — ground-truth для флага (как в run_ls_1d).
+                if (lc) collect_class(*lc, out_idx, amountOfInitialConditions, amountOfPointsInBlock,
+                                      h_lsResult.data()+k*amountOfInitialConditions,
+                                      lcStats.data()+6*k*amountOfInitialConditions, lcRows.data());
                 double first = h_lsResult[k * (size_t)N + 0];
                 // Прерванную Stop ячейку (UCUDA_CANCELLED_VALUE) оставляем пустой.
                 if (first == (double)UCUDA_CANCELLED_VALUE) continue;
@@ -1002,7 +1239,7 @@ void ParametricEngine::Impl::prewarm_ls1d(const LS1DRequest& req) {
         // Continuation с адаптивным шагом считает модуль цепочки, а не классический (run_lyap_ad_seq).
         if (req.adaptive.enabled && req.continuation) { compile_lyap_ad_cont_if_needed(req.adaptive, req.krs_body, req.amountOfX, err, false); return; }
         if (req.adaptive.enabled) compile_lyap_ad_if_needed(req.adaptive, req.krs_body, req.amountOfX, req.sweep_over_var ? 0 : 1, err, false);
-        else compile_ls_if_needed(req.krs_body, req.amountOfX, req.sweep_over_var ? 0 : 1, err, false);
+        else compile_ls_if_needed(req.krs_body, req.amountOfX, req.sweep_over_var ? 0 : 1, err, false, req.classify);
     }
 
 void ParametricEngine::Impl::prewarm_ls2d(const LS2DRequest& req) {
@@ -1018,5 +1255,5 @@ void ParametricEngine::Impl::prewarm_ls2d(const LS2DRequest& req) {
         }
         compile_ls_2d_if_needed(req.krs_body, req.amountOfX,
                                 par_or_var_2d(req.sweep_over_h, req.sweep_over_h_2,
-                                              req.sweep_over_var, req.sweep_over_var_2), err, false);
+                                              req.sweep_over_var, req.sweep_over_var_2), err, false, req.classify);
     }

@@ -288,6 +288,15 @@ bool export_lle1d(const LLE1DResult& res, const std::string& path)
 
 // LS1D
 
+static void write_class_options(std::ofstream& out, const LyapClassOptions& lc)
+{
+    out << "classify = true\n"
+        << "lc_angle = " << lc.angle << "\nlc_angle_hyp = " << lc.angle_hyp
+        << "\nlc_gap = " << lc.gap << "\nlc_zero = " << lc.zero
+        << "\nlc_speed = " << lc.speed << "\nlc_window = " << lc.window
+        << "\nlc_backtrans = " << lc.backtrans << "\nlc_p = " << lc.p << '\n';
+}
+
 void write_ls1d_config(std::ofstream& out, const LS1DSnapshot& s)
 {
     if (!out.is_open()) return;
@@ -307,17 +316,57 @@ void write_ls1d_row(std::ofstream& out, double param,
     out << '\n';
 }
 
+// Classification CSV follows the headless column order, including both flow splits.
+template<class Spectrum>
+static bool write_classified(std::ofstream& out, int n, int ne, const std::vector<double>& planes,
+                             const std::string& x, const std::string& y, bool grid,
+                             double lo, double hi, bool log_x, double lo2, double hi2, bool log_y,
+                             Spectrum spectrum)
+{
+    const size_t count = grid ? (size_t)n*n : (size_t)n;
+    if (n<=0 || ne<=0 || planes.size()!=count*(size_t)LSPlane::Count) return false;
+    out << x;
+    if (grid) out << ',' << y;
+    for (int j=1; j<=ne; ++j) out << ",lambda_" << j;
+    out << ",p,class,min_angle_pseudo,frac_angle_below,min_angle_hyp_q,min_angle_hyp_q1"
+           ",frac_vol_nonexp_1,frac_vol_nonexp_4,frac_vol_nonexp_16,min_vol_rate,min_speed_ratio\n";
+    auto node = [n](int i,double a,double b,bool log) {
+        return log ? ucuda_node_value_log(i,n,a,b) : ucuda_node_value(i,n,a,b);
+    };
+    for (size_t i=0; i<count; ++i) {
+        out << node((int)(i%n),lo,hi,log_x);
+        if (grid) out << ',' << node((int)(i/n),lo2,hi2,log_y);
+        for (int j=0; j<ne; ++j) out << ',' << (planes[i]<0 ? NAN : spectrum(i,j));
+        for (auto k : {LSPlane::P,LSPlane::Class,LSPlane::Pseudo,LSPlane::Below,LSPlane::HypQ,
+                       LSPlane::HypQ1,LSPlane::Nonexp1,LSPlane::Nonexp4,LSPlane::Nonexp16,
+                       LSPlane::MinRate,LSPlane::Speed})
+            out << ',' << planes[(size_t)k*count+i];
+        out << '\n';
+    }
+    out.close();
+    return out.good();
+}
+
 bool export_ls1d(const LS1DResult& res, const std::string& path)
 {
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_ls1d_config(cfg, res.snapshot);
+    if (!res.classification.empty()) write_class_options(cfg,res.snapshot.lc);
     cfg.close();
 
     std::ofstream out(path);
     if (!out.is_open()) return false;
     out << std::setprecision(set_precision);
 
+    if (!res.classification.empty()) {
+        const auto& sn = res.snapshot;
+        if ((int)res.spectrum.size()!=res.n_pts) return false;
+        for (const auto& row : res.spectrum) if ((int)row.size()!=res.n_exponents) return false;
+        return write_classified(out,res.n_pts,res.n_exponents,res.classification,sn.lc_axis,"",false,
+            res.param_lo,res.param_hi,sn.log_scale,0,0,false,
+            [&](size_t i,int j) { return res.spectrum[i][j]; });
+    }
     const int n_pts = res.n_pts;
     const int n_exp = res.n_exponents;
     for (int i = 0; i < n_pts; ++i) {
@@ -495,11 +544,20 @@ bool export_ls2d(const LS2DResult& res, const std::string& path)
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_ls2d_config(cfg, res.snapshot);
+    if (!res.classification.empty()) write_class_options(cfg,res.snapshot.lc);
     cfg.close();
 
     std::ofstream out(path);
     if (!out.is_open()) return false;
     out << std::setprecision(set_precision);
+    if (!res.classification.empty()) {
+        const auto& sn = res.snapshot;
+        const size_t count = (size_t)res.n_pts*res.n_pts;
+        if (res.values.size()!=count*res.n_exponents) return false;
+        return write_classified(out,res.n_pts,res.n_exponents,res.classification,sn.lc_axis,sn.lc_axis_y,true,
+            res.param_lo,res.param_hi,sn.log_scale,res.param_lo_2,res.param_hi_2,sn.log_scale_2,
+            [&](size_t i,int j) { return res.values[j*count+i]; });
+    }
     write_ls2d_cells(out, res.n_pts, res.n_exponents, res.values.data());
     return true;
 }

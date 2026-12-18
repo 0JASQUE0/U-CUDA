@@ -1,0 +1,75 @@
+# Run with -Fresh and --ui-size 1920x1080. The fresh tree already has one LS leaf.
+ref //MainHost
+# mouse movement and typing twice the engine's default speed (visible with -Speed normal)
+pace 2
+yield 10
+
+# ---------- 1. Library: add the system ----------
+log "1. Library: add the Lu system"
+click Library
+yield 5
+click "*>>ODE"
+yield 3
+click "*>>Add new system"
+yield 5
+input "//ODE###Editor>>##editor_name" "LyapClass UI Lu"
+set_text "//ODE###Editor>>##editor_note" "J. Lu, G. Chen. A new chaotic attractor coined. Int. J. Bifurcation and Chaos 12(3), 659-661 (2002). Chaotic attractor at a=36, b=3, c=20."
+click "//ODE###Editor>>Plain"
+yield 3
+set_text "//ODE###Editor>>##plain" "x' = a*(y - x) \\\\\ny' = -x*z + c*y \\\\\nz' = x*y - b*z"
+input "//ODE###Editor>>##vars_text" "x, y, z"
+input "//ODE###Editor>>##params_text" "a, b, c"
+yield 3
+check "//ODE###Editor>>RK4"
+check "//ODE###Editor>>CD"
+yield 3
+
+click "//ODE###Editor>>Parameters"
+yield 5
+click "//ODE###Editor>>Refresh from system"
+yield 5
+input "//ODE###Editor>>##step_h" 0.005
+input "//ODE###Editor>>##ic_x" -3
+input "//ODE###Editor>>##ic_y" 2
+input "//ODE###Editor>>##ic_z" 20
+input "//ODE###Editor>>##val_a" 36
+input "//ODE###Editor>>##val_b" 3
+input "//ODE###Editor>>##val_c" 20
+yield 3
+
+click "//ODE###Editor>>Save"
+yield 15
+select 0x7BF9F62D "LyapClass UI Lu"
+yield 15
+
+click Tree
+yield 15
+click "*>>Tree Controls*>>System"
+select "*>>Tree Controls*>>Scheme" RK4
+input "*>>Tree Controls*>>computing time" 500
+input "*>>Tree Controls*>>transient time" 100
+click "*>>Tree Controls*>>Region 2D"
+yield 5
+select "*>>Tree Controls*>>##ax" c
+input "*>>Tree Controls*>>lo##ax" 18
+input "*>>Tree Controls*>>hi##ax" 22
+select "*>>Tree Controls*>>##ay" b
+input "*>>Tree Controls*>>lo##ay" 2
+input "*>>Tree Controls*>>hi##ay" 4
+input "*>>Tree Controls*>>Resolution" 16
+click "*>>Tree Controls*>>+@2"
+yield 5
+click "//$FOCUSED>>Lyapunov Spectrum 2D"
+yield 10
+check "*>>Tree Controls*>>Classification##ls_classify"
+input "*>>Tree Controls*>>NT" 0.1
+input "*>>Tree Controls*>>eps" 1e-7
+rclick "*>>Tree Controls*>>Lyapunov Spectrum 2D (2)"
+yield 3
+click "//$FOCUSED>>Run node"
+wait_idle 600
+click "*>>Tree Controls*>>Lyapunov Spectrum 2D (2)"
+yield 10
+select "*>>Lyapunov Spectrum 2D (2)*>>Exponent" "Class"
+yield 5
+screenshot lyapclass.png

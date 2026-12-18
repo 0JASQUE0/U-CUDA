@@ -156,7 +156,7 @@ struct EngineSources : EngineContext {
     // lle1d.template.cu
     std::string src_template_lle_2d;
  // lle2d.template.cu
-    std::string src_template_ls;
+    std::string src_template_ls, src_template_lyapclass;
      // ls1d.template.cu
     std::string src_template_ls_2d;
   // ls2d.template.cu
@@ -1027,27 +1027,27 @@ struct ParametricEngine::Impl : EngineModuleBuilder {
 
     // compile_ls_if_needed — третий шаблон. Ключ кэша помечен ":ls".
     bool compile_ls_if_needed(const std::string& krs_body, int amountOfX,
-                              int par_or_var, std::string& err, bool activate = true) ;
+                              int par_or_var, std::string& err, bool activate = true, bool classify = false) ;
 
 
     // run_ls_1d — порт NonLinAnal::LS1D той же стратегией, что run_bif1d / run_lle_1d.
     // Per-system результат — вектор длины amountOfX (один Ляпунов на переменную).
     // Memory budget на поток у LS значительно больше: shared = (3*N + 2*N^2 + nValues) *
     // sizeof(numb) * blockSize, и blockSize подбирается из 32K shared-лимита (как в NonLinAnal).
-    LS1DResult run_ls_1d(const LS1DRequest& req) ;
+    LS1DResult run_ls_1d(const LS1DRequest& req, LyapClassResult* lc = nullptr) ;
 
 
     // compile_ls_2d_if_needed — отдельный шаблон ls2d.template.cu, тот же kernel
     // LSKernelCUDA. Ключ кэша помечен ":ls2d:" — изолирован от ":ls:" slot'а.
     bool compile_ls_2d_if_needed(const std::string& krs_body, int amountOfX,
-                                 int par_or_var, std::string& err, bool activate = true) ;
+                                 int par_or_var, std::string& err, bool activate = true, bool classify = false) ;
 
 
     // run_ls_2d — спектр Ляпунова на сетке n_pts × n_pts: гибрид run_ls_1d (per-system буфер на N
     // экспонент) и run_lle_2d (swap_xy, chunking по ячейкам). Kernel возвращает N значений на
     // ячейку; D2H копирует cur_limiter * N doubles, host распаковывает по плоскостям —
     // values[k*n*n + iy*n + ix] = k-я экспонента в ячейке (ix, iy).
-    LS2DResult run_ls_2d(const LS2DRequest& req) ;
+    LS2DResult run_ls_2d(const LS2DRequest& req, LyapClassResult* lc = nullptr) ;
 
 
     // compile_bif1d_cont_if_needed — отдельный модуль (single-thread sequential

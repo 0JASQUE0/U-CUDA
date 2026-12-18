@@ -113,6 +113,25 @@ void HeatmapView::upload_overlay(int nx, int ny, const unsigned char* mask) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void HeatmapView::draw_class_legend() const {
+    static const char* labels[] = {"-1 No data", "0 Regular", "1 Quasi",
+                                   "2 Pseudo", "3 Hyp. candidate", "4 Undecided"};
+    const float size = ImGui::GetTextLineHeight();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (int i=0; i<6; ++i) {
+        const float width = size + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(labels[i]).x;
+        if (i && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width < right)
+            ImGui::SameLine();
+        const auto* rgb = class_colors+3*i;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled(p,ImVec2(p.x+size,p.y+size),
+            ImGui::ColorConvertFloat4ToU32(ImVec4(rgb[0],rgb[1],rgb[2],1)));
+        ImGui::Dummy(ImVec2(size,size));
+        ImGui::SameLine();
+        ImGui::TextUnformatted(labels[i]);
+    }
+}
+
 void HeatmapView::ensure_tex(int src_w, int src_h) {
     const int w = std::min(src_w, heatmap_max_tex_side());
     const int h = std::min(src_h, heatmap_max_tex_side());
@@ -300,7 +319,7 @@ void HeatmapView::render(PlotRenderer& renderer,
     swap_axes     = wp.swap_axes;
     x_axis.invert = wp.invert_x;
     y_axis.invert = wp.invert_y;
-    const bool show_colorbar = wp.colorbar;
+    const bool show_colorbar = wp.colorbar && !class_palette;
 
     // Одноразовый (см. heatmap_view.h): забираем сразу, чтобы он не пережил вызов ни на одном пути.
     const std::function<const char*(int, int)> regime_of = std::move(cell_regime);
@@ -609,7 +628,7 @@ void HeatmapView::render(PlotRenderer& renderer,
     mix(this); mix(owner_id); mix(data_tex_); mix(data_generation);
     mix(br); mix(bg); mix(bb); mix(ba);
     mix(uv_off_x); mix(uv_off_y); mix(uv_scale_x); mix(uv_scale_y);
-    mix(vmin); mix(vmax); mix(cmap_eff); mix(n_disc);
+    mix(vmin); mix(vmax); mix(cmap_eff); mix(n_disc); mix(class_palette);
     mix(reverse_colormap); mix(nodata_color); mix(wp.smooth);
     mix(oor_custom);
     if (oor_custom) { mix(oor_below); mix(oor_above); }
@@ -622,7 +641,8 @@ void HeatmapView::render(PlotRenderer& renderer,
                               uv_off_x, uv_off_y, uv_scale_x, uv_scale_y,
                               n_disc, reverse_colormap, nodata_color,
                               oor_custom ? oor_below : nullptr,
-                              oor_custom ? oor_above : nullptr, wp.smooth);
+                              oor_custom ? oor_above : nullptr, wp.smooth && !class_palette,
+                              class_palette ? class_colors : nullptr);
         renderer.end_frame();
         renderer.set_content_key(key);
     }

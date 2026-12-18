@@ -1249,6 +1249,8 @@ struct FastSyncAnalysisState {
 // LLECurveConfig (тот же UX), но результат — матрица: N экспонент на
 // каждую точку параметра, где N == |vars|.
 struct LSCurveConfig {
+    bool classify = false;
+    LyapClassOptions lc;
     std::string label   = "LS 1";
     bool        label_is_manual = true;   // см. BifurcationDiagramConfig::label_is_manual
 

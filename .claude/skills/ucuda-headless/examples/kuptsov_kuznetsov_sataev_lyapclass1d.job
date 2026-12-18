@@ -1,0 +1,23 @@
+# Amplitude equations with a uniformly hyperbolic Smale-Williams attractor
+# (Kuptsov, Kuznetsov, Sataev 2008, arXiv:0804.3677, Eq. 6). Explicit time t: no flow exponent.
+# Paper at A = 3, T = 5, eps = 0.05: Lambda_k*T = 0.691, -4.06, -6.48, -9.06.
+task = lyapclass1d
+vars = ar,ai,br,bi
+params = A,T,eps
+values = 3,5,0.05
+rhs = A*ar*cos(2*pi*t/T) - (ar^2+ai^2)*ar + eps*bi
+rhs = A*ai*cos(2*pi*t/T) - (ar^2+ai^2)*ai - eps*br
+rhs = -A*br*cos(2*pi*t/T) - (br^2+bi^2)*br + 2*eps*ar*ai
+rhs = -A*bi*cos(2*pi*t/T) - (br^2+bi^2)*bi - eps*(ar^2-ai^2)
+sweep = A
+range = 2.5,5
+n = 6
+out = kuptsov_kuznetsov_sataev
+scheme = RK4
+ic = 0.5,0.1,0.1,0
+h = 0.01
+nt = 0.1
+eps = 1e-7
+transient = 500
+vector_transient = 50
+tmax = 5000

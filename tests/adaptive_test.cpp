@@ -1,4 +1,5 @@
 ﻿#include "ucuda/cuda/parametric_engine.h"
+#include "ucuda/domain/analysis_tree.h"
 #include "ucuda/cuda/nvrtc_engine.h"
 #include "ucuda/cuda/runtime_settings.h"
 #include "ucuda/cuda/rqa.h"
@@ -84,6 +85,29 @@ static void session_tests() {
     legacy_round_trip(lle,session_to_json_lle,session_from_json_lle);
     LyapunovSpectrumAnalysisSession ls; ls.curves.emplace_back();
     legacy_round_trip(ls,session_to_json_ls,session_from_json_ls);
+    {
+        const auto legacy = session_to_json_ls(ls);
+        require(legacy.find("classify")==std::string::npos,"disabled LS JSON changed");
+        auto& curve = ls.curves.front();
+        curve.classify = true;
+        curve.lc.angle = .008;
+        curve.lc.angle_hyp = .076543219876;
+        curve.lc.gap = .002;
+        curve.lc.zero = .0002;
+        curve.lc.speed = .03;
+        curve.lc.window = 119;
+        curve.lc.backtrans = 33;
+        curve.lc.p = 2;
+        LyapunovSpectrumAnalysisSession restored;
+        const auto json = session_to_json_ls(ls);
+        require(session_from_json_ls(json,restored),"load classified LS");
+        const auto& opt = restored.curves.front().lc;
+        require(restored.curves.front().classify && opt.angle==.008 && opt.angle_hyp==.076543219876 &&
+                opt.gap==.002 && opt.zero==.0002 && opt.speed==.03 && opt.window==119 &&
+                opt.backtrans==33 && opt.p==2 && json==session_to_json_ls(restored),"LS options round trip");
+        require(session_from_json_ls(legacy,restored) && !restored.curves.front().classify &&
+                restored.curves.front().lc.angle_hyp==.05,"legacy LS defaults");
+    }
     Dft1DAnalysisSession dft; dft.configs.emplace_back();
     legacy_round_trip(dft,session_to_json_dft1d,session_from_json_dft1d);
     BasinsAnalysisSession basins; basins.configs.emplace_back();
@@ -239,12 +263,64 @@ static void sampling_sweep_tests(bool gpu) {
     }
 }
 
+static void classified_session_tests(ParametricEngine& engine) {
+    LyapunovSpectrumAnalysisSession s;
+    s.sys.vars = s.vars = {"x","y","z"};
+    s.sys.params = s.params = {"sigma","rho","beta"};
+    s.sys.rhs = {"sigma*(y-x)","x*(rho-z)-y","x*y-beta*z"};
+    s.curves.emplace_back();
+    auto& c = s.curves.front();
+    c.scheme = "RK4";
+    c.initial_conditions = {{"x","0.2"},{"y","0.2"},{"z","0.2"}};
+    c.param_values = {{"sigma","10"},{"rho","28"},{"beta","2.6666666666666665"}};
+    c.param_index = 1; c.param_lo_text = "28"; c.param_hi_text = "30";
+    c.param_index_2 = 0; c.param_lo_2_text = "10"; c.param_hi_2_text = "12";
+    c.n_pts_text = "2"; c.h_text = "0.01"; c.nt_text = "0.1"; c.eps_text = "1e-7";
+    c.transient_text = "100"; c.vtr_text = "50"; c.t_max_text = "10000";
+    for (bool grid : {false,true}) {
+        c.mode_2d = grid;
+        c.classify = true;
+        if (!s.run_async(engine,0)) throw std::runtime_error(c.last_error);
+        c.classify = false; // worker must use its request snapshot
+        while (!s.poll()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!(grid ? c.last_run_2d_ok : c.last_run_ok)) throw std::runtime_error(c.last_error);
+        const auto& planes = grid ? c.result_2d.classification : c.result.classification;
+        const size_t count = grid ? 4 : 2;
+        require(planes.size()==count*(size_t)LSPlane::Count && planes[0]==2 &&
+                planes[count]==2,"Lorenz class and split");
+        require(planes[count*(size_t)LSPlane::Expansion]==1-planes[count*(size_t)LSPlane::Nonexp1],
+                "volume expansion plane");
+        const auto temp = std::filesystem::temp_directory_path()/("ucuda-ls-"+std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count())+".csv");
+        require(grid ? data_export::export_ls2d(c.result_2d,temp.string()) :
+                       data_export::export_ls1d(c.result,temp.string()),"classified LS CSV");
+        std::ifstream in(temp);
+        std::string header,row;
+        std::getline(in,header);
+        std::getline(in,row);
+        in.close();
+        std::filesystem::remove(temp);
+        std::filesystem::remove(temp.string()+"_config.csv");
+        require(header==std::string(grid ? "rho,sigma," : "rho,")+
+                "lambda_1,lambda_2,lambda_3,p,class,min_angle_pseudo,frac_angle_below,min_angle_hyp_q,"
+                "min_angle_hyp_q1,frac_vol_nonexp_1,frac_vol_nonexp_4,frac_vol_nonexp_16,min_vol_rate,min_speed_ratio"
+                && row.find(grid ? "28,10," : "28,")==0 && row.find(",2,2,")!=std::string::npos,"classified CSV layout");
+        if (grid) c.display_exponent_idx = (int)TreeLSLayer::Class;
+        const auto spectrum = c.result.spectrum;
+        const auto values = c.result_2d.values;
+        if (!s.run(engine,0)) throw std::runtime_error(c.last_error);
+        require(planes.empty() && c.display_exponent_idx==0 && spectrum==c.result.spectrum && values==c.result_2d.values,
+                "plain LS must retain spectrum and clear classification");
+    }
+}
+
 static void gpu_analysis_tests() {
     System sys; sys.vars={"x"}; sys.rhs={"-x"};
     const auto body=codegen_scheme(sys,Scheme::RK4);
         Bifurcation1DRequest req; req.krs_body=body; req.amountOfX=1; req.initial_conditions={1};
         req.base_values={.5,4,1e-12,25,0}; req.n_pts=2; req.h=.01; req.t_max=1;
         ParametricEngine sweep;
+        classified_session_tests(sweep);
         auto br=sweep.run_bifurcation_1d(req);
         if(!br.ok) throw std::runtime_error(br.error);
 
