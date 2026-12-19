@@ -679,6 +679,12 @@ void draw_custom_controls(AppModel& model, SystemLibrary& lib) {
     // сдвинутой оси: drag fix_x пересчитывает Y-срезы (они фиксируют X при fix_x), drag fix_y —
     // X-срезы. Без разделения нетронутый срез пересчитывался бы с теми же данными и вызывал
     // autofit, сбрасывающий ручной зум. Drag хитмапы двигает ОБА таймера.
+    // A move held by Stop belongs to the axes of that moment: with 1D off they may change
+    // before the settle code runs again, so the held move is dropped.
+    if (!c.level_1d_enabled) {
+        if (c.last_fix_x_change_time < 0.0) c.last_fix_x_change_time = 0.0;
+        if (c.last_fix_y_change_time < 0.0) c.last_fix_y_change_time = 0.0;
+    }
     if (c.level_1d_enabled && !cs.any_in_flight()) {
         double now = ImGui::GetTime();
         // 500 ms debounce: long enough that stepping a numeric field with
@@ -690,6 +696,21 @@ void draw_custom_controls(AppModel& model, SystemLibrary& lib) {
         bool y_settled = c.last_fix_y_change_time > 0.0
                       && now - c.last_fix_y_change_time > debounce_s;
         bool queue_free = model.custom_queue().empty();
+        auto pin_axis = [&](const EffectiveSweep& e, double v) {
+            if (e.over_h) {
+                if (v > 0.0) c.l1d_h_text = fmt_num_shortest(v);
+                return;
+            }
+            if (e.over_var) return;
+            if (e.par_index < 0 || e.par_index >= (int)cs.params.size()) return;
+            c.param_values[cs.params[e.par_index]] = fmt_num_shortest(v);
+        };
+        EffectiveSweep esx = effective_sweep_x(c);
+        EffectiveSweep esy = effective_sweep_y(c);
+        // A move held by Stop (negative time, CustomSession::hold_auto_recompute): copy the
+        // crosshair into the shared fields like a settle does, but queue nothing.
+        if (c.last_fix_x_change_time < 0.0) { pin_axis(esx, c.fix_x_value); c.last_fix_x_change_time = 0.0; }
+        if (c.last_fix_y_change_time < 0.0) { pin_axis(esy, c.fix_y_value); c.last_fix_y_change_time = 0.0; }
         if ((x_settled || y_settled) && queue_free) {
             if (c.auto_recompute_1d) {
                 // fix_x moved → Y-slices depend on fix_x. fix_y → X-slices.
@@ -709,17 +730,6 @@ void draw_custom_controls(AppModel& model, SystemLibrary& lib) {
             // Формат round-trip (fmt_num_shortest), а НЕ %.6g: v — значение узла сетки от
             // ucuda_node_value, уходящее в ядро через parse_num, и шесть цифр отрезали ~10 знаков,
             // из-за чего drill-down считался в параметре, в котором ячейка не считалась.
-            auto pin_axis = [&](const EffectiveSweep& e, double v) {
-                if (e.over_h) {
-                    if (v > 0.0) c.l1d_h_text = fmt_num_shortest(v);
-                    return;
-                }
-                if (e.over_var) return;
-                if (e.par_index < 0 || e.par_index >= (int)cs.params.size()) return;
-                c.param_values[cs.params[e.par_index]] = fmt_num_shortest(v);
-            };
-            EffectiveSweep esx = effective_sweep_x(c);
-            EffectiveSweep esy = effective_sweep_y(c);
             if (x_settled) pin_axis(esx, c.fix_x_value);
             if (y_settled) pin_axis(esy, c.fix_y_value);
             const bool run_l3 = c.autorun_on_drilldown && c.level_phase_enabled;

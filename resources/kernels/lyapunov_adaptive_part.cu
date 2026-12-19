@@ -57,7 +57,7 @@ __device__ __forceinline__ void ucudaLyapAdKernel(
 	cl.active = false;
 	numb res[NC];
 	const int ok = ucuda_lyap_point<NC>(S, K, localValues, P, cl, false, transientTime, NT, nBlocks, nWarm, eps,
-		renorm, maxValue, idx, res, cancelFlag);
+		renorm, maxValue, amountOfCalculatedPoints + idx, res, cancelFlag);
 	for (int m = 0; m < NC; ++m)
 		resultArray[(size_t)idx * NC + m] = ok > 0 ? res[m] : (ok < 0 ? (numb)UCUDA_CANCELLED_VALUE : (numb)999);
 	ucudaAdWriteStats(adStats, idx, S);

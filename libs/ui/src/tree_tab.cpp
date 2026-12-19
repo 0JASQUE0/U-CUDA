@@ -222,7 +222,8 @@ std::vector<TreeWindowRow> tree_window_rows(const TreeSession& session, const Tr
         std::string name = "Window " + std::to_string(i + 2);
         if (node.kind == TreeNodeKind::LS2D) {
             const int exponent = node.extra_views[i];
-            name += exponent < 0 ? " (sum)" : " (L" + std::to_string(exponent + 1) + ")";
+            if (exponent < -1) name += std::string(" (") + tree_ls_layer_title(exponent) + ")";
+            else name += exponent == -1 ? " (sum)" : " (L" + std::to_string(exponent + 1) + ")";
         }
         rows.push_back({i + 1, 'w', true, std::move(name)});
     }
@@ -701,6 +702,11 @@ bool draw_leaf_panel(AppModel& model, TreeSession& ts, TreeNode& n) {
     auto it = ts.leaves.find(n.id);
     if (it == ts.leaves.end()) return false;
     auto& rt = it->second;
+    if ((rt.bif && rt.bif->diagrams.empty()) || (rt.lle && rt.lle->curves.empty()) ||
+        (rt.ls && rt.ls->curves.empty()) || (rt.basins && rt.basins->configs.empty())) {
+        ImGui::TextDisabled("Missing leaf configuration");
+        return false;
+    }
     // Переменная БД живёт в регионе (или в System), ей же наследуется срез.
     auto writable_owner = [&]() -> CustomTabSharedConfig& {
         TreeNode* reg = ts.tree.find(ts.region_of(n.id));
@@ -725,12 +731,92 @@ bool draw_leaf_panel(AppModel& model, TreeSession& ts, TreeNode& n) {
         const ConfigFieldScope<LLECurveConfig> leaf_scope(model, "Tree", rt.lle->curves, 0);
         ch |= InputNumStr("eps", rt.lle->curves[0].eps_text, kFieldW);
         ch |= InputNumStr("NT", rt.lle->curves[0].nt_text, kFieldW);
+        ch |= InputNumStr("vector transient", rt.lle->curves[0].vtr_text, kFieldW);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",
+            "Tangent-vector transient (time): the perturbations are attached and\n"
+            "renormalised every NT for this long without adding their stretching to\n"
+            "the sum, so the random initial frame turns to the Lyapunov directions.\n"
+            "It aligns as exp(-(L1 - L2) t): take ~10/(L1 - L2), or 10-20% of the time.\n"
+            "0 - off.");
         break;
     }
     case TreeNodeKind::LS2D: case TreeNodeKind::LS1D: {
         const ConfigFieldScope<LSCurveConfig> leaf_scope(model, "Tree", rt.ls->curves, 0);
         ch |= InputNumStr("eps", rt.ls->curves[0].eps_text, kFieldW);
-        ch |= InputNumStr("NT", rt.ls->curves[0].nt_text, kFieldW);
+        auto& curve = rt.ls->curves[0];
+        ch |= InputNumStr("NT", curve.nt_text, kFieldW);
+        ch |= InputNumStr("vector transient", curve.vtr_text, kFieldW);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",
+            "Tangent-vector transient (time): the perturbations are attached and\n"
+            "renormalised every NT for this long without adding their stretching to\n"
+            "the sum, so the random initial frame turns to the Lyapunov directions.\n"
+            "It aligns as exp(-(L1 - L2) t): take ~10/(L1 - L2), or 10-20% of the time.\n"
+            "0 - off.");
+        ch |= ImGui::Checkbox("Classification##ls_classify", &curve.classify);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",
+            "Classify the attractor in every cell by the Lyapunov spectrum and the\n"
+            "covariant Lyapunov vectors (Ginelli algorithm, Kazakov group criteria).\n"
+            "Classes: -1 no data, 0 regular, 1 quasiattractor (tangencies),\n"
+            "2 pseudohyperbolic (Lorenz-type), 3 hyperbolic candidate, 4 undecided\n"
+            "(no spectral gap, or a spectrum that has not converged: unsorted, or a flow\n"
+            "exponent far from zero; decrease NT so that eps*exp(lambda_min*NT) stays\n"
+            "well above the double resolution, or increase the time).\n"
+            "For an autonomous flow the exponent closest to zero is the flow direction\n"
+            "and is not counted; with explicit time t no exponent is excluded.\n"
+            "Adds the layers Class, angles, volume expansion and speed to the map.");
+        if (curve.classify) {
+            auto& lc = curve.lc;
+            auto tip = [](const char* text) {
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text);
+            };
+            auto real = [&](const char* label, double& value, const char* text) {
+                ImGui::SetNextItemWidth(kFieldW);
+                ch |= ImGui::InputDouble(label, &value, 0, 0, "%.10g");
+                tip(text);
+            };
+            auto integer = [&](const char* label, int& value, const char* text) {
+                ImGui::SetNextItemWidth(kFieldW);
+                ch |= ImGui::InputInt(label, &value, 0, 0);
+                tip(text);
+            };
+            real("lc_angle", lc.angle,
+                 "Angle threshold, rad. If the minimal angle between E^ss and E^cu\n"
+                 "along the orbit falls below it, the splitting has tangencies and the\n"
+                 "attractor is a quasiattractor (class 1). Typical values 0.005-0.01.");
+            real("lc_angle_hyp", lc.angle_hyp,
+                 "Extra angle threshold for class 3 of autonomous flows, rad. The splittings\n"
+                 "at q and q+1 must stay above max(lc_angle, lc_angle_hyp); otherwise the\n"
+                 "class is 2. Maps and systems with explicit time t use lc_angle only.\n"
+                 "Heuristic against false candidates near saddle equilibria. The angle\n"
+                 "depends on the variable scaling: known hyperbolic attractors give\n"
+                 "0.015-0.05.");
+            integer("Window S##lc_window", lc.window,
+                    "Blocks of length NT per CLV window. Angles are taken on S blocks of\n"
+                    "each window. A longer window needs more GPU memory.");
+            integer("Warm-up B##lc_backtrans", lc.backtrans,
+                    "Backward warm-up blocks: the backward Ginelli iteration runs B blocks\n"
+                    "before angles are taken, so the CLVs converge.\n"
+                    "The first B forward blocks give no angles while the tangent basis\n"
+                    "converges. The number of whole blocks floor(T/NT) must exceed 2B.");
+            if (ImGui::TreeNode("Advanced##lc_more")) {
+                real("lc_gap", lc.gap,
+                     "Minimal gap lambda_p - lambda_(p+1). A smaller gap means the split\n"
+                     "at p is not dominated: class 4 (undecided).");
+                real("lc_zero", lc.zero,
+                     "Exponents above this count as positive.\n"
+                     "-1: automatic, max(1e-4, 1e-3*|lambda_1|).");
+                real("lc_speed", lc.speed,
+                     "Optional flow filter for class 3: min/mean phase speed along the\n"
+                     "orbit must be at least this (equilibria inside the attractor).\n"
+                     "0 disables it (default).");
+                integer("lc_p", lc.p,
+                        "Dimension p of E^cu.\n"
+                        "0: automatic, the largest p with lambda_1+...+lambda_p > 0.");
+                ImGui::TextDisabled("Auto: lc_zero = -1, lc_p = 0");
+                ImGui::TreePop();
+            }
+            ImGui::TextWrapped("GPU, fixed step. The number of whole blocks floor(T/NT) must exceed 2B.");
+        }
         break;
     }
     case TreeNodeKind::Phase: {

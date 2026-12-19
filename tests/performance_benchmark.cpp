@@ -93,6 +93,46 @@ int main(int argc, char** argv) {
                 ->UseRealTime()->Unit(benchmark::kMicrosecond);
         }
     }
+    for (bool gpu : {false,true}) {
+        if (backend != "all" && backend != (gpu ? "gpu" : "cpu")) continue;
+        const auto name = std::string(gpu ? "gpu_" : "cpu_") + "lyap_short_blocks";
+        benchmark::RegisterBenchmark(name.c_str(), [gpu,name](benchmark::State& state) {
+            try {
+                auto& engine = warm_workload<ParametricEngine>(name,
+                    [] { return std::make_shared<ParametricEngine>(); });
+                auto setup = [gpu](auto& q) {
+                    regression::sweep_request(q, "X[0] *= .99; X[1] *= .98;");
+                    q.use_cpu = !gpu;
+                    q.sweep_over_var = false;
+                    q.param_index = 1;
+                    q.NT = q.h;
+                    q.eps = 1e-4;
+                    q.t_max = 10;
+                };
+                LLE1DRequest l;
+                LS1DRequest s;
+                setup(l);
+                setup(s);
+                auto run = [&] {
+                    auto lle = engine.run_lle_1d(l);
+                    auto ls = engine.run_ls_1d(s);
+                    regression::valid_result(lle);
+                    regression::valid_result(ls);
+                    for (int i=0; i<s.n_pts; ++i) {
+                        const auto& row = ls.spectrum.at(i);
+                        const double sum = row.at(0)+row.at(1);
+                        const double v = lle.lyapunov.at(i);
+                        if (!(std::abs(sum-std::log(.99*.98)/s.h)<1e-6 && v>=-2.03 && v<=-1.0))
+                            throw std::runtime_error("Short-block Lyapunov oracle");
+                    }
+                };
+                run();
+                for (auto _ : state) run();
+                state.counters["input_workload_version"] = 1;
+                state.counters["input_steps"] = s.t_max/s.h;
+            } catch (const std::exception& e) { state.SkipWithError(e.what()); }
+        })->UseRealTime()->Unit(benchmark::kMicrosecond);
+    }
     for (const auto& c : regression::analysis_cases()) {
         for (bool gpu : {false, true}) {
             if (backend != "all" && backend != (gpu ? "gpu" : "cpu")) continue;

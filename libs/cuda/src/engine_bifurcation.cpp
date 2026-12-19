@@ -82,7 +82,7 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d_cpu_ad(const Bifurcation1D
 
         // Stop до запуска — прежний отказ, а не пустой частичный результат.
         if (cancel_requested(req.cancel)) { res.cancelled = true; return fail("Cancelled by user"); }
-        volatile int cancelFlag = 0;
+        std::atomic<int> cancelFlag{0};
         std::atomic<int> donePts{ 0 };
         std::atomic<bool> finished{ false };
         // Отмену переносит во флаг DLL, готовые точки — в прогресс.
@@ -96,7 +96,7 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d_cpu_ad(const Bifurcation1D
             }
         });
         auto call = [&](int i0, int i1, std::vector<double>& pk, std::vector<double>& tm, std::vector<int>& fl,
-                        std::vector<double>& st, int* prog) {
+                        std::vector<double>& st, std::atomic<int>* prog) {
             return mod.bif()(cont ? 1 : 0, i0, i1, nPts, req.param_lo, req.param_hi,
                              req.continuation_reverse ? 1 : 0, req.log_scale ? 1 : 0, req.sweep_over_var ? 1 : 0,
                              mutIdx, values.data(), (int)values.size(), x0.data(), &ad.params, ad.axis_kind[0],
@@ -109,16 +109,8 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d_cpu_ad(const Bifurcation1D
             // Цепочка: прогресс DLL (точки) читается наблюдателем через donePts.
             std::vector<double> pk((size_t)nPts * peakStride), tm((size_t)nPts * peakStride), st((size_t)nPts * 4);
             std::vector<int> fl((size_t)nPts, REGIME_CANCELLED);   // хвост, до которого не дошёл Stop
-            int prog = 0;
-            std::thread pump([&]() {
-                while (!finished.load(std::memory_order_relaxed)) {
-                    donePts.store(*(volatile int*)&prog, std::memory_order_relaxed);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                }
-            });
-            const int ok = call(0, nPts, pk, tm, fl, st, &prog);
+            const int ok = call(0, nPts, pk, tm, fl, st, &donePts);
             finished.store(true, std::memory_order_relaxed);
-            pump.join();
             watcher.join();
             res.cancelled = !ok || cancelFlag;   // Stop: посчитанное начало цепочки остаётся
             collect(0, nPts, pk, tm, fl, st);
@@ -139,7 +131,7 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d_cpu_ad(const Bifurcation1D
                     const int c = nextChunk.fetch_add(1, std::memory_order_relaxed);
                     if (c >= nChunks || aborted.load(std::memory_order_relaxed)) return;
                     const int i0 = c * kChunk, i1 = (std::min)(nPts, i0 + kChunk);
-                    int prog = 0;
+                    std::atomic<int> prog{0};
                     // Stop рвёт кусок: строки, до которых он не дошёл, остаются с меткой отмены.
                     std::fill(fl.begin(), fl.end(), REGIME_CANCELLED);
                     const bool whole = call(i0, i1, pk, tm, fl, st, &prog) != 0;
@@ -303,8 +295,7 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d(const Bifurcation1DRequest
         // h в диапазоне = param_lo после lo<=hi нормализации = больше всего
         // шагов); per-thread реальное число шагов пересчитывается в кернеле и
         // не превышает эту аллокацию (см. actualIterations).
-        double worstCaseH = (hSweepAxis != -1) ? ranges[0] : h;
-        int amountOfPointsInBlock = (int)std::ceil(tMax / worstCaseH / preScaller);
+        int amountOfPointsInBlock = bif1d_record_capacity(req);
         // На узлах шага число отсчётов заранее неизвестно, но пиков в строке всё равно
         // не больше max_amount_of_peaks + 1 — под это и строка.
         if (ad && req.adaptive.raw_nodes) amountOfPointsInBlock = (int)max_amount_of_peaks + 1;
@@ -471,7 +462,7 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d(const Bifurcation1DRequest
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             BIF_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
-            if (req.progress) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerPoint / ticksTotal), std::memory_order_relaxed);
+            if (req.progress && ticksTotal > 0) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerPoint / ticksTotal), std::memory_order_relaxed);
             // последний чанк может быть меньше
             if (iter == amountOfIteration - 1)
                 nPtsLimiter = nPts - (originalNPtsLimiter * iter);
@@ -1369,6 +1360,7 @@ Bifurcation2DResult ParametricEngine::Impl::run_bif2d(const Bifurcation2DRequest
         res.snapshot.initial_conditions.assign(initialConditions,
             initialConditions + amountOfInitialConditions);
         res.snapshot.par_or_var    = par_or_var;
+        res.snapshot.mixed_parameter_x = swap_xy;
         res.snapshot.tMax          = tMax;
         res.snapshot.transientTime = transientTime;
         res.snapshot.h             = h;
@@ -1397,7 +1389,7 @@ Bifurcation2DResult ParametricEngine::Impl::run_bif2d(const Bifurcation2DRequest
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             BIF2D_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
-            if (req.progress) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerCell / ticksTotal), std::memory_order_relaxed);
+            if (req.progress && ticksTotal > 0) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerCell / ticksTotal), std::memory_order_relaxed);
             size_t cur_limiter = originalNPtsLimiter;
             if (iter == amountOfIteration - 1)
                 cur_limiter = total_cells - (originalNPtsLimiter * iter);

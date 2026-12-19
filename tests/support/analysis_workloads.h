@@ -20,7 +20,8 @@ inline const std::vector<AnalysisCase>& analysis_cases() {
         {"lle_1d", true, true}, {"lle_2d", false, true}, {"ls_1d", true, true}, {"ls_2d", false, true},
         {"dft", true, true}, {"metrics", true, true}, {"basins", false, true}, {"basins_recluster", true, false},
         {"fastsync", false, true}, {"order", true, true}, {"performance", true, true},
-        {"stability", true, true}, {"network", false, true}, {"neural", false, true}};
+        {"stability", true, true}, {"network", false, true}, {"neural", false, true},
+        {"lyapclass_1d", false, true}, {"lyapclass_2d", false, true}};
     return cases;
 }
 template<class R> inline void valid_result(const R& r) {
@@ -79,6 +80,28 @@ inline std::vector<double> analysis_workload(ParametricEngine& engine, const std
         const auto r = engine.run_ls_2d(q); valid_result(r); values = r.values;
         if (verify && values.size() != 32) throw std::runtime_error("LS grid shape");
         if (verify) for (int i = 0; i < 16; ++i) if (std::fabs(values[i] + values[16 + i] + 3) > spectrum_tolerance) throw std::runtime_error("LS grid trace invariant");
+    } else if (name == "lyapclass_1d" || name == "lyapclass_2d") {
+        LyapClassOptions o; o.window = 4; o.backtrans = 2;
+        const auto keep = [&](const LyapClassResult& r) {
+            valid_result(r);
+            for (const auto& cell : r.cells) {
+                // Linear decay -p*x, -2*p*y: spectrum (-p, -2p), regular class 0.
+                if (verify && (cell.size() < 4 || !std::isfinite(cell[0]) || !std::isfinite(cell[1])
+                              || !(std::fabs(cell[0] + cell[1] + 3) <= spectrum_tolerance) || cell[3] != 0))
+                    throw std::runtime_error("LyapClass spectrum or class");
+                values.insert(values.end(), cell.begin(), cell.begin() + 4);   // spectrum, p, class
+            }
+        };
+        if (name == "lyapclass_1d") {
+            LS1DRequest q; sweep_request(q, body); q.NT = .1; q.eps = 1e-4;
+            q.sweep_over_var = false; q.param_index = 1; q.param_lo = q.param_hi = 1;
+            const auto r = engine.run_lyapclass_1d(q, o); keep(r);
+            if (verify && r.cells.size() != 4) throw std::runtime_error("LyapClass shape");
+        } else {
+            LS2DRequest q; grid_request(q, body); q.NT = .1; q.eps = 1e-4;
+            const auto r = engine.run_lyapclass_2d(q, o); keep(r);
+            if (verify && r.cells.size() != 16) throw std::runtime_error("LyapClass grid shape");
+        }
     } else if (name == "dft") {
         Dft1DRequest q; sweep_request(q, body); q.use_cpu = !gpu; q.n_freq = 8;
         const auto r = engine.run_dft_1d(q); valid_result(r); values = r.ak_cos;

@@ -127,6 +127,17 @@ const KindInfo& info(TreeNodeKind k) {
 } // namespace
 
 const char* tree_kind_key(TreeNodeKind k)   { return info(k).key; }
+const char* tree_ls_layer_title(int index) {
+    switch ((TreeLSLayer)index) {
+    case TreeLSLayer::Class: return "Class";
+    case TreeLSLayer::Pseudo: return "Min angle, pseudohyperbolic";
+    case TreeLSLayer::Hyper: return "Min angle, hyperbolic";
+    case TreeLSLayer::Expansion: return "Volume expansion";
+    case TreeLSLayer::Speed: return "Speed min/mean";
+    }
+    return "";
+}
+
 const char* tree_kind_title(TreeNodeKind k) { return info(k).title; }
 int tree_kind_dim_slot(TreeNodeKind k)      { return info(k).slot; }
 

@@ -358,6 +358,7 @@ void BasinsAnalysisSession::request_cancel() {
 
 
 bool BasinsAnalysisSession::poll() {
+    bool applied = false;
     if (!in_flight) return false;
     if (!run_future.valid()) {
         in_flight = false;
@@ -373,12 +374,13 @@ bool BasinsAnalysisSession::poll() {
     std::string label = (idx >= 0 && idx < (int)configs.size() && !configs[idx].label.empty())
                             ? configs[idx].label : std::string("basins");
     if (!cancelled && idx >= 0 && idx < (int)configs.size()) {
+        applied = r.ok;
         apply_basins_result(configs[idx], std::move(r));
     }
     last_run_completed_at = std::chrono::steady_clock::now();
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label;
-    last_run_succeeded = !cancelled;
+    last_run_succeeded = applied && !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_config_index = -1;

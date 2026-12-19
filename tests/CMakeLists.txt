@@ -26,6 +26,18 @@ target_link_libraries(tree_test PRIVATE ucuda::application ucuda::storage)
 ucuda_runtime(tree_test)
 add_test(NAME tree COMMAND tree_test)
 
+add_executable(lyapclass_cpu lyapclass_cpu.cpp)
+add_test(NAME lyapclass_cpu COMMAND lyapclass_cpu)
+if(TARGET ucuda_run)
+    set_property(TARGET ucuda_run PROPERTY EXCLUDE_FROM_ALL FALSE)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME lyapclass_gpu COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/lyapclass_gpu.py" "$<TARGET_FILE:ucuda_run>")
+        set_tests_properties(lyapclass_gpu PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77 TIMEOUT 900)
+    endif()
+endif()
+
 add_executable(gpu_smoke gpu_smoke.cpp)
 target_link_libraries(gpu_smoke PRIVATE ucuda::cuda ucuda::platform CUDA::cuda_driver)
 ucuda_runtime(gpu_smoke)

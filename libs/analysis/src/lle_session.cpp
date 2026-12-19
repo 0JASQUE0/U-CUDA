@@ -278,6 +278,7 @@ void LLEAnalysisSession::request_cancel() {
 
 
 bool LLEAnalysisSession::poll() {
+    bool applied = false;
     if (!in_flight) return false;
     bool cancelled = false;
     std::string stop_note;
@@ -291,6 +292,7 @@ bool LLEAnalysisSession::poll() {
         cancelled = r.cancelled;
         stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
         if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)curves.size()) {
+            applied = r.ok;
             apply_lle2d_result(curves[idx], std::move(r));
         }
     } else {
@@ -300,6 +302,7 @@ bool LLEAnalysisSession::poll() {
         cancelled = r.cancelled;
         stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
         if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)curves.size()) {
+            applied = r.ok;
             apply_lle1d_result(curves[idx], std::move(r));
         }
     }
@@ -307,7 +310,7 @@ bool LLEAnalysisSession::poll() {
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label.empty() ? std::string("LLE") : label;
     last_run_label += stop_note;
-    last_run_succeeded = !cancelled;
+    last_run_succeeded = applied && !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_curve_index = -1;

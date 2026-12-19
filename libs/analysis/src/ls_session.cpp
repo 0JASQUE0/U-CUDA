@@ -51,6 +51,26 @@ void LyapunovSpectrumAnalysisSession::remove_curve(int i) {
 }
 
 
+static LS1DResult compute_ls(ParametricEngine& engine, const LS1DRequest& req) {
+    if (!req.classify) return engine.run_ls_1d(req);
+    auto result = engine.run_lyapclass_1d(req,req.lc);
+    auto& ls = result.ls1d;
+    ls.ok = result.ok;
+    ls.error = std::move(result.error);
+    ls.cancelled = result.cancelled;
+    return std::move(ls);
+}
+
+static LS2DResult compute_ls(ParametricEngine& engine, const LS2DRequest& req) {
+    if (!req.classify) return engine.run_ls_2d(req);
+    auto result = engine.run_lyapclass_2d(req,req.lc);
+    auto& ls = result.ls2d;
+    ls.ok = result.ok;
+    ls.error = std::move(result.error);
+    ls.cancelled = result.cancelled;
+    return std::move(ls);
+}
+
 bool LyapunovSpectrumAnalysisSession::run(ParametricEngine& engine, int curve_idx) {
     if (curve_idx < 0 || curve_idx >= (int)curves.size()) return false;
     LSCurveConfig& c = curves[curve_idx];
@@ -64,7 +84,7 @@ bool LyapunovSpectrumAnalysisSession::run(ParametricEngine& engine, int curve_id
             c.last_error = krs_empty_error(custom_schemes, sys, c.scheme);
             return false;
         }
-        LS2DResult r = engine.run_ls_2d(req);
+        LS2DResult r = compute_ls(engine,req);
         bool ok = r.ok;
         apply_ls2d_result(c, std::move(r));
         return ok;
@@ -74,7 +94,7 @@ bool LyapunovSpectrumAnalysisSession::run(ParametricEngine& engine, int curve_id
             c.last_error = krs_empty_error(custom_schemes, sys, c.scheme);
             return false;
         }
-        LS1DResult r = engine.run_ls_1d(req);
+        LS1DResult r = compute_ls(engine,req);
         bool ok = r.ok;
         apply_ls1d_result(c, std::move(r));
         return ok;
@@ -109,7 +129,7 @@ bool LyapunovSpectrumAnalysisSession::run_async(ParametricEngine& engine, int cu
         running_curve_index = curve_idx;
         compute_start_time = std::chrono::steady_clock::now();
         run_future_2d = std::async(std::launch::async, [&engine, req = std::move(req)]() {
-            return engine.run_ls_2d(req);
+            return compute_ls(engine,req);
         });
     } else {
         LS1DRequest req = build_ls1d_request(*this, c);
@@ -126,7 +146,7 @@ bool LyapunovSpectrumAnalysisSession::run_async(ParametricEngine& engine, int cu
         running_curve_index = curve_idx;
         compute_start_time = std::chrono::steady_clock::now();
         run_future = std::async(std::launch::async, [&engine, req = std::move(req)]() {
-            return engine.run_ls_1d(req);
+            return compute_ls(engine,req);
         });
     }
     return true;
@@ -139,6 +159,7 @@ void LyapunovSpectrumAnalysisSession::request_cancel() {
 
 
 bool LyapunovSpectrumAnalysisSession::poll() {
+    bool applied = false;
     if (!in_flight) return false;
     bool cancelled = false;
     std::string stop_note;
@@ -152,6 +173,7 @@ bool LyapunovSpectrumAnalysisSession::poll() {
         cancelled = r.cancelled;
         stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
         if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)curves.size()) {
+            applied = r.ok;
             apply_ls2d_result(curves[idx], std::move(r));
         }
     } else {
@@ -161,6 +183,7 @@ bool LyapunovSpectrumAnalysisSession::poll() {
         cancelled = r.cancelled;
         stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
         if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)curves.size()) {
+            applied = r.ok;
             apply_ls1d_result(curves[idx], std::move(r));
         }
     }
@@ -168,7 +191,7 @@ bool LyapunovSpectrumAnalysisSession::poll() {
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label.empty() ? std::string("LS") : label;
     last_run_label += stop_note;
-    last_run_succeeded = !cancelled;
+    last_run_succeeded = applied && !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_curve_index = -1;

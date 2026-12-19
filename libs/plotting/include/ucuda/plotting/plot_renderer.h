@@ -178,7 +178,7 @@ public:
                       const float* nodata_rgb = nullptr,
                       const float* below_rgb = nullptr,
                       const float* above_rgb = nullptr,
-                      bool smooth = false);
+                      bool smooth = false, const float* class_colors = nullptr);
 
     // Рисует 3D-линию (vbo с float[3] на вершину). thick_style=false — старый быстрый путь:
     // program_3d_ + glLineWidth (в core-profile драйвер обычно клампит до 1px, α не блендится).

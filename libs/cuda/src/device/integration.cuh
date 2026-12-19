@@ -97,6 +97,21 @@ __device__ __host__ __forceinline__ int ucudaLoopCheck(const numb* x, const numb
 	return UCUDA_LOOP_GO;
 }
 
+// The fixed-point probe may be the only step of a short NT block.
+// Validate its state in the same pass that measures displacement.
+__device__ __host__ __forceinline__ int ucudaFinalRegime(
+	const numb* x, const numb* prev, numb maxValue)
+{
+	numb delta = 0, norm = 0;
+	for (int j = 0; j < AMOUNTOFX; ++j) {
+		delta += abs(x[j] - prev[j]);
+		norm += abs(x[j]);
+	}
+	if (isnan(norm) || isinf(norm) || (maxValue != 0 && norm > maxValue))
+		return REGIME_UNBOUND;
+	return abs(delta) < eps_fixed_point ? REGIME_FIXED_POINT : REGIME_OSCILLATION;
+}
+
 // Прогресс и Stop за короткие куски работы — NT-блоки LLE/LS. Блоки зовутся без
 // счётчика и без флага отмены, а шаги копятся здесь:
 //  - цикл шагов засчитывает себе UCUDA_LOOP_CHECK_BLOCK шагов уже на первой проверке, и
@@ -255,34 +270,7 @@ __device__ __host__ __forceinline__ int loopCalculateDiscreteModel_int_core(
 		UCUDA_STEP(x, values, h, krsPre);
 	}
 
-	// Возврат — REGIME_* из configCUDA.h:
-	//    1 (REGIME_OSCILLATION) — норма
-	//   -1 (REGIME_FIXED_POINT) — сваливание в неподвижную точку
-	//    0 (REGIME_UNBOUND)     — расходимость (возвращается выше, по checker)
-	//// --- Проверка на сваливание в точку ---
-	numb tempResult = 0;
-
-	//for (int j = 0; j < 1; ++j)
-	//#pragma unroll
-	for (int j = 0; j < AMOUNTOFX; ++j)
-	{
-		tempResult += abs(x[j] - xPrev[j]);
-	}
-
-	//if (tempResult == 0)
-	//{
-	//	//delete[] xPrev;
-	//	return -1;
-	//}
-
-	if (abs(tempResult) < eps_fixed_point)
-	{
-		//delete[] xPrev;
-		return -1;
-	}
-
-	//delete[] xPrev;
-	return 1;
+	return ucudaFinalRegime(x, xPrev, maxValue);
 }
 
 // Тот же сэмпл, что записался бы в data[] (см. loopCalculateDiscreteModel_int).
@@ -391,14 +379,7 @@ __device__ __host__ __forceinline__ int loopCalculateDiscreteModelPeaks_int_core
 	for (int j = 0; j < preScaller; ++j)
 		UCUDA_STEP(x, values, h, krsPre);
 
-	numb tempResult = 0;
-	for (int j = 0; j < AMOUNTOFX; ++j)
-		tempResult += abs(x[j] - xPrev[j]);
-
-	if (abs(tempResult) < eps_fixed_point)
-		return -1;
-
-	return 1;
+	return ucudaFinalRegime(x, xPrev, maxValue);
 }
 
 // Обёртки с прежними сигнатурами: состояние копируется из shared в регистры на входе

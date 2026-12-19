@@ -185,7 +185,7 @@ extern "C" __global__ void lle1dContinuationKernel(
                 d += q * q;
             }
             d = sqrt(d);
-            if (d <= (numb)1e-14) d = (numb)1e-14;
+            if (!(d > (numb)1e-300) || isinf(d)) { alive = 0; break; }
 
             // The first settleBlocks blocks only orient the probe; their growth
             // must not enter the average.
@@ -193,7 +193,7 @@ extern "C" __global__ void lle1dContinuationKernel(
 
             const numb inv = (numb)1.0 / d;
             for (int l = 0; l < amountOfX; ++l)
-                y[l] = x[l] - ((x[l] - y[l] + (numb)1e-14) * inv);
+                y[l] = x[l] - ((x[l] - y[l]) * inv);
 #ifdef UCUDA_LYAP_NX
             ucudaDaeProject(y, x, UCUDA_TA((numb)ucudaStep * hLocal) a, amountOfX);
 #endif

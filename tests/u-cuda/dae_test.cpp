@@ -263,6 +263,8 @@ void gpu_tests() {
                 q.continuation = cont;
                 const auto r = eng.run_ls_1d(q);
                 ut::require(r.ok && r.spectrum.size() == 2 && r.spectrum[0].size() == 2, "DAE LS: " + r.error);
+                ut::require(r.flags.size() == 2 && r.flags[0] == REGIME_OSCILLATION &&
+                            r.flags[1] == REGIME_OSCILLATION, "DAE padding invalidated the spectrum");
                 ut::approx(r.spectrum[0][0], -0.5, 2e-3, cont ? "DAE LS lambda1 (continuation)" : "DAE LS lambda1");
                 ut::approx(r.spectrum[0][1], -2.0, 2e-3, cont ? "DAE LS lambda2 (continuation)" : "DAE LS lambda2");
             }
@@ -968,6 +970,8 @@ void dae_sweeps(AdaptiveRequest (*mk)(const System&, double, double), const char
             q.continuation = cont;
             const auto r = eng.run_ls_1d(q);
             ut::require(r.ok && r.spectrum.size() == 2 && r.spectrum[0].size() == 2, "BDF LS: " + r.error);
+            ut::require(r.flags.size() == 2 && r.flags[0] == REGIME_OSCILLATION &&
+                        r.flags[1] == REGIME_OSCILLATION, "DAE padding invalidated the spectrum");
             std::printf("  %s LS on a DAE%s: %.6f %.6f (exact -0.5 -2)\n", tag, cont ? " (continuation)" : "",
                         r.spectrum[0][0], r.spectrum[0][1]);
             ut::approx(r.spectrum[0][0], -0.5, 2e-3, "BDF LS lambda1");

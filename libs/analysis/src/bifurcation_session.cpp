@@ -294,6 +294,7 @@ void BifurcationAnalysisSession::request_cancel() {
 
 
 bool BifurcationAnalysisSession::poll() {
+    bool applied = false;
     if (!in_flight) return false;
     bool cancelled = false;
     std::string stop_note;
@@ -307,6 +308,7 @@ bool BifurcationAnalysisSession::poll() {
         cancelled = r.cancelled;
         stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
         if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)diagrams.size()) {
+            applied = r.ok;
             apply_bif2d_result(diagrams[idx], std::move(r));
         }
     } else {
@@ -316,6 +318,7 @@ bool BifurcationAnalysisSession::poll() {
         cancelled = r.cancelled;
         stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
         if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)diagrams.size()) {
+            applied = r.ok;
             apply_bif1d_result(diagrams[idx], std::move(r));
         }
     }
@@ -323,7 +326,7 @@ bool BifurcationAnalysisSession::poll() {
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label.empty() ? std::string("bifurcation") : label;
     last_run_label += stop_note;
-    last_run_succeeded = !cancelled;
+    last_run_succeeded = applied && !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_diagram_index = -1;

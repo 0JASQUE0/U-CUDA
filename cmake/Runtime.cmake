@@ -4,6 +4,7 @@ file(GLOB_RECURSE UC_RUNTIME_INPUTS CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/resources/kernels/*.cuh"
     "${PROJECT_SOURCE_DIR}/libs/cuda/src/*.cu"
     "${PROJECT_SOURCE_DIR}/libs/cuda/src/*.cuh"
+    "${PROJECT_SOURCE_DIR}/libs/cuda/src/device/lyapclass.h"
     "${PROJECT_SOURCE_DIR}/libs/cuda/include/*.cuh"
     "${PROJECT_SOURCE_DIR}/libs/domain/include/*.h")
 function(ucuda_runtime target)

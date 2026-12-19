@@ -326,6 +326,10 @@ void AppModel::tick(SystemLibrary& lib) {
     model.start_next_in_neural_queue();
     // Custom tab has its own queue (2D → 1D → Phase/Basins pipeline).
     model.start_next_in_custom_queue();
+    // The last queued items may have failed to start: then no run completes to commit the
+    // pending levels. Commit is a no-op when nothing is armed.
+    if (model.custom_queue_.empty() && !model.custom_session.any_in_flight())
+        model.custom_session.commit_pending_signatures();
     model.start_next_in_tree_queue();
     // Фоновая компиляция под текущие настройки параметрики, чтобы первый Run не ждал NVRTC.
     model.poll_parametric_prewarm();

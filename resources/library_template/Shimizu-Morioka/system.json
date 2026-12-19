@@ -1,0 +1,25 @@
+{
+  "name": "Shimizu-Morioka",
+  "note": "Pseudohyperbolic Lorenz-type attractor (not uniformly hyperbolic: it contains the saddle equilibrium). T. Shimizu, N. Morioka, Phys. Lett. A 76, 201 (1980). At alpha = 0.4 the Lorenz attractor exists for lambda in (0.769, 1.1967) (Kazakov, Koryakin, Safonov, Shilnikov, arXiv:2512.14919); quasiattractor below, stable cycle above. U-CUDA lyapclass: class 2 at alpha = 0.4, lambda = 0.9.",
+  "kind": "ode",
+  "mode": "Plain",
+  "plain_text": "x' = y \\\\\ny' = x - lambda*y - x*z \\\\\nz' = -alpha*z + x^2",
+  "vars_text": "x, y, z",
+  "params_text": "alpha, lambda",
+  "param_order": "AsInAlphabet",
+  "scheme_euler": false,
+  "scheme_cromer": false,
+  "scheme_midpoint": false,
+  "scheme_rk4": true,
+  "scheme_cd": true,
+  "step_h": "0.01",
+  "init_conditions": {
+    "x": "0.1",
+    "y": "0",
+    "z": "0"
+  },
+  "param_values": {
+    "alpha": "0.4",
+    "lambda": "0.9"
+  }
+}

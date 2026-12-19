@@ -1,0 +1,28 @@
+{
+  "name": "Kuznetsov 2005 Smale-Williams",
+  "note": "Uniformly hyperbolic attractor (Smale-Williams solenoid in the stroboscopic map). S. P. Kuznetsov, Phys. Rev. Lett. 95, 144101 (2005), arXiv:nlin/0503041, Eq. (1) with u = x'/w, v = y'/(2w). Paper: w = 2pi, T = N = 10, A = 3, eps = 0.5; Lambda1 = 0.068 = ln2/T. Hyperbolicity verified by cones (Kuznetsov, Sataev 2007) and computer-assisted proof (Wilczak 2010). U-CUDA lyapclass (RK4, h = 0.005, tmax 5000): lambda1 = 0.069, min angle 0.02-0.03.",
+  "kind": "ode",
+  "mode": "Plain",
+  "plain_text": "x' = w*u \\\\\nu' = (A*sin(6.283185307179586*t/T) - x^2)*u - w*x + eps*y*sin(w*t)/w \\\\\ny' = 2*w*v \\\\\nv' = (-A*sin(6.283185307179586*t/T) - y^2)*v - 2*w*y + eps*x^2/(2*w)",
+  "vars_text": "x, u, y, v",
+  "params_text": "w, T, A, eps",
+  "param_order": "AsInAlphabet",
+  "scheme_euler": false,
+  "scheme_cromer": false,
+  "scheme_midpoint": false,
+  "scheme_rk4": true,
+  "scheme_cd": true,
+  "step_h": "0.005",
+  "init_conditions": {
+    "x": "1",
+    "u": "0",
+    "y": "0",
+    "v": "0"
+  },
+  "param_values": {
+    "w": "6.283185307179586",
+    "T": "10",
+    "A": "3",
+    "eps": "0.5"
+  }
+}

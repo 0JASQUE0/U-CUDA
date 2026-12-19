@@ -1022,7 +1022,7 @@ static PerfResult run_performance_adaptive(const PerfRequest& req, bool on_gpu) 
             std::vector<double> y((size_t)req.amountOfX);
             double st[8] = { 0 };
             // Отмена внутри одного прогона: DLL смотрит volatile-флаг, его ставит наблюдатель.
-            volatile int cflag = 0;
+            std::atomic<int> cflag{0};
             std::atomic<bool> done{ false };
             std::thread watcher([&]() {
                 while (!done.load(std::memory_order_relaxed)) {

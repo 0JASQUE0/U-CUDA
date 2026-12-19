@@ -1,4 +1,5 @@
 ﻿#include "ucuda/cuda/parametric_engine.h"
+#include "ucuda/domain/analysis_tree.h"
 #include "ucuda/cuda/nvrtc_engine.h"
 #include "ucuda/cuda/runtime_settings.h"
 #include "ucuda/cuda/rqa.h"
@@ -24,6 +25,10 @@
 #include <utility>
 #include <thread>
 #include <chrono>
+#include <cstdlib>
+#include <future>
+#include <atomic>
+#include <limits>
 #if defined(_WIN32) && !defined(NDEBUG)
 #include <crtdbg.h>
 #endif
@@ -84,6 +89,29 @@ static void session_tests() {
     legacy_round_trip(lle,session_to_json_lle,session_from_json_lle);
     LyapunovSpectrumAnalysisSession ls; ls.curves.emplace_back();
     legacy_round_trip(ls,session_to_json_ls,session_from_json_ls);
+    {
+        const auto legacy = session_to_json_ls(ls);
+        require(legacy.find("classify")==std::string::npos,"disabled LS JSON changed");
+        auto& curve = ls.curves.front();
+        curve.classify = true;
+        curve.lc.angle = .008;
+        curve.lc.angle_hyp = .076543219876;
+        curve.lc.gap = .002;
+        curve.lc.zero = .0002;
+        curve.lc.speed = .03;
+        curve.lc.window = 119;
+        curve.lc.backtrans = 33;
+        curve.lc.p = 2;
+        LyapunovSpectrumAnalysisSession restored;
+        const auto json = session_to_json_ls(ls);
+        require(session_from_json_ls(json,restored),"load classified LS");
+        const auto& opt = restored.curves.front().lc;
+        require(restored.curves.front().classify && opt.angle==.008 && opt.angle_hyp==.076543219876 &&
+                opt.gap==.002 && opt.zero==.0002 && opt.speed==.03 && opt.window==119 &&
+                opt.backtrans==33 && opt.p==2 && json==session_to_json_ls(restored),"LS options round trip");
+        require(session_from_json_ls(legacy,restored) && !restored.curves.front().classify &&
+                restored.curves.front().lc.angle_hyp==.05,"legacy LS defaults");
+    }
     Dft1DAnalysisSession dft; dft.configs.emplace_back();
     legacy_round_trip(dft,session_to_json_dft1d,session_from_json_dft1d);
     BasinsAnalysisSession basins; basins.configs.emplace_back();
@@ -239,12 +267,64 @@ static void sampling_sweep_tests(bool gpu) {
     }
 }
 
+static void classified_session_tests(ParametricEngine& engine) {
+    LyapunovSpectrumAnalysisSession s;
+    s.sys.vars = s.vars = {"x","y","z"};
+    s.sys.params = s.params = {"sigma","rho","beta"};
+    s.sys.rhs = {"sigma*(y-x)","x*(rho-z)-y","x*y-beta*z"};
+    s.curves.emplace_back();
+    auto& c = s.curves.front();
+    c.scheme = "RK4";
+    c.initial_conditions = {{"x","0.2"},{"y","0.2"},{"z","0.2"}};
+    c.param_values = {{"sigma","10"},{"rho","28"},{"beta","2.6666666666666665"}};
+    c.param_index = 1; c.param_lo_text = "28"; c.param_hi_text = "30";
+    c.param_index_2 = 0; c.param_lo_2_text = "10"; c.param_hi_2_text = "12";
+    c.n_pts_text = "2"; c.h_text = "0.01"; c.nt_text = "0.1"; c.eps_text = "1e-7";
+    c.transient_text = "100"; c.vtr_text = "50"; c.t_max_text = "10000";
+    for (bool grid : {false,true}) {
+        c.mode_2d = grid;
+        c.classify = true;
+        if (!s.run_async(engine,0)) throw std::runtime_error(c.last_error);
+        c.classify = false; // worker must use its request snapshot
+        while (!s.poll()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (!(grid ? c.last_run_2d_ok : c.last_run_ok)) throw std::runtime_error(c.last_error);
+        const auto& planes = grid ? c.result_2d.classification : c.result.classification;
+        const size_t count = grid ? 4 : 2;
+        require(planes.size()==count*(size_t)LSPlane::Count && planes[0]==2 &&
+                planes[count]==2,"Lorenz class and split");
+        require(planes[count*(size_t)LSPlane::Expansion]==1-planes[count*(size_t)LSPlane::Nonexp1],
+                "volume expansion plane");
+        const auto temp = std::filesystem::temp_directory_path()/("ucuda-ls-"+std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count())+".csv");
+        require(grid ? data_export::export_ls2d(c.result_2d,temp.string()) :
+                       data_export::export_ls1d(c.result,temp.string()),"classified LS CSV");
+        std::ifstream in(temp);
+        std::string header,row;
+        std::getline(in,header);
+        std::getline(in,row);
+        in.close();
+        std::filesystem::remove(temp);
+        std::filesystem::remove(temp.string()+"_config.csv");
+        require(header==std::string(grid ? "rho,sigma," : "rho,")+
+                "lambda_1,lambda_2,lambda_3,p,class,min_angle_pseudo,frac_angle_below,min_angle_hyp_q,"
+                "min_angle_hyp_q1,frac_vol_nonexp_1,frac_vol_nonexp_4,frac_vol_nonexp_16,min_vol_rate,min_speed_ratio"
+                && row.find(grid ? "28,10," : "28,")==0 && row.find(",2,2,")!=std::string::npos,"classified CSV layout");
+        if (grid) c.display_exponent_idx = (int)TreeLSLayer::Class;
+        const auto spectrum = c.result.spectrum;
+        const auto values = c.result_2d.values;
+        if (!s.run(engine,0)) throw std::runtime_error(c.last_error);
+        require(planes.empty() && c.display_exponent_idx==0 && spectrum==c.result.spectrum && values==c.result_2d.values,
+                "plain LS must retain spectrum and clear classification");
+    }
+}
+
 static void gpu_analysis_tests() {
     System sys; sys.vars={"x"}; sys.rhs={"-x"};
     const auto body=codegen_scheme(sys,Scheme::RK4);
         Bifurcation1DRequest req; req.krs_body=body; req.amountOfX=1; req.initial_conditions={1};
         req.base_values={.5,4,1e-12,25,0}; req.n_pts=2; req.h=.01; req.t_max=1;
         ParametricEngine sweep;
+        classified_session_tests(sweep);
         auto br=sweep.run_bifurcation_1d(req);
         if(!br.ok) throw std::runtime_error(br.error);
 
@@ -302,6 +382,15 @@ static void gpu_analysis_tests() {
         s2.base_values={.5,4,1e-12,25,0}; s2.n_pts=2; s2.sweep_over_var=s2.sweep_over_var_2=true;
         s2.var_sweep_index=0; s2.var_sweep_index_2=1; s2.h=.01; s2.t_max=1; s2.NT=.1;
         auto s2r=sweep.run_ls_2d(s2); if(!s2r.ok) throw std::runtime_error(s2r.error);
+        b2.sweep_over_var = l2.sweep_over_var = s2.sweep_over_var = false;
+        b2.param_index = l2.param_index = s2.param_index = 0;
+        auto check_mixed = [](const auto& r) {
+            require(r.ok && r.snapshot.par_or_var==2 && r.snapshot.mixed_parameter_x,
+                    "mixed parameter/IC sweep lost its axis order");
+        };
+        check_mixed(sweep.run_bifurcation_2d(b2));
+        check_mixed(sweep.run_lle_2d(l2));
+        check_mixed(sweep.run_ls_2d(s2));
 
 
     // Uniform phase output remains valid input to RQA.
@@ -411,6 +500,259 @@ static AdaptiveRequest make_upstream_request(const System& sys) {
         throw std::runtime_error(err);
     return ad;
 }
+static void review_csv() {
+    const auto temp = std::filesystem::temp_directory_path()/("ucuda-clv-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count())+".csv");
+    const auto cfg = temp.string()+"_config.csv";
+    LS1DResult one;
+    LS2DResult grid;
+    one.n_pts = grid.n_pts = 1;
+    one.n_exponents = grid.n_exponents = 2;
+    one.spectrum = {{.25,-2}};
+    grid.values = {.25,-2};
+    one.classification.assign((size_t)LSPlane::Count, -1.);
+    grid.classification = one.classification;
+    grid.snapshot.par_or_var = 2;
+    for (bool two : {false,true}) for (bool valid : {false,true}) {
+        one.flags = {valid ? REGIME_OSCILLATION : REGIME_UNBOUND};
+        grid.flags = one.flags;
+        grid.snapshot.mixed_parameter_x = valid;
+        require(two ? data_export::export_ls2d(grid,temp.string()) : data_export::export_ls1d(one,temp.string()),
+                "failed CLV export");
+        std::ifstream in(temp);
+        std::string header,row;
+        std::getline(in,header);
+        std::getline(in,row);
+        require(!row.empty() && (row.find(",0.25,-2,")!=std::string::npos)==valid,
+                "spectrum masked by CLV class or invalid spectrum exported");
+        if (two) {
+            std::ifstream config(cfg);
+            std::getline(config,header);
+            std::getline(config,row);
+            require(row==(valid ? "Mixed: x=parameter, y=IC" : "Mixed: x=IC, y=parameter"),
+                    "mixed CSV axis order");
+        }
+    }
+    std::filesystem::remove(temp);
+    std::filesystem::remove(cfg);
+}
+
+static void review_numerics(bool gpu) {
+    review_csv();
+    const std::vector<double> a = {.5,4,1e-12,25,0};
+    System grouped;
+    grouped.vars = {"x","y","z"};
+    grouped.rhs = {"x+(y+z)", "x*(y/z)", "z"};
+    const auto body = codegen_scheme(grouped, Scheme::Map);
+    KrsCpuStep step;
+    compile(step, body, 3, 1);
+    numb params[] = {.5,4,(numb)1e-12,25,0};
+    const numb big = (std::numeric_limits<numb>::max)()/2;
+    numb cancel[] = {big,-big,1};
+    numb product[] = {big,4,4};
+    step.fn()(cancel, params, 1);
+    step.fn()(product, params, 1);
+    require(cancel[0] == 0 && product[1] == big, "codegen reassociated grouped operands");
+
+    ParametricEngine engine;
+    Bifurcation1DRequest bif;
+    bif.krs_body = "X[0] += h;";
+    bif.amountOfX = 1; bif.initial_conditions = {0}; bif.base_values = a;
+    bif.n_pts = 2; bif.use_cpu = !gpu; bif.emit_all_samples = true;
+    bif.h = .1; bif.t_max = 1; bif.pre_scaller = 4;
+    std::future<void> warm;
+    if (gpu) warm = std::async(std::launch::async, [&] { engine.prewarm(bif); });
+    const auto br = engine.run_bifurcation_1d(bif);
+    if (warm.valid()) warm.get();
+    require(br.ok && br.record_steps == 3 && br.bifurcation_points.at(0).size() == 2 &&
+            std::abs(br.bifurcation_points[0][0]-.4) < 1e-6 &&
+            std::abs(br.bifurcation_points[0][1]-.8) < 1e-6, "bifurcation grid or transient");
+
+    bif.sweep_over_h = true; bif.param_lo = .1; bif.param_hi = .2; bif.transient_time = .25;
+    const auto variable = engine.run_bifurcation_1d(bif);
+    require(variable.ok && std::abs(variable.bifurcation_points.at(0).at(0)-.7)<1e-6 &&
+            std::abs(variable.bifurcation_points.at(1).at(0)-1.2)<1e-6, "h sweep transient rounding");
+
+    LLE1DRequest l;
+    l.amountOfX = 1; l.n_pts = 2; l.use_cpu = !gpu; l.base_values = a;
+    l.h = l.NT = 1; l.t_max = 10;
+    LS1DRequest s;
+    s.amountOfX = 2; s.n_pts = 2; s.use_cpu = !gpu; s.base_values = a;
+    s.h = s.NT = 1; s.t_max = 10;
+    for (bool chain : {false,true}) {
+        l.continuation = s.continuation = chain;
+        l.initial_conditions = {1e6}; l.max_value = 0; l.eps = 1e-12;
+        l.krs_body = "X[0] += 0;";
+        auto lost = engine.run_lle_1d(l);
+        require(lost.ok && lost.flags.at(0) == REGIME_UNBOUND && std::isnan(lost.lyapunov.at(0)),
+                "unresolved LLE perturbation accepted");
+        l.initial_conditions = {0};
+        auto resolved = engine.run_lle_1d(l);
+        require(resolved.ok && std::abs(resolved.lyapunov.at(0)) < 1e-10, "LLE renormalization drift");
+        l.initial_conditions = {1}; l.max_value = 10; l.eps = 1e-4; l.krs_body = "X[0] *= 2;";
+        auto over = engine.run_lle_1d(l);
+        require(over.ok && over.flags.at(0) == REGIME_UNBOUND, "NT=h bypassed maxValue");
+        s.initial_conditions = {1,0}; s.max_value = 10; s.eps = 1e-4;
+        s.krs_body = "X[0] *= 2; X[1] *= 2;";
+        const auto ls_over = engine.run_ls_1d(s);
+        require(ls_over.ok && ls_over.flags.at(0)==REGIME_UNBOUND, "NT=h bypassed LS maxValue");
+        s.initial_conditions = {1e6,1e6}; s.max_value = 0; s.eps = 1e-12;
+        s.krs_body = "X[0] += 0; X[1] += 0;";
+        auto rank = engine.run_ls_1d(s);
+        require(rank.ok && rank.flags.at(0) == REGIME_UNBOUND && std::isnan(rank.spectrum.at(0).at(0)),
+                "collapsed QR basis accepted");
+        auto singular = s;
+        singular.initial_conditions = {0,0}; singular.eps = 1e-4;
+        singular.krs_body = "X[0] = 0; X[1] = 0;";
+        const auto zero = engine.run_ls_1d(singular);
+        require(zero.ok && zero.flags.at(0)==REGIME_UNBOUND && std::isnan(zero.spectrum.at(0).at(0)),
+                "singular map produced a spurious finite spectrum");
+        System static_pair; static_pair.vars = {"x","y"}; static_pair.rhs = {"0","0"};
+        auto adaptive = s;
+        adaptive.krs_body = codegen_scheme(static_pair,Scheme::RK45);
+        adaptive.adaptive = make_upstream_request(static_pair);
+        adaptive.vector_transient = adaptive.NT;
+        const auto collapsed = engine.run_ls_1d(adaptive);
+        require(collapsed.ok && collapsed.flags.at(0)==REGIME_UNBOUND,
+                "adaptive QR accepted unresolved clones during warm-up");
+    }
+
+    System timed; timed.vars = {"x"}; timed.rhs = {"t*x"};
+    l.krs_body = codegen_scheme(timed, Scheme::RK45);
+    l.param_lo = .01; l.param_hi = .02; l.sweep_over_h = true;
+    const auto invalid = engine.run_lle_1d(l);
+    require(!invalid.ok && invalid.error.find("explicit time") != std::string::npos, "variable h reset time");
+    l.sweep_over_h = false; l.h = .01; l.t_max = l.NT = 1; l.max_value = 0;
+    l.adaptive = make_upstream_request(timed);
+    l.adaptive.params.hmax = .05;
+    const auto clock = engine.run_lle_1d(l);
+    require(clock.ok && std::abs(clock.lyapunov.at(0)-.5) < .002 &&
+            std::abs(clock.lyapunov.at(1)-1.5) < .002, "adaptive continuation restarted time");
+
+    System ramp; ramp.vars = {"x"}; ramp.rhs = {"t"};
+    SignalMetricsRequest metrics;
+    metrics.amountOfX = 1; metrics.initial_conditions = {0}; metrics.base_values = a;
+    metrics.continuation = true; metrics.n_pts = 2; metrics.use_cpu = !gpu;
+    metrics.h = .125; metrics.t_max = 1; metrics.transient_time = .25;
+    metrics.krs_body = codegen_scheme(ramp, Scheme::RK45);
+    metrics.adaptive = make_upstream_request(ramp);
+    metrics.metric_mask = 1 << SIGM_MAX;
+    // x=t²/2. Uniform sampling advances one extra dt for the fixed-point
+    // check. The last of eight samples in segment two is at t=2.5.
+    const auto trace = engine.run_signal_metrics(metrics);
+    require(trace.ok && std::abs(trace.values[SIGM_MAX].at(1)-3.125)<1e-5,
+            "adaptive metrics continuation restarted time");
+
+    System still; still.vars = {"x"}; still.rhs = {"0"};
+    l.krs_body = codegen_scheme(still, Scheme::RK45);
+    l.adaptive = make_upstream_request(still);
+    l.adaptive.params.h0 = l.adaptive.params.hmax = 2;
+    l.adaptive.lyap_renorm = 1; l.vector_transient = 1;
+    const auto warmup = engine.run_lle_1d(l);
+    require(warmup.ok && std::abs(warmup.lyapunov.at(0)) < 1e-8, "warm-up consumed measurement");
+
+    if (!gpu) {
+        AdaptiveCpuModule mod;
+        std::vector<KrsCpuDiag> diags;
+        const auto& ad = l.adaptive;
+        require(mod.compile(ad.rhs,ad.emb,ad.dprep,ad.deval,ad.ctrl_body,1,ad.prefix,diags),
+                "adaptive CPU module for cancellation");
+        std::atomic<int> stop{1}, progress{0};
+        double out[2]{}, stats[8]{};
+        auto chain = [&] {
+            mod.lyap()(0,1,2,0.,1.,0,0,0,a.data(),(int)a.size(),l.initial_conditions.data(),
+                       &ad.params,ad.axis_kind[0],ad.tol_ratio,0.,1.,1,0,l.eps,0,0.,out,stats,&stop,&progress);
+        };
+        chain();
+        require(progress.load()==0 && out[0]==UCUDA_CANCELLED_VALUE && out[1]==UCUDA_CANCELLED_VALUE,
+                "adaptive CPU cancellation");
+        stop.store(0);
+        chain();
+        require(progress.load()==2 && std::abs(out[0])<1e-8 && std::abs(out[1])<1e-8,
+                "adaptive CPU progress");
+        return;
+    }
+    l.adaptive = {}; l.vector_transient = 0; l.continuation = false;
+    l.NT = .01; l.h = .1;
+    auto empty = engine.run_lle_1d(l);
+    require(empty.ok && empty.flags.at(0) == REGIME_UNBOUND, "nonfinite LLE has success flag");
+
+    s.continuation = false; s.n_pts = 1; s.t_max = 1; s.initial_conditions = {0,0}; s.eps = 1e-5;
+    s.krs_body = "numb x = X[0]; X[0] = 1.25*x-.75*X[1]; X[1] = -.75*x+1.25*X[1];";
+    LyapClassOptions options;
+    options.window = 2; options.backtrans = 0; options.map = true;
+    const auto inverted = engine.run_lyapclass_1d(s, options);
+    require(inverted.ok && inverted.cells.at(0).at(0) < 0 && inverted.cells[0][1] > 0 &&
+            inverted.cells[0][2] == 0 && inverted.cells[0][3] == 4, "inverted spectrum marked regular");
+    auto stable = s;
+    stable.krs_body += " X[0] *= .25; X[1] *= .25;";
+    const auto contracting = engine.run_lyapclass_1d(stable, options);
+    require(contracting.ok && contracting.cells.at(0).at(1)<0 && contracting.cells[0][3]==0,
+            "contracting spectrum is regular whatever the order of its exponents");
+    options.point = true;
+    s.h = .03; s.t_max = s.NT = .1;
+    const auto rounded = engine.run_lyapclass_1d(s, options);
+    require(rounded.ok && std::abs(rounded.blocks.at(0).at(2)-rounded.cells.at(0).at(0)) < 1e-10,
+            "local rate uses requested instead of integrated time");
+
+    // Same finite-time spectra with two different batch boundaries.
+    auto set_limit = [](const char* value) {
+#ifdef _WIN32
+        return _putenv_s("UCUDA_LYAP_BATCH_LIMIT", value);
+#else
+        return *value ? setenv("UCUDA_LYAP_BATCH_LIMIT",value,1) : unsetenv("UCUDA_LYAP_BATCH_LIMIT");
+#endif
+    };
+    const char* before = std::getenv("UCUDA_LYAP_BATCH_LIMIT");
+    const std::string saved = before ? before : "";
+    System diagonal;
+    diagonal.vars = {"x","y"}; diagonal.rhs = {"-x","-2*y"};
+    l.amountOfX = 2; l.initial_conditions = {0,0};
+    s.n_pts = l.n_pts = 5;
+    s.h = l.h = .01; s.NT = l.NT = .1; s.t_max = l.t_max = .2;
+    s.krs_body = l.krs_body = codegen_scheme(diagonal, Scheme::RK45);
+    for (bool adaptive : {false,true}) {
+        if (adaptive) s.adaptive = l.adaptive = make_upstream_request(diagonal);
+        require(set_limit("5")==0, "cannot set GPU batch limit");
+        auto one = engine.run_ls_1d(s);
+        auto one_lle = engine.run_lle_1d(l);
+        require(set_limit("2")==0, "cannot change GPU batch limit");
+        auto split = engine.run_ls_1d(s);
+        auto split_lle = engine.run_lle_1d(l);
+        require(set_limit(saved.c_str())==0, "cannot restore GPU batch limit");
+        require(one.ok && split.ok && one.spectrum.size()==5 && one.spectrum == split.spectrum,
+                "LS depends on GPU batching");
+        require(one_lle.ok && split_lle.ok && one_lle.lyapunov.size()==5 &&
+                one_lle.lyapunov == split_lle.lyapunov, "LLE depends on GPU batching");
+    }
+
+    NvrtcEngine phase;
+    auto run = [&](const char* code, double expected) {
+        for (int i=0; i<10; ++i) {
+            std::vector<std::vector<std::vector<double>>> out;
+            std::string err;
+            if (!phase.compile_and_run_phase(code,1,{0},1,a,.1,2,0,out,0,&err))
+                throw std::runtime_error(err);
+            require(std::abs(out.at(0).at(1).at(0)-expected)<1e-6, "wrong phase kernel");
+        }
+    };
+    System constant; constant.vars = {"x"}; constant.rhs = {"pi"};
+    const auto ad = make_upstream_request(constant);
+    PhaseAdaptiveRequest p;
+    p.rhs = ad.rhs; p.emb = ad.emb; p.dprep = ad.dprep; p.deval = ad.deval;
+    p.ctrl_body = ad.ctrl_body; p.params = ad.params; p.amountOfX = p.N = 1;
+    p.ic_flat = {0}; p.values = a; p.dt = .1; p.t_rec = 1; p.total = p.max_pts = 11;
+    PhaseAdaptiveResult trajectory;
+    require(phase.run_phase_portraits_adaptive(p,trajectory) &&
+            std::abs(trajectory.traj.at(0).at(10).at(0)-std::acos(-1.))<1e-6,
+            "adaptive NVRTC phase lost pi");
+    require(phase.compile("X[0] += pi;",1) && phase.ready(), "initial phase kernel missing");
+    require(!phase.compile("X[0] = ;",1) && !phase.ready(), "failed NVRTC compile left a stale kernel");
+    auto other = std::async(std::launch::async, run, "X[0] += pi;", std::acos(-1.));
+    run("X[0] -= 2;", -2);
+    other.get();
+}
+
 static void upstream_sweep_tests(bool gpu) {
     System sys;sys.vars={"x","y"};sys.rhs={"-x","-2*y"};
     const auto ad=make_upstream_request(sys);
@@ -724,6 +1066,7 @@ int main(int argc,char** argv) {
         std::cerr<<"sessions"<<std::endl;session_tests(); upstream_session_tests();
         std::cerr<<"adaptive"<<std::endl;upstream_adaptive_tests(gpu); upstream_sweep_tests(gpu);
         std::cerr<<"fixed"<<std::endl;numerical_tests(gpu); phase_session_tests(gpu);
+        review_numerics(gpu);
         cpu_analysis_tests(); sampling_sweep_tests(false);
         std::cerr<<"dense"<<std::endl;dense_cpu_tests();
         if(gpu) sampling_sweep_tests(true);

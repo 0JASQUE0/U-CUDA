@@ -344,7 +344,16 @@ bool AppModel::start_next_in_custom_queue() {
         }
 
         if (ok) return true;
-        // ok == false — skip and try the next item.
+        // ok == false — skip and try the next item. The level's sub-session still
+        // holds its previous success flag, so keep it from committing the signature.
+        switch (it.kind) {
+        case K::Bif2D: case K::LLE2D: case K::LS2D:
+            cs.sig_l2d.launch_failed = true; break;
+        case K::Phase: case K::Basins:
+            cs.sig_l3.launch_failed = true; break;
+        default:
+            cs.sig_l1d.launch_failed = true; break;
+        }
     }
     return false;
 }
@@ -552,7 +561,56 @@ void AppModel::remove_neural_config(int i) {
 AppModel::AppModel(OcrFn ocr)
     : SystemEditor(std::move(ocr)), library_edit_buffer(std::make_unique<SystemEditor>(ocr_)) {}
 
-AppModel::~AppModel() = default;
+AppModel::~AppModel() { cancel_and_wait_all(); }
+
+void AppModel::cancel_and_wait_all() {
+    // Signal every worker before waiting for any one of them. Do not tick
+    // during shutdown: polling may submit more work from a queue.
+    auto visit = [&](auto on_session, auto on_future) {
+        auto phase = [&](auto& s) {
+            on_session(s);
+            on_future(s.recompute_future);
+            on_future(s.prewarm_future);
+        };
+        auto run = [&](auto& s) { on_session(s); on_future(s.run_future); };
+        auto sweep = [&](auto& s) { run(s); on_future(s.run_future_2d); };
+        auto basins = [&](auto& s) {
+            run(s);
+            for (auto& slot : s.phase_slots) if (slot) phase(slot->phase);
+        };
+        phase(phase_session);
+        sweep(bifurcation_session);
+        sweep(lle_session);
+        sweep(ls_session);
+        run(metrics_session);
+        run(dft1d_session);
+        basins(basins_session);
+        run(fastsync_session);
+        run(order_session);
+        on_future(order_session.perf_future);
+        on_future(order_session.stab_future);
+        on_future(order_session.errt_future);
+        run(network_session);
+        run(neural_session);
+        phase(custom_session.phase_session);
+        sweep(custom_session.bif_session);
+        sweep(custom_session.lle_session);
+        sweep(custom_session.ls_session);
+        basins(custom_session.basins_session);
+        for (auto& [id, rt] : tree_session.leaves) {
+            if (rt.bif) sweep(*rt.bif);
+            if (rt.lle) sweep(*rt.lle);
+            if (rt.ls) sweep(*rt.ls);
+            if (rt.phase) phase(*rt.phase);
+            if (rt.basins) basins(*rt.basins);
+        }
+        on_future(parametric_prewarm_future);
+        on_future(ctrl_lib_check_future);
+    };
+    auto ignore = [](auto&) {};
+    visit([](auto& s) { s.request_cancel(); }, ignore);
+    visit(ignore, [](auto& f) { if (f.valid()) f.wait(); });
+}
 
 std::string TrajTimeEstimator::cost_key(const TrajWork& w) const {
     return std::to_string(std::hash<std::string>{}(w.krs_body)) + ":" + std::to_string(w.amountOfX)
@@ -644,6 +702,8 @@ bool AppModel::any_gpu_job_in_flight(bool include_phase) const {
 }
 
 void AppModel::reset_engine() {
+    // A job still running holds the engine by reference: stop it before the reset.
+    cancel_and_wait_all();
     if (parametric_prewarm_future.valid()) parametric_prewarm_future.wait();
     parametric_engine.reset();
 }
@@ -668,6 +728,9 @@ void AppModel::clear_neural_queue() { neural_queue_.clear(); }
 void AppModel::clear_custom_queue() { custom_queue_.clear(); }
 
 void AppModel::clear_all_queues() {
+    // Custom items left in the queue will not run: its pending levels must not commit.
+    if (!custom_queue_.empty()) custom_session.invalidate_signatures();
+    custom_session.hold_auto_recompute();
     parametric_queue_.clear();
     dft1d_queue_.clear();
     basins_queue_.clear();

@@ -329,7 +329,8 @@ short Lorenz references and invariants. CPU/GPU agreement complements these.
 [support/builtin_cases.h](support/builtin_cases.h),
 [support/solver_workloads.h](support/solver_workloads.h) and
 [support/analysis_workloads.h](support/analysis_workloads.h) define the matrix.
-Coverage tests detect unregistered builtins/analysis APIs; rejection tests check
+Coverage tests detect unregistered builtins/analysis APIs (every public `run_*`, including
+`run_lyapclass_1d/2d`, needs a workload); rejection tests check
 unsupported paths. Imported checks are documented in [u-cuda](u-cuda/README.md).
 The FullMatrix cases exercise each continuous builtin across supported analysis
 backends; maps have separate discrete fixtures. First-order spectrum/network

@@ -44,6 +44,11 @@ struct CustomSession : CustomState {
     bool any_in_flight() const;
     // Cancel every sub-session (Stop button in the top-bar).
     void request_cancel_all();
+    // Stop: a pending slider auto-recompute only updates the shared fields, runs nothing.
+    void hold_auto_recompute();
+    // Forget every level's signature: a stopped pipeline may have replaced part of the
+    // data, so the next Run recomputes all levels instead of trusting stale flags.
+    void invalidate_signatures();
     // Aggregate poll — polls each sub-session. Returns true if ANY completed
     // this frame (caller writes _last_custom on that signal).
     bool poll_all();

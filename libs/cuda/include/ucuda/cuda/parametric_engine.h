@@ -2,6 +2,21 @@
 #include "ucuda/domain/analysis_types.h"
 #include "ucuda/domain/neural_types.h"     // NeuralRequest / NeuralResult: большие сети
 #include "ucuda/cuda/runtime_settings.h"
+struct LyapClassResult {
+    LyapClassOptions options;
+    // Explicit time t in the step body: the tangent flow has no neutral flow direction.
+    bool nonautonomous = false;
+    // Retain the original LS result for session requests only.
+    LS1DResult ls1d;
+    LS2DResult ls2d;
+    bool ok = false, cancelled = false;
+    std::string error;
+    // Spectrum, p, class, pseudo minimum/fraction, q/q+1 minima, volume fractions/minimum, min/mean speed.
+    std::vector<std::vector<double>> cells;
+    // State, rates, pseudo/q/q+1 angles, trailing CLVs (column-major), speed.
+    std::vector<std::vector<double>> blocks;
+};
+
 class ParametricEngine {
 public:
     ParametricEngine();
@@ -25,6 +40,8 @@ public:
     LLE1DResult run_lle_1d(const LLE1DRequest& req);
 
     // 1D-LS — спектр Ляпунова (N экспонент на точку параметра).
+    LyapClassResult run_lyapclass_1d(const LS1DRequest&, LyapClassOptions = {});
+    LyapClassResult run_lyapclass_2d(const LS2DRequest&, LyapClassOptions = {});
     LS1DResult run_ls_1d(const LS1DRequest& req);
 
     // 2D-LLE — λ(p1, p2) на квадратной сетке. Отдельный PTX-кэш (другая

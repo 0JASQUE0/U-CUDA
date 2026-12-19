@@ -646,6 +646,14 @@ UCUDA_HD inline void ucuda_ctrl_filter(const UcudaCtlIn& in, UcudaCtlMem& m, Ucu
 #if !defined(UCUDA_ADAPT_LAYOUT_ONLY) && !defined(UCUDA_ADAPTIVE_DRIVER_DONE)
 #define UCUDA_ADAPTIVE_DRIVER_DONE
 
+#ifdef UCUDA_CPU_ATOMIC_SIGNALS
+using UcudaAdCancel = std::atomic<int>;
+using UcudaAdProgress = std::atomic<int>;
+#else
+using UcudaAdCancel = volatile int;
+using UcudaAdProgress = int;
+#endif
+
 // Stop в циклах шагов (раз в CHECK_INTERVAL принятых шагов). Флаг лежит в памяти хоста, и
 // прямое чтение в каждой нити свипа шло через PCIe по одному; в модулях свипов (шаблон с
 // cudaLibrary.cu) его читают через зеркало ucudaCancelRequested — как циклы постоянного шага.
@@ -1199,6 +1207,15 @@ UCUDA_HD inline void ucuda_ad_advance_to(UcudaAdaptState& S, const K& k, const n
 
 #endif // UCUDA_BDF_DRIVER
 
+// Retain the local clock for autonomous sweeps (including their rounding).
+UCUDA_HD inline numb ucuda_segment_time(const UcudaAdaptState& S) {
+#ifdef UCUDA_NONAUTONOMOUS
+    return S.t;
+#else
+    return (numb)0;
+#endif
+}
+
 #endif // UCUDA_ADAPTIVE_DRIVER_DONE
 
 // ---- LLE / LS с адаптивным шагом: общий для GPU и CPU код --------------------------
@@ -1301,7 +1318,7 @@ UCUDA_HD inline void ucuda_lyap_init_clones(const numb* x, const numb eps, const
 // Перенормировка: накопить логарифмы растяжения и вернуть клоны на расстояние eps.
 // Формулы — ровно как в LLEKernelCUDA / LSKernelCUDA.
 template <int NC>
-UCUDA_HD inline void ucuda_lyap_renorm(const numb* x, const numb eps, numb* y, numb* z, numb* acc) {
+UCUDA_HD inline bool ucuda_lyap_renorm(const numb* x, const numb eps, numb* y, numb* z, numb* acc) {
     constexpr int n = AMOUNTOFX;
 #ifdef UCUDA_AD_DAE_NX
     // ДАУ: растяжение и Грам-Шмидт — по x (z возмущения не свободна, её задаёт связь); z клона после
@@ -1316,20 +1333,34 @@ UCUDA_HD inline void ucuda_lyap_renorm(const numb* x, const numb eps, numb* y, n
             d += t * t;
         }
         d = sqrt(d);
-        if (d <= (numb)1e-14) d = (numb)1e-14;
+        if (!(d > (numb)1e-300) || !(d - d == 0)) return false;
         acc[0] += log(d);
         const numb inv = 1 / d;
-        for (int j = 0; j < n; ++j) y[j] = (numb)(x[j] - ((x[j] - y[j] + (numb)1e-14) * inv));
+        for (int j = 0; j < n; ++j) y[j] = (numb)(x[j] - ((x[j] - y[j]) * inv));
     } else {
         numb den[NC];
         for (int k = 0; k < NC; ++k)
             for (int l = 0; l < n; ++l) y[k * n + l] -= x[l];
         ucuda_lyap_gs(y, z, n, den);
         for (int k = 0; k < NC; ++k) {
+#if defined(UCUDA_AD_DAE_NX) || defined(UCUDA_BDF_NX)
+#ifdef UCUDA_AD_DAE_NX
+            constexpr int physical = UCUDA_AD_DAE_NX;
+#else
+            constexpr int physical = UCUDA_BDF_NX;
+#endif
+            if (k >= physical) {
+                acc[k] = sqrt((numb)-1);
+                for (int j = 0; j < n; ++j) y[k * n + j] = x[j];
+                continue;
+            }
+#endif
+            if (!(den[k] > 0) || !(den[k] - den[k] == 0)) return false;
             acc[k] += log(den[k] / eps);
             for (int j = 0; j < n; ++j) y[k * n + j] = (numb)(x[j] + z[k * n + j] * eps);
         }
     }
+    return true;
 }
 
 // Пол масштаба ошибки клонов: K машинных эпсилон от величины переменной (см. attempt ниже).
@@ -1414,7 +1445,7 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
                                      UcudaLyapClones<NC>& cl, const bool carried, const numb tTr, const numb NT,
                                      const int nBlocks, const int nWarm, const numb eps, const int renorm,
                                      const numb maxValue, const int seq, numb* res,
-                                     const volatile int* cancelFlag) {
+                                     const UcudaAdCancel* cancelFlag) {
     constexpr int n = AMOUNTOFX;
     cl.rtol = P.rtol > 0 ? P.rtol : P.atol[0];   // чисто абсолютный допуск — как относительный для delta
     cl.nlo  = P.nlo;
@@ -1427,14 +1458,15 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
     const int  nAll = nBlocks + nW;
     numb tAcc0 = t0;                               // начало учётных блоков
     const numb tEnd = t0 + (numb)nAll * NT;
-    numb tb = t0;                                  // ближайшая граница
+    const numb tWarm = t0 + (numb)nW * NT;
+    numb tb = t0, limit = t0;
     int  k = 0;                                    // 0 — до прикрепления клонов, дальше — номер блока
     int  cnt = 0;
     for (;;) {
         if (!(S.t < tb)) {
-            const bool clipped = (k == 0) || (renorm == 0);   // шаг к границе обрезался
+            const bool clipped = (k == 0) || (renorm == 0) || (k <= nW && S.t >= tWarm);
             if (k == 0) { if (!carried) ucuda_lyap_init_clones<NC>(S.X, eps, seq, cl.y, z); }
-            else        ucuda_lyap_renorm<NC>(S.X, eps, cl.y, z, k > nW ? acc : accWarm);
+            else if (!ucuda_lyap_renorm<NC>(S.X, eps, cl.y, z, k > nW ? acc : accWarm)) return 0;
 #ifdef UCUDA_AD_DAE_NX
             for (int c = 0; c < NC; ++c) ucuda_ad_dae_project(Kf, cl.y + c * n, UCUDA_TA(S.t) a);
 #endif
@@ -1451,11 +1483,13 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
             // ловится по паре номеров, а не по k == nW. Без перескока — ровно прежнее условие.
             if (kDone <= nW && k > nW) tAcc0 = S.t;
             if (k > nAll) break;
-            tb = t0 + (numb)k * NT;   // теперь S.t < tb — попытка в той же итерации
+            tb = t0 + (numb)k * NT;
+            // "First node" may skip NT boundaries, but never the end of warm-up.
+            limit = renorm == 0 ? tb : (k <= nW ? tWarm : tEnd);
         }
         // Одна попытка за итерацию (см. ucuda_ad_try_x), граница блока — в той же итерации,
         // что и шаг: варп шагает в ногу, а перенормировка — короткая ветка у части нитей.
-        if (!ucuda_ad_try_x(S, Kf, a, P, (k == 0 || renorm == 0) ? tb : tEnd, cl)) {
+        if (!ucuda_ad_try_x(S, Kf, a, P, limit, cl)) {
             if (S.diverged) return 0;
             continue;
         }
@@ -1474,6 +1508,7 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
     for (int c = 0; c < NC; ++c)
         if (ucuda_lyap_out(cl.y + c * n, maxValue)) return 0;
     const numb tIntegrated = S.t - tAcc0;   // последний блок кончается ровно в tEnd при любом renorm
+    if (!(tIntegrated > 0) || !(tIntegrated - tIntegrated == 0)) return 0;
     for (int c = 0; c < NC; ++c) res[c] = acc[c] / tIntegrated;
     return 1;
 }
@@ -1498,7 +1533,7 @@ UCUDA_HD inline void ucuda_lyap_chain(const K& Kf, const int continuation, const
                                       const UcudaAdaptParams& Pbase, const int axisKind, const numb tolRatio,
                                       const numb tTr, const numb NT, const int nBlocks, const int nWarm,
                                       const numb eps, const int renorm, const numb maxValue, numb* result,
-                                      numb* adStats, const volatile int* cancelFlag, int* progressCounter) {
+                                      numb* adStats, const UcudaAdCancel* cancelFlag, UcudaAdProgress* progressCounter) {
     numb x[AMOUNTOFX];
     numb a[64];   // kMaxAmountOfValues в движке
     for (int i = 0; i < AMOUNTOFX; ++i) x[i] = baseX[i];
@@ -1531,7 +1566,7 @@ UCUDA_HD inline void ucuda_lyap_chain(const K& Kf, const int continuation, const
             for (int i = 0; i < AMOUNTOFX; ++i) x[i] = baseX[i];
             ucuda_ad_init(S, Kf, AMOUNTOFX, x, (numb)0, a, P);
         } else {
-            ucuda_ad_restart(S, Kf, (numb)0, a, P);
+            ucuda_ad_restart(S, Kf, ucuda_segment_time(S), a, P);
         }
         numb res[NC];
         const int ok = ucuda_lyap_out(S.X, maxValue) ? 0
@@ -1562,8 +1597,8 @@ UCUDA_HD inline void ucuda_lyap_classic_range(const K& Kf, const int j0, const i
                                               const numb tolRatio, const numb tTr, const numb NT,
                                               const int nBlocks, const int nWarm, const numb eps,
                                               const int renorm, const numb maxValue, numb* result,
-                                              numb* adStats, const volatile int* cancelFlag,
-                                              int* progressCounter) {
+                                              numb* adStats, const UcudaAdCancel* cancelFlag,
+                                              UcudaAdProgress* progressCounter) {
     numb a[64];   // kMaxAmountOfValues в движке
     for (int i = 0; i < amountOfValues && i < 64; ++i) a[i] = baseValues[i];
     UcudaAdaptParams P = Pbase;

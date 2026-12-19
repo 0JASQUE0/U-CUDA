@@ -1,0 +1,20 @@
+# Chen system, CD scheme, near-degenerate orbit (lambda_1 ~ lambda_2 ~ 0) at b = 113*14/127.
+# Regression: a CLV breakdown must not erase the LS spectrum.
+task = lyapclass1d
+vars = x,y,z
+params = a,b,c
+values = 40,12.456692913385826,28
+rhs = a*(y - x)
+rhs = (c - a)*x - x*z + c*y
+rhs = x*y - b*z
+sweep = a
+range = 34.88188976377953,35.354330708661415
+n = 4
+out = chen
+scheme = CD
+ic = 0.1,0.1,0.1
+h = 0.002
+nt = 1
+eps = 1e-4
+transient = 500
+tmax = 1000

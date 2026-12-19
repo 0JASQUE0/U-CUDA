@@ -169,7 +169,7 @@ extern "C" __global__ void networkIntegrateKernel(
 
     numb C[AMOUNTOFX];
     numb X[AMOUNTOFX];
-    const numb* ai = values + (size_t)node * AMOUNTOFVALUES;
+    const numb* ai = live ? values + (size_t)node * AMOUNTOFVALUES : values;
 
     // Точка p = 0 — это состояние ПОСЛЕ skipSteps шагов, и в цикле ниже она
     // ловится счётчиком done. При нулевом транзиенте done начинается с 1, и
@@ -180,7 +180,7 @@ extern "C" __global__ void networkIntegrateKernel(
     }
 
     UcudaKrsPre krsPre;
-    ucudaKrsPrep(krsPre, ai, h);
+    if (live) ucudaKrsPrep(krsPre, ai, h);
     for (long long s = 0; s < stepsThisLaunch && !shStop; ++s) {
         if (live)
             networkCoupling(sh, values, edgeStart, edgeSrc, edgeW, edgeLaw, node, C);

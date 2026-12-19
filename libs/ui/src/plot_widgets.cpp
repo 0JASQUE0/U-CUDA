@@ -1,6 +1,7 @@
 ﻿#include "gui_common.h"
 #include "gui_inputs.h"
 #include "gui_plot.h"
+#include "ucuda/domain/analysis_tree.h"
 // Диапазоны видов, вкладки дока, панели графиков, стили точек, палитры, панель тепловой карты.
 using namespace ucuda::ui_detail;
 
@@ -1289,21 +1290,20 @@ bool draw_heatmap_toolbar(HeatmapView& hv, const HeatmapToolbarOpts& o) {
 
 namespace ucuda::ui_detail {
 void draw_ls_exponent_picker(HeatmapView& hv, int n_exponents,
-                                    const std::function<void(int)>& on_pick) {
+                                    const std::function<void(int)>& on_pick, bool classified) {
     if (n_exponents <= 0) return;
     const int N = n_exponents;
-    if (hv.display_exponent_idx != -1 &&
-        (hv.display_exponent_idx < 0 || hv.display_exponent_idx >= N))
-        hv.display_exponent_idx = 0;
-
-    const std::string preview = (hv.display_exponent_idx == -1)
-        ? "sum L_i" : ("L" + std::to_string(hv.display_exponent_idx + 1));
+    const int count = classified ? -1-(int)TreeLSLayer::Speed : 0;
+    int& index = hv.display_exponent_idx;
+    if (index < -1-count || index >= N) index = 0;
+    const std::string preview = index < -1 ? tree_ls_layer_title(index) :
+                                index == -1 ? "sum L_i" : ("L" + std::to_string(index+1));
     auto pick = [&](int j) {
         hv.display_exponent_idx = j;
         if (on_pick) on_pick(j);
     };
     ImGui::SameLine();
-    item_w(100);
+    item_w(classified ? 220 : 100);
     if (ImGui::BeginCombo("Exponent", preview.c_str())) {
         for (int j = 0; j < N; ++j) {
             std::string lbl = "L" + std::to_string(j + 1);
@@ -1311,6 +1311,9 @@ void draw_ls_exponent_picker(HeatmapView& hv, int n_exponents,
         }
         ImGui::Separator();
         if (ImGui::Selectable("sum L_i", hv.display_exponent_idx == -1)) pick(-1);
+        if (classified) ImGui::Separator();
+        for (int j=0; j<count; ++j)
+            if (ImGui::Selectable(tree_ls_layer_title(-2-j), index == -2-j)) pick(-2-j);
         ImGui::EndCombo();
     }
 }
@@ -1322,6 +1325,7 @@ void ls_resolve_plane(LSCurveConfig& cact, int k,
                              const double*& plane, double& vmin, double& vmax, int& gen) {
     const size_t plane_size = (size_t)cact.result_2d.n_pts * (size_t)cact.result_2d.n_pts;
     const int    N          = cact.result_2d.n_exponents;
+    if (k < -1 || k >= N) k = 0;
 
     if (k == -1) {
         if (cact.sum_cache_gen != cact.data_generation_2d) {

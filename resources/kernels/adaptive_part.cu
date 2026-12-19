@@ -306,7 +306,7 @@ struct PeakStreamNU
 template <class Push>
 __device__ __forceinline__ int ucudaAdUniformPoint(UcudaAdaptState& S, const UcudaKrsFns& K, const numb* a,
 	const UcudaAdaptParams& P, const numb tTr, const numb dtS, const size_t iters, const numb maxValue,
-	Push& push, const volatile int* cancelFlag)
+	Push& push, const UcudaAdCancel* cancelFlag)
 {
 	const numb tEnd = tTr + (numb)(iters + 1) * dtS;
 	numb y[AMOUNTOFX], y1[AMOUNTOFX];
@@ -355,7 +355,7 @@ __device__ __forceinline__ int ucudaAdUniformPoint(UcudaAdaptState& S, const Ucu
 template <class Push>
 __device__ __forceinline__ int ucudaAdNodesPointT(UcudaAdaptState& S, const UcudaKrsFns& K, const numb* a,
 	const UcudaAdaptParams& P, const numb tTr, const numb tEnd, const int dec, const numb maxValue,
-	Push& push, const volatile int* cancelFlag)
+	Push& push, const UcudaAdCancel* cancelFlag)
 {
 	bool rec = false;
 	int  cnt = 0, nst = 0;
@@ -398,7 +398,7 @@ struct UcudaAdPushNodePeaks {
 __device__ __forceinline__ int ucudaAdNodesPoint(UcudaAdaptState& S, const UcudaKrsFns& K, const numb* a,
 	const UcudaAdaptParams& P, const numb tTr, const numb tEnd, const int dec,
 	const int writableVar, const numb maxValue, PeakStreamNU& peaks,
-	const volatile int* cancelFlag)
+	const UcudaAdCancel* cancelFlag)
 {
 	UcudaAdPushNodePeaks push{ peaks, writableVar };
 	return ucudaAdNodesPointT(S, K, a, P, tTr, tEnd, dec, maxValue, push, cancelFlag);
@@ -417,7 +417,7 @@ struct UcudaAdPushPeaks {
 __device__ __forceinline__ int ucudaAdPeaksPoint(UcudaAdaptState& S, const UcudaKrsFns& K, const numb* a,
 	const UcudaAdaptParams& P, const numb transientTime, const numb tRec, const numb dtS,
 	const size_t iters, const int raw, const int preScaller, const int writableVar, const numb maxValue,
-	PeakStream& pu, PeakStreamNU& pn, const volatile int* cancelFlag)
+	PeakStream& pu, PeakStreamNU& pn, const UcudaAdCancel* cancelFlag)
 {
 	if (raw)
 		return ucudaAdNodesPoint(S, K, a, P, transientTime, transientTime + tRec, preScaller, writableVar,
@@ -433,7 +433,7 @@ __device__ __forceinline__ int ucudaAdPeaksPoint(UcudaAdaptState& S, const Ucuda
 __device__ __forceinline__ int ucudaAdPeaksPoint(UcudaAdaptState& S, const UcudaKrsFns& K, const numb* a,
 	const UcudaAdaptParams& P, const numb transientTime, const numb tRec, const numb dtS,
 	const size_t iters, const int raw, const int preScaller, const int writableVar, const numb maxValue,
-	PeakStream& pu, PeakStreamNU& pn, const volatile int* cancelFlag)
+	PeakStream& pu, PeakStreamNU& pn, const UcudaAdCancel* cancelFlag)
 {
 	(void)dtS; (void)iters; (void)raw; (void)pu;
 	return ucudaAdNodesPoint(S, K, a, P, transientTime, transientTime + tRec, preScaller, writableVar,
@@ -499,7 +499,7 @@ __global__ void calculateDiscreteModelPeaksAdCUDA(
 	const size_t	iters,
 	const int		raw,
 	const int		peakInterp,
-	const volatile int* cancelFlag,
+	const UcudaAdCancel* cancelFlag,
 	int*			progressCounter,
 	const int		progressStride,
 	const size_t	progressUnits,
@@ -591,7 +591,7 @@ __global__ void calculateDiscreteModelAvgPeaksAdCUDA(
 	const size_t	iters,
 	const int		raw,
 	const int		peakInterp,
-	const volatile int* cancelFlag,
+	const UcudaAdCancel* cancelFlag,
 	int*			progressCounter,
 	const int		progressStride,
 	const size_t	progressUnits,
@@ -673,7 +673,7 @@ __global__ void calculateDiscreteModelPeaksAdContCUDA(
 	const size_t	iters,
 	const int		raw,
 	const int		peakInterp,
-	const volatile int* cancelFlag,
+	const UcudaAdCancel* cancelFlag,
 	int*			progressCounter,
 	numb*			adStats)
 {
@@ -702,7 +702,7 @@ __global__ void calculateDiscreteModelPeaksAdContCUDA(
 		else ucudaAdApplyStepAxis(kind, v, tolRatio, P);
 
 		if (j == 0) ucuda_ad_init(S, K, AMOUNTOFX, x, (numb)0, a, P);
-		else        ucuda_ad_restart(S, K, (numb)0, a, P);
+		else        ucuda_ad_restart(S, K, ucuda_segment_time(S), a, P);
 
 		PeakStream   pu;
 		PeakStreamNU pn;
@@ -711,7 +711,7 @@ __global__ void calculateDiscreteModelPeaksAdContCUDA(
 		// Разошедшееся состояние предыдущей точки переносится, как у постоянного
 		// шага, — и сразу даёт UNBOUND, без спуска шага до h_min.
 		const int flag  = ucudaAdOut(S.X, maxValue) ? REGIME_UNBOUND
-		                : ucudaAdPeaksPoint(S, K, a, P, transientTime, tRec, dtOut * (numb)preScaller,
+		                : ucudaAdPeaksPoint(S, K, a, P, ucuda_segment_time(S) + transientTime, tRec, dtOut * (numb)preScaller,
 		                                    iters, raw, preScaller, writableVar, maxValue, pu, pn, cancelFlag);
 		const int count = raw ? pn.count() : pu.count();
 		if (maxValueCheckerArray != nullptr)

@@ -138,6 +138,7 @@ LLE1DResult ParametricEngine::Impl::run_lle_1d(const LLE1DRequest& req) {
         size_t nPtsLimiter = freeMemory / (sizeof(numb) * (ad ? 5 : 1));   // + статистика шага
         if (nPtsLimiter == 0)            nPtsLimiter = (size_t)blockSize_setup;
         if (nPtsLimiter > (size_t)nPts)  nPtsLimiter = (size_t)nPts;
+        nPtsLimiter = lyap_batch_limit(nPtsLimiter);
         size_t originalNPtsLimiter = nPtsLimiter;
 
         std::vector<numb> h_lleResult(nPtsLimiter);
@@ -158,8 +159,8 @@ LLE1DResult ParametricEngine::Impl::run_lle_1d(const LLE1DRequest& req) {
             if (d_initialConditions) cudaFree(d_initialConditions);
             if (d_values)            cudaFree(d_values);
             if (d_lleResult)         cudaFree(d_lleResult);
-        };
             sig.release();
+        };
 
         #define LLE_CHECK(call, where) do { \
             cudaError_t _e = (call); \
@@ -246,7 +247,7 @@ LLE1DResult ParametricEngine::Impl::run_lle_1d(const LLE1DRequest& req) {
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             LLE_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
-            if (req.progress) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerPoint / ticksTotal), std::memory_order_relaxed);
+            if (req.progress && ticksTotal > 0) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerPoint / ticksTotal), std::memory_order_relaxed);
             if (iter == amountOfIteration - 1)
                 nPtsLimiter = nPts - (originalNPtsLimiter * iter);
 
@@ -573,6 +574,7 @@ LLE2DResult ParametricEngine::Impl::run_lle_2d(const LLE2DRequest& req) {
         size_t nPtsLimiter = freeMemory / (sizeof(numb) * (ad ? 5 : 1));   // + статистика шага
         if (nPtsLimiter == 0)                  nPtsLimiter = (size_t)blockSize_setup;
         if (nPtsLimiter > total_cells)         nPtsLimiter = total_cells;
+        nPtsLimiter = lyap_batch_limit(nPtsLimiter);
         size_t originalNPtsLimiter = nPtsLimiter;
 
         std::vector<numb> h_lleResult(nPtsLimiter);
@@ -593,8 +595,8 @@ LLE2DResult ParametricEngine::Impl::run_lle_2d(const LLE2DRequest& req) {
             if (d_initialConditions) cudaFree(d_initialConditions);
             if (d_values)            cudaFree(d_values);
             if (d_lleResult)         cudaFree(d_lleResult);
-        };
             sig.release();
+        };
 
         #define LLE2_CHECK(call, where) do { \
             cudaError_t _e = (call); \
@@ -664,6 +666,7 @@ LLE2DResult ParametricEngine::Impl::run_lle_2d(const LLE2DRequest& req) {
         res.snapshot.initial_conditions.assign(initialConditions,
             initialConditions + amountOfInitialConditions);
         res.snapshot.par_or_var    = par_or_var;
+        res.snapshot.mixed_parameter_x = swap_xy;
         res.snapshot.tMax          = tMax;
         res.snapshot.NT            = NT;
         res.snapshot.vectorTransient = req.vector_transient;
@@ -689,7 +692,7 @@ LLE2DResult ParametricEngine::Impl::run_lle_2d(const LLE2DRequest& req) {
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             LLE2_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
-            if (req.progress) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerPoint / ticksTotal), std::memory_order_relaxed);
+            if (req.progress && ticksTotal > 0) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerPoint / ticksTotal), std::memory_order_relaxed);
             size_t cur_limiter = originalNPtsLimiter;
             if (iter == amountOfIteration - 1)
                 cur_limiter = total_cells - (originalNPtsLimiter * iter);
@@ -806,9 +809,10 @@ LLE2DResult ParametricEngine::Impl::run_lle_2d(const LLE2DRequest& req) {
                 // 999/-999 — kernel-sentinel расходимости; FP LLE не различает. Прерванную
                 // Stop ячейку (UCUDA_CANCELLED_VALUE) оставляем пустой.
                 if (v == (double)UCUDA_CANCELLED_VALUE) continue;
+                // Keep the kernel value (999/-999 stay in values and CSV, as documented in
+                // LLE2DResult); only the flag comes from the shared decoding.
+                lyap_value_from_kernel(v, res.flags[out_idx]);
                 res.values[out_idx] = v;
-                res.flags[out_idx]  = (v == 999.0 || v == -999.0) ? REGIME_UNBOUND
-                                                                  : REGIME_OSCILLATION;
             }
         }
 

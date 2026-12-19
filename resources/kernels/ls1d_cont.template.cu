@@ -203,6 +203,7 @@ extern "C" __global__ void ls1dContinuationKernel(
 #endif
 
             for (int k = 0; k < UCUDA_LYAP_K(amountOfX); ++k) {
+                if (!(denominators[k] > 0) || isinf(denominators[k])) { alive = 0; break; }
                 if (b >= settleBlocks) sum[k] += log(denominators[k] / eps);
                 for (int i = 0; i < amountOfX; ++i)
                     y[k * amountOfX + i] = x[i] + z[k * amountOfX + i] * eps;

@@ -43,7 +43,7 @@ struct UcudaAdPushMetrics {
 __device__ __forceinline__ int ucudaAdMetricsPoint(UcudaAdaptState& S, const UcudaKrsFns& K, const numb* a,
 	const UcudaAdaptParams& P, const numb transientTime, const numb dt, const size_t iters,
 	const int writableVar, const numb maxValue, PeakStream& peaks, MetricsAccum& acc,
-	IntervalStats& ist, const volatile int* cancelFlag)
+	IntervalStats& ist, const UcudaAdCancel* cancelFlag)
 {
 	UcudaAdPushMetrics push{ peaks, acc, ist, writableVar };
 	return ucudaAdUniformPoint(S, K, a, P, transientTime, dt, iters, maxValue, push, cancelFlag);
@@ -198,7 +198,7 @@ __device__ __forceinline__ int ucudaAdMetricsRun(UcudaAdaptState& S, const Ucuda
 	const UcudaAdaptParams& P, const numb transientTime, const numb tRec, const numb dt, const size_t iters,
 	const int raw, const int dec, const int peakInterp, const int writableVar, const numb maxValue,
 	numb* T, const int peakCapacity, const int metricMask, const bool skip,
-	const volatile int* cancelFlag, numb* res)
+	const UcudaAdCancel* cancelFlag, numb* res)
 {
 	const bool box = ((metricMask >> SIGM_VOLUME) & 1) != 0;
 	IntervalStats ist;
@@ -275,7 +275,7 @@ __global__ void calculateDiscreteModelMetricsAdCUDA(
 	const size_t	iters,
 	const int		raw,             // узлы шага (иначе сетка); preScaller — их прореживание
 	const int		peakInterp,
-	const volatile int* cancelFlag,
+	const UcudaAdCancel* cancelFlag,
 	int*			progressCounter,
 	const int		progressStride,
 	const size_t	progressUnits,
@@ -348,7 +348,7 @@ __global__ void signalMetricsContinuationAdKernel(
 	const size_t	iters,
 	const int		raw,
 	const int		peakInterp,
-	const volatile int* cancelFlag,
+	const UcudaAdCancel* cancelFlag,
 	int*			progressCounter,
 	numb*			adStats)
 {
@@ -382,10 +382,10 @@ __global__ void signalMetricsContinuationAdKernel(
 		else ucudaAdApplyStepAxis(kind, v, tolRatio, P);
 
 		if (j == 0) ucuda_ad_init(S, K, AMOUNTOFX, x, (numb)0, a, P);
-		else        ucuda_ad_restart(S, K, (numb)0, a, P);
+		else        ucuda_ad_restart(S, K, ucuda_segment_time(S), a, P);
 
 		const numb dt = dtOut * (numb)preScaller;
-		const int flag = ucudaAdMetricsRun(S, K, a, P, transientTime, tRec, dt, iters, raw, preScaller, peakInterp,
+		const int flag = ucudaAdMetricsRun(S, K, a, P, ucuda_segment_time(S) + transientTime, tRec, dt, iters, raw, preScaller, peakInterp,
 			writableVar, maxValue, intervals, peakCapacity, metricMask, ucudaAdOut(S.X, maxValue), cancelFlag,
 			res);
 

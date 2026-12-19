@@ -801,7 +801,7 @@ unsigned long long ctrl_hash_key(const std::string& body, const std::string& hea
 // par_or_var на GPU — макрос модуля, здесь — переменная потока (классика БД её ставит).
 namespace {
 
-constexpr int kAdModuleVersion = 7;   // 5: вход ucuda_cpu_ad_phase; 6: отмена в phase / endpoint
+constexpr int kAdModuleVersion = 8;   // ABI: atomic cancellation and progress counters
 
 // Подстановка плейсхолдера {{name}} во всех вхождениях.
 void replace_all(std::string& s, const std::string& from, const std::string& to) {
@@ -873,6 +873,8 @@ std::string make_ad_module_source(const std::string& rhs, const std::string& emb
     o << "#include <cmath>\n"
          "#include <cstdlib>\n"
          "#include <cstdint>\n"
+         "#include <atomic>\n"
+         "#define UCUDA_CPU_ATOMIC_SIGNALS 1\n"
          "using std::abs;\n"
          "#define AMOUNTOFX " << amountOfX << "\n"
          "static thread_local int ucuda_cpu_par_or_var = 1;\n"
@@ -924,7 +926,7 @@ std::string make_ad_module_source(const std::string& rhs, const std::string& emb
     o << adaptive_part << "\n"
          "extern \"C\" __declspec(dllexport)\n"
          "int ucuda_cpu_ad_endpoint(const double* ic, const double* a, const UcudaAdaptParams* P, double T,\n"
-         "                          double* y, double* st, const volatile int* cancel) {\n"
+         "                          double* y, double* st, const std::atomic<int>* cancel) {\n"
          "    const UcudaKrsFns K{};\n"
          "    UcudaAdaptState S;\n"
          "    ucuda_ad_init(S, K, AMOUNTOFX, ic, (numb)0, a, *P);\n"
@@ -944,7 +946,7 @@ std::string make_ad_module_source(const std::string& rhs, const std::string& emb
          "    int logScale, int mutParamIdx, const double* baseValues, int amountOfValues, const double* baseX,\n"
          "    const UcudaAdaptParams* P, int axisKind, double tolRatio, double tTr, double NT, int nBlocks,\n"
          "    int nWarm, double eps, int renorm, double maxValue, double* result, double* stats,\n"
-         "    const volatile int* cancel, int* progress) {\n"
+         "    const std::atomic<int>* cancel, std::atomic<int>* progress) {\n"
          "    const UcudaKrsFns K{};\n"
          "    if (ls) ucuda_lyap_chain<AMOUNTOFX>(K, continuation, nPts, lo, hi, reverse, logScale, mutParamIdx,\n"
          "        baseValues, amountOfValues, baseX, *P, axisKind, tolRatio, tTr, NT, nBlocks, nWarm, eps, renorm,\n"
@@ -960,7 +962,7 @@ void ucuda_cpu_ad_lyap_range(int ls, int i0, int i1, int nPts, double lo, double
     int mutParamIdx, const double* baseValues, int amountOfValues, const double* baseX,
     const UcudaAdaptParams* P, int axisKind, double tolRatio, double tTr, double NT, int nBlocks,
     int nWarm, double eps, int renorm, double maxValue, double* result, double* stats,
-    const volatile int* cancel, int* progress) {
+    const std::atomic<int>* cancel, std::atomic<int>* progress) {
     const UcudaKrsFns K{};
     if (ls) ucuda_lyap_classic_range<AMOUNTOFX>(K, i0, i1, nPts, lo, hi, logScale, mutParamIdx, baseValues,
         amountOfValues, baseX, *P, axisKind, tolRatio, tTr, NT, nBlocks, nWarm, eps, renorm, maxValue, result,
@@ -982,7 +984,7 @@ int ucuda_cpu_ad_metrics(int continuation, int i0, int i1, int nPts, double lo, 
     const UcudaAdaptParams* Pbase, int axisKind, double tolRatio, int writableVar, double maxValue,
     double* intervals, unsigned long long peakStride, int peakCapacity, double* outMetrics, int metricMask,
     int* flags, double transientTime, double tRec, double dtOut, int preScaller, unsigned long long iters,
-    int raw, int peakInterp, double* adStats, const volatile int* cancelFlag, int* progress) {
+    int raw, int peakInterp, double* adStats, const std::atomic<int>* cancelFlag, std::atomic<int>* progress) {
     const UcudaKrsFns K{};
     numb res[SIGM_COUNT];
     if (!continuation) {
@@ -1029,9 +1031,9 @@ int ucuda_cpu_ad_metrics(int continuation, int i0, int i1, int nPts, double lo, 
         if (kind == UCUDA_AXIS_SYSTEM) a[mutIdx] = v;
         else ucudaAdApplyStepAxis(kind, v, (numb)tolRatio, P);
         if (j == 0) ucuda_ad_init(S, K, AMOUNTOFX, x, (numb)0, a, P);
-        else        ucuda_ad_restart(S, K, (numb)0, a, P);
+        else        ucuda_ad_restart(S, K, ucuda_segment_time(S), a, P);
         const numb dt = (numb)dtOut * (numb)preScaller;
-        const int flag = ucudaAdMetricsRun(S, K, a, P, (numb)transientTime, (numb)tRec, dt, (size_t)iters, raw,
+        const int flag = ucudaAdMetricsRun(S, K, a, P, ucuda_segment_time(S) + (numb)transientTime, (numb)tRec, dt, (size_t)iters, raw,
             preScaller, peakInterp, writableVar, (numb)maxValue, intervals, peakCapacity, metricMask,
             ucudaAdOut(S.X, (numb)maxValue), cancelFlag, res);
         if (flags != nullptr) flags[j] = flag;
@@ -1050,7 +1052,7 @@ int ucuda_cpu_ad_metrics(int continuation, int i0, int i1, int nPts, double lo, 
 extern "C" __declspec(dllexport)
 int ucuda_cpu_ad_phase(const double* ic, const double* values, const UcudaAdaptParams* Pp, double t_skip,
     double t_rec, double dt, int total, int raw, int max_pts, int log_cap, double* data, double* times,
-    double* logs, int* log_count, double* stats, double* final_h, const volatile int* cancel) {
+    double* logs, int* log_count, double* stats, double* final_h, const std::atomic<int>* cancel) {
     const UcudaKrsFns K{};
     const UcudaAdaptParams& P = *Pp;
     UcudaAdaptState S;
@@ -1109,7 +1111,7 @@ int ucuda_cpu_ad_bif(int continuation, int i0, int i1, int nPts, double lo, doub
     const UcudaAdaptParams* Pbase, int axisKind, double tolRatio, int writableVar, double maxValue,
     double* outPeaks, double* timeOfPeaks, int* flags, unsigned long long peakStride, int peakCapacity,
     double transientTime, double tRec, double dtOut, int preScaller, unsigned long long iters, int raw,
-    int interp, double* adStats, const volatile int* cancelFlag, int* progress) {
+    int interp, double* adStats, const std::atomic<int>* cancelFlag, std::atomic<int>* progress) {
     const UcudaKrsFns K{};
     const numb dtS = (numb)dtOut * (numb)preScaller;
     if (!continuation) {
@@ -1153,13 +1155,13 @@ int ucuda_cpu_ad_bif(int continuation, int i0, int i1, int nPts, double lo, doub
         if (axisKind == UCUDA_AXIS_SYSTEM) a[mutIdx] = v;
         else ucudaAdApplyStepAxis(axisKind, v, (numb)tolRatio, P);
         if (j == 0) ucuda_ad_init(S, K, AMOUNTOFX, x, (numb)0, a, P);
-        else        ucuda_ad_restart(S, K, (numb)0, a, P);
+        else        ucuda_ad_restart(S, K, ucuda_segment_time(S), a, P);
         PeakStream   pu;
         PeakStreamNU pn;
         if (!raw) pu.init(outPeaks, timeOfPeaks, (size_t)j * peakStride, dtS, (size_t)iters, peakCapacity);
         else      pn.init(outPeaks, timeOfPeaks, (size_t)j * peakStride, peakCapacity, interp);
         const int flag  = ucudaAdOut(S.X, (numb)maxValue) ? REGIME_UNBOUND
-                        : ucudaAdPeaksPoint(S, K, a, P, (numb)transientTime, (numb)tRec, dtS,
+                        : ucudaAdPeaksPoint(S, K, a, P, ucuda_segment_time(S) + (numb)transientTime, (numb)tRec, dtS,
                                             (size_t)iters, raw, preScaller, writableVar, (numb)maxValue, pu, pn,
                                             cancelFlag);
         const int count = raw ? pn.count() : pu.count();

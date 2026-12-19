@@ -135,6 +135,7 @@ void write_fastsync_grid(std::ofstream& out, const FastSyncResult& res,
 bool export_bif1d(const Bifurcation1DResult& res, const std::string& path);
 bool export_dft1d (const Dft1DResult&         res, const std::string& path);
 bool export_lle1d(const LLE1DResult&         res, const std::string& path);
+// LS exports with classification use the headless header and plane order.
 bool export_ls1d (const LS1DResult&          res, const std::string& path);
 bool export_bif2d(const Bifurcation2DResult& res, const std::string& path);
 bool export_lle2d(const LLE2DResult&         res, const std::string& path);

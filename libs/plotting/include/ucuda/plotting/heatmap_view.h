@@ -55,6 +55,13 @@ void draw_colorbar(ImDrawList* dl, ImVec2 top_left, float height,
 
 class HeatmapView {
 public:
+    bool class_palette = false;
+    void draw_class_legend() const;
+    // Class -1 through 4, shared by the heatmap shader and the legend.
+    static constexpr float class_colors[18] = {
+        189/255.f,189/255.f,189/255.f, 1,1,1, 69/255.f,117/255.f,180/255.f,
+        244/255.f,109/255.f,67/255.f, 26/255.f,152/255.f,80/255.f, 152/255.f,78/255.f,163/255.f
+    };
     AxisInfo x_axis;
     AxisInfo y_axis;
     bool view_valid = false;
