@@ -120,6 +120,7 @@ struct Bif2DSnapshot {
     std::vector<double> values;
     std::vector<double> initial_conditions;
     int    par_or_var = 1;                   // 1=param/param, 0=IC/IC, 2=mixed
+    bool   mixed_parameter_x = false;  // User X=parameter, Y=IC before kernel transposition.
     double tMax = 0.0;
     double transientTime = 0.0;
     double h    = 0.0;
@@ -142,6 +143,7 @@ struct LLE2DSnapshot {
     std::vector<double> values;
     std::vector<double> initial_conditions;
     int    par_or_var = 1;
+    bool   mixed_parameter_x = false;  // User X=parameter, Y=IC before kernel transposition.
     double tMax = 0.0;
     double NT   = 0.0;
     double vectorTransient = 0.0;   // транзиент касательных векторов, 0 — нет
@@ -163,6 +165,7 @@ struct LS2DSnapshot {
     std::vector<double> values;
     std::vector<double> initial_conditions;
     int    par_or_var = 1;
+    bool   mixed_parameter_x = false;  // User X=parameter, Y=IC before kernel transposition.
     double tMax = 0.0;
     double NT   = 0.0;
     double vectorTransient = 0.0;   // транзиент касательных векторов, 0 — нет

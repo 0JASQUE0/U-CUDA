@@ -52,6 +52,11 @@ def parity(job, dim, nvars, *args):
             # At 17 significant digits the FP64 values round-trip, including signed zero.
             assert math.isfinite(cell[f"lambda_{j}"]), cell
             assert cell[f"lambda_{j}"].hex() == baseline[f"LE{j}"].hex(), (cell, baseline)
+        if cell["class"] == -1 or cell["p"] == 0:
+            # A CLV breakdown keeps the spectrum (checked above) and drops the diagnostics;
+            # with p = 0 (no expanding volume) the E^cu statistics are undefined.
+            assert math.isnan(cell["frac_vol_nonexp_1"]), cell
+            continue
         for key in ("frac_vol_nonexp_1", "frac_vol_nonexp_4", "frac_vol_nonexp_16",
                     "frac_angle_below"):
             assert 0 <= cell[key] <= 1
@@ -104,11 +109,13 @@ for i, row in enumerate(point):
     if i:
         prev = point[i-1]
         assert math.isclose(row["x_2"], .3*prev["x_1"], abs_tol=1e-12)
-assert min(row["angle_pseudo"] for row in point) == cell["min_angle_pseudo"]
+# The first B = 50 forward blocks give CLVs but no statistics (the tangent basis converges).
+assert min(row["angle_pseudo"] for row in point[50:]) == cell["min_angle_pseudo"]
 assert run(henon, "lyapclass1d", *args, "lc_gap=100")[0]["class"] == 4
 assert run(henon, "lyapclass1d", *args, "lc_zero=10")[0]["class"] == 0
 assert run(henon, "lyapclass1d", *args, "lc_angle=0", "lc_angle_hyp=0")[0]["class"] == 3
-assert run(henon, "lyapclass1d", *args, "lc_angle=0", "lc_angle_hyp=pi/2")[0]["class"] == 2
+# lc_angle_hyp applies to autonomous flows only: a map is not affected by it.
+assert run(henon, "lyapclass1d", *args, "lc_angle=0", "lc_angle_hyp=pi/2")[0]["class"] == 3
 assert run(henon, "lyapclass1d", *args, "max_value=0.01")[0]["class"] == -1
 for threshold in ("-1", "1.5707963267948968"):
     run(henon, "lyapclass1d", "lc_angle_hyp="+threshold, fail="invalid lyapclass threshold")
@@ -132,5 +139,33 @@ for lam, expected in ((0.70, 1), (0.90, 2), (1.00, 2), (1.21, 0)):
 kks = "kuptsov_kuznetsov_sataev_lyapclass1d"
 cell = run(kks, "lyapclass1d", "n=1", "range=3,3", "tmax=2000")[0]
 assert abs(cell["lambda_1"]*5 - .691) < .02 and abs(cell["lambda_2"]*5 + 4.06) < .2, cell
-assert cell["p"] == 1 and cell["class"] in (2, 3), cell
+assert cell["p"] == 1 and cell["class"] == 3, cell
+# lc_angle_hyp applies to autonomous flows only: with explicit t the minimal angle (~0.05 here)
+# is compared with lc_angle, so even a large lc_angle_hyp keeps the proven hyperbolic attractor.
+cell = run(kks, "lyapclass1d", "n=1", "range=3,3", "tmax=2000", "lc_angle_hyp=1.5")[0]
+assert cell["class"] == 3, cell
 assert math.isnan(cell["min_angle_hyp_q1"]), cell
+
+# Chen, CD, near-degenerate orbits: the CLV window may break down there, which must drop
+# only the classification. The spectrum must stay bit-identical to plain LS.
+parity("chen_lyapclass1d", "1d", 3)
+# Limit cycles have lambda_1 = +-1e-3 from finite time. With the flow exponent zeroed in the
+# p sum, every regular cell has p = 0 (no noisy p = 1 with meaningless volume fractions).
+for cell in run("chen_lyapclass1d", "lyapclass1d"):
+    if cell["class"] == 0:
+        assert cell["p"] == 0 and math.isnan(cell["frac_vol_nonexp_1"]), cell
+# An inverted spectrum (lambda_2 > lambda_1 beyond the tolerance) has not converged: the
+# leading directions are not separated, so the class is "undecided", never a quasiattractor.
+for cell in run("chen_lyapclass1d", "lyapclass1d", "values=40,11.795275590551181,28",
+                "range=45.27559055118110,45.27559055118110", "n=1"):
+    if cell["lambda_2"] > cell["lambda_1"] + 1e-3:
+        assert cell["class"] == 4, cell
+    if cell["class"] == 0:
+        assert math.isnan(cell["min_angle_hyp_q1"]), cell
+
+# Chen with NT = 1 at a = 46.06, b = 11.99: the strongest contraction (lambda_3 ~ -30) falls
+# below the clone resolution and LS gives 0.43, 0.73, -6.3 (NT = 0.1: 0.32, 0, -30.4). The flow
+# exponent far from zero marks the spectrum as not converged: class 4, not a quasiattractor.
+cell = run("chen_lyapclass1d", "lyapclass1d", "values=40,11.988188976377953,28",
+           "range=46.06299212598425,46.06299212598425", "n=1")[0]
+assert abs(cell["lambda_2"]) > .1 and cell["class"] == 4, cell

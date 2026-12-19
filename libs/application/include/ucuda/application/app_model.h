@@ -297,6 +297,12 @@ public:
     // data_generation = 0, а static-вью вкладки помнят поколение прошлой: по смене номера gui сбрасывает их.
     int session_epoch[kAppModeCount] = {};
 
+private:
+    // All session futures (including nested sessions) must die before the engine.
+    std::unique_ptr<ParametricEngine> parametric_engine;
+    ParametricEngine& ensure_engine();
+
+public:
     // сессия анализа фазовых портретов ("песочница": изменения не сохраняются)
     PhaseAnalysisSession phase_session;
 
@@ -374,6 +380,8 @@ public:
     [[nodiscard]] bool any_gpu_job_in_flight(bool include_phase = true) const;
     // Сброс движка вместе с кэшами модулей (смена системы в Custom). Сначала дожидается
     // фонового прогрева: его поток держит ссылку на движок.
+    // Cancels every background job and waits for it (shutdown, engine reset).
+    void cancel_and_wait_all();
     void reset_engine();
 
     void enqueue_parametric(ParametricQueueItem item);
@@ -410,12 +418,6 @@ public:
     const std::deque<NeuralQueueItem>&     neural_queue()     const { return neural_queue_; }
     const std::deque<CustomQueueItem>&     custom_queue()     const { return custom_queue_; }
     const std::deque<int>&                 tree_queue()       const { return tree_queue_; }
-
-private:
-    // движок параметрики (NVRTC). Лениво создаётся при первом Run.
-    std::unique_ptr<ParametricEngine> parametric_engine;
-    ParametricEngine& ensure_engine();
-public:
 
     // Оценка времени счёта траекторий (time_estimate.h) — подпись справа от прогресс-бара.
     // Движку не принадлежит: цена шага — только NVRTC, калибровка — на первичном контексте.

@@ -5,15 +5,23 @@ ParametricEngine::~ParametricEngine() = default;
 
 
 SignalMetricsResult ParametricEngine::run_signal_metrics(const SignalMetricsRequest& req) {
+    UCUDA_RUN_TURN(SignalMetricsResult, req)
+    if (invalid_time_sweep(req)) {
+        SignalMetricsResult r;
+        r.error = kTimeSweepError;
+        return r;
+    }
     return impl_->run_signal_metrics(req);
 }
 
 
 NetworkResult ParametricEngine::run_network(const NetworkRequest& req) {
+    UCUDA_RUN_TURN(NetworkResult, req)
     return impl_->run_network(req);
 }
 
 NeuralResult ParametricEngine::run_neural(const NeuralRequest& req) {
+    UCUDA_RUN_TURN(NeuralResult, req)
     return impl_->run_neural(req);
 }
 

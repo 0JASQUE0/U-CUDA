@@ -37,23 +37,63 @@ namespace ucuda::storage_detail {
         void expect(char c) { ws(); if (i >= s.size() || s[i] != c) throw std::runtime_error(std::string("expected ") + c); ++i; }
         bool opt(char c) { ws(); if (i < s.size() && s[i] == c) { ++i; return true; } return false; }
 
-        std::string str() {
-            ws(); if (s[i] != '"') throw std::runtime_error("expected string"); ++i;
-            std::string o;
-            while (i < s.size() && s[i] != '"') {
-                char c = s[i++];
-                if (c == '\\' && i < s.size()) {
-                    char e = s[i++];
-                    switch (e) {
-                    case 'n':o += '\n'; break; case 'r':o += '\r'; break; case 't':o += '\t'; break;
-                    case '"':o += '"'; break; case '\\':o += '\\'; break; case '/':o += '/'; break;
-                    case 'u': if (i + 4 <= s.size()) { int cd = std::stoi(s.substr(i, 4), nullptr, 16); i += 4; if (cd < 0x80)o += (char)cd; } break;
-                    default:o += e;
-                    }
-                }
-                else o += c;
+        unsigned hex4() {
+            if (s.size() - i < 4) throw std::runtime_error("short Unicode escape");
+            unsigned v = 0;
+            for (int k = 0; k < 4; ++k) {
+                const char c = s[i++];
+                v <<= 4;
+                if (c >= '0' && c <= '9') v |= c - '0';
+                else if (c >= 'a' && c <= 'f') v |= c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') v |= c - 'A' + 10;
+                else throw std::runtime_error("invalid Unicode escape");
             }
-            if (i < s.size())++i; return o;
+            return v;
+        }
+        void unicode(std::string& o) {
+            unsigned cp = hex4();
+            if (cp >= 0xd800 && cp <= 0xdbff) {
+                if (s.compare(i, 2, "\\u") != 0) throw std::runtime_error("missing low surrogate");
+                i += 2;
+                const unsigned lo = hex4();
+                if (lo < 0xdc00 || lo > 0xdfff) throw std::runtime_error("invalid low surrogate");
+                cp = 0x10000 + ((cp - 0xd800) << 10) + lo - 0xdc00;
+            } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+                throw std::runtime_error("unpaired low surrogate");
+            }
+            if (cp < 0x80) { o += (char)cp; return; }
+            auto tail = [&](unsigned v) { o += (char)(0x80 | (v & 63)); };
+            if (cp < 0x800) o += (char)(0xc0 | (cp >> 6));
+            else {
+                if (cp < 0x10000) o += (char)(0xe0 | (cp >> 12));
+                else {
+                    o += (char)(0xf0 | (cp >> 18));
+                    tail(cp >> 12);
+                }
+                tail(cp >> 6);
+            }
+            tail(cp);
+        }
+        std::string str() {
+            expect('"');
+            std::string o;
+            while (i < s.size()) {
+                const char c = s[i++];
+                if (c == '"') return o;
+                if (c != '\\') { o += c; continue; }
+                if (i == s.size()) break;
+                const char e = s[i++];
+                switch (e) {
+                case 'n': o += '\n'; break;
+                case 'r': o += '\r'; break;
+                case 't': o += '\t'; break;
+                case 'b': o += '\b'; break;
+                case 'f': o += '\f'; break;
+                case 'u': unicode(o); break;
+                default: o += e;
+                }
+            }
+            throw std::runtime_error("unterminated JSON string");
         }
         bool boolean() { ws(); if (s.compare(i, 4, "true") == 0) { i += 4; return true; } if (s.compare(i, 5, "false") == 0) { i += 5; return false; } throw std::runtime_error("expected bool"); }
         // читает число (целое/дробное) и возвращает как строку; строку в кавычках — тоже,

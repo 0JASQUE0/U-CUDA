@@ -1,4 +1,5 @@
 ﻿#include "ucuda/storage/system_library.h"
+#include "session_json_internal.h"
 #include <charconv>
 #include <cmath>
 #include <sstream>
@@ -55,44 +56,9 @@ namespace {
     }
 
     // Минимальный JSON-парсер (под нашу плоскую структуру)
-    struct JParser {
-        std::string s; size_t i = 0;
-        JParser(std::string src) : s(std::move(src)) {}
-        void ws() { while (i < s.size() && std::isspace((unsigned char)s[i])) ++i; }
-        char peek() { ws(); return i < s.size() ? s[i] : '\0'; }
-
-        std::string parse_string() {
-            ws();
-            if (s[i] != '"') throw std::runtime_error("JSON: expected string");
-            ++i; std::string o;
-            while (i < s.size() && s[i] != '"') {
-                char c = s[i++];
-                if (c == '\\' && i < s.size()) {
-                    char e = s[i++];
-                    switch (e) {
-                    case 'n': o += '\n'; break;
-                    case 'r': o += '\r'; break;
-                    case 't': o += '\t'; break;
-                    case '"': o += '"'; break;
-                    case '\\': o += '\\'; break;
-                    case '/': o += '/'; break;
-                    case 'u': {
-                        if (i + 4 <= s.size()) {
-                            int code = std::stoi(s.substr(i, 4), nullptr, 16);
-                            i += 4;
-                            if (code < 0x80) o += (char)code;
-                            // (для наших данных >0x80 в \u не ожидается)
-                        }
-                        break;
-                    }
-                    default: o += e;
-                    }
-                }
-                else o += c;
-            }
-            if (i < s.size()) ++i; // закрывающая "
-            return o;
-        }
+    struct JParser : ucuda::storage_detail::JP {
+        using JP::JP;
+        std::string parse_string() { return str(); }
 
         bool parse_bool() {
             ws();
@@ -484,12 +450,46 @@ std::string SystemLibrary::save(const SystemRecord& rec) {
         while (exists("Untitled " + std::to_string(n))) ++n;
         r.name = "Untitled " + std::to_string(n);
     }
+    const auto target = fs::path(path_for(r.name));
+    fs::create_directories(target.parent_path());
+    const std::string json = record_to_json(r);
+    // Exclusive staging directory on the same filesystem as system.json.
+    fs::path stage;
+    for (size_t n = 0; ; ++n) {
+        stage = target.parent_path() / (".saving-" + std::to_string(n));
+        if (fs::create_directory(stage)) break;
+    }
+    const auto tmp = stage / "system.json";
     std::error_code ec;
-    fs::create_directories(dir_for(r.name), ec); // папка системы
-    std::ofstream f(path_for(r.name), std::ios::binary);
-    if (!f) throw std::runtime_error("cannot write system file for: " + r.name);
-    f << record_to_json(r);
+    try {
+        std::ofstream f(tmp, std::ios::binary);
+        f << json;
+        f.close();
+        if (!f) throw std::runtime_error("cannot write system file for: " + r.name);
+        fs::rename(tmp, target);
+    } catch (...) {
+        fs::remove(tmp, ec);
+        fs::remove(stage, ec);
+        throw;
+    }
+    fs::remove(stage, ec);
     return r.name;
+}
+
+std::string SystemLibrary::save_copy(SystemRecord rec) {
+    const std::string base = rec.name.empty() ? "Untitled" : rec.name;
+    for (size_t n = 1; ; ++n) {
+        rec.name = n == 1 ? base : base + " " + std::to_string(n);
+        const auto dir = dir_for(rec.name);
+        if (!fs::create_directory(dir)) continue;
+        try {
+            return save(rec);
+        } catch (...) {
+            std::error_code ec;
+            fs::remove(dir, ec); // only if still empty
+            throw;
+        }
+    }
 }
 
 SystemRecord SystemLibrary::load(const std::string& name) const {
@@ -518,21 +518,19 @@ bool SystemLibrary::rename(const std::string& old_name, const std::string& new_n
     try {
         SystemRecord r = load(new_name);
         r.name = new_name;
-        std::ofstream f(path_for(new_name), std::ios::binary);
-        if (f) f << record_to_json(r);
+        save(r);
     }
-    catch (...) {}
+    catch (...) {
+        fs::rename(newdir, olddir, ec);
+        return false;
+    }
     return true;
 }
 
 std::string SystemLibrary::duplicate(const std::string& name) {
     SystemRecord r = load(name);
-    std::string base = r.name + " (copy)";
-    std::string newname = base;
-    int n = 2;
-    while (exists(newname)) { newname = base + " " + std::to_string(n); ++n; }
-    r.name = newname;
-    std::string saved = save(r);
+    r.name += " (copy)";
+    std::string saved = save_copy(std::move(r));
     // копируем папку sessions/ целиком, если есть
     std::error_code ec;
     std::string src = sessions_dir(dir_for(name));

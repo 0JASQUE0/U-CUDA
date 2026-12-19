@@ -591,19 +591,19 @@ SignalMetricsResult ParametricEngine::Impl::run_metrics_cpu_ad(const SignalMetri
 
         // Stop до запуска — прежний отказ, а не пустой частичный результат.
         if (cancel_requested(req.cancel)) { res.cancelled = true; return fail("Cancelled by user"); }
-        volatile int cancelFlag = 0;
+        std::atomic<int> cancelFlag{0};
         std::atomic<int> donePts{ 0 };
         std::atomic<bool> finished{ false };
-        int chainProg = 0;
+        std::atomic<int> chainProg{0};
         std::thread watcher([&]() {
             while (!finished.load(std::memory_order_relaxed)) {
                 if (req.cancel && req.cancel->load(std::memory_order_relaxed)) cancelFlag = 1;
-                const int got = cont ? *(volatile int*)&chainProg : donePts.load(std::memory_order_relaxed);
+                const int got = cont ? chainProg.load(std::memory_order_relaxed) : donePts.load(std::memory_order_relaxed);
                 if (req.progress) req.progress->store((float)got / (float)nPts, std::memory_order_relaxed);
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
         });
-        auto call = [&](int i0, int i1, double* iv, double* om, int* fl, double* st, int* prog) {
+        auto call = [&](int i0, int i1, double* iv, double* om, int* fl, double* st, std::atomic<int>* prog) {
             return mod.metrics()(cont ? 1 : 0, i0, i1, nPts, lo, hi, req.continuation_reverse ? 1 : 0,
                                  req.log_scale ? 1 : 0, ax.par_or_var, mutIdx, values.data(), (int)values.size(),
                                  x0.data(), &ad.params, ad.axis_kind[0], ad.tol_ratio, req.writable_var,
@@ -640,7 +640,7 @@ SignalMetricsResult ParametricEngine::Impl::run_metrics_cpu_ad(const SignalMetri
                     const int c = nextChunk.fetch_add(1, std::memory_order_relaxed);
                     if (c >= nChunks || stop.load(std::memory_order_relaxed)) return;
                     const int i0 = c * kChunk, i1 = (std::min)(nPts, i0 + kChunk), rows = i1 - i0;
-                    int prog = 0;
+                    std::atomic<int> prog{0};
                     // Stop рвёт кусок: строки, до которых он не дошёл, остаются пустыми.
                     std::fill(fl.begin(), fl.end(), REGIME_CANCELLED);
                     std::fill(om.begin(), om.end(), std::numeric_limits<double>::quiet_NaN());

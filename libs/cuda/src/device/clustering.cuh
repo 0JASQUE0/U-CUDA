@@ -568,14 +568,14 @@ __global__ void LLEKernelCUDA(
 	//	return;
 	//}
 
-	// Общий seed для всех потоков + номер подпоследовательности = idx.
+	// Общий seed для всех потоков + номер подпоследовательности = глобальный индекс точки.
 	// idx как seed давал коррелирующие потоки у соседних точек сетки —
 	// curand гарантирует независимость подпоследовательностей при общем seed,
 	// а не при разных seed'ах (см. NVIDIA curand guide, "Choosing Seed values").
 	const unsigned long long ppSeed = 1234567891ULL;
 	curandState_t state;
 
-	curand_init(ppSeed, (unsigned long long)idx, 0, &state);
+	curand_init(ppSeed, (unsigned long long)amountOfCalculatedPoints + idx, 0, &state);
 
 	for (int i = 0; i < amountOfInitialConditions; ++i)
 	{
@@ -650,21 +650,17 @@ __global__ void LLEKernelCUDA(
 
 		tempData = sqrt(tempData);
 
-		if (tempData <= (numb)1e-14) {
-			//resultArray[idx] = -99999999;
-			//return;
-			tempData = (numb)1e-14;
+		// Only a clone that has merged with the orbit (d = 0) or overflowed is lost. A small d is
+		// a strong but valid contraction: lambda*NT = ln d may be far below ln 1e-14.
+		if (!(tempData > (numb)1e-300) || isinf(tempData)) {
+			resultArray[idx] = nan("");
+			ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
+			return;
 		}
-
 		if (i >= warmBlocks) result += log(tempData);
-
-		//if (tempData != 0)
-		//	tempData = (1 / tempData);
-		//else
-		//	tempData = eps;
 		tempData = (1 / tempData);
 		for (int j = 0; j < amountOfInitialConditions; ++j) {
-			y[j] = (numb)(x[j] - ((x[j] - y[j]  + (numb)1e-14) * tempData));
+			y[j] = (numb)(x[j] - ((x[j] - y[j]) * tempData));
 		}
 #ifdef UCUDA_LYAP_NX
 		ucudaDaeProject(y, x, UCUDA_TA((numb)ucudaStep * h_local) localValues, amountOfInitialConditions);
@@ -776,11 +772,11 @@ __global__ void LLEKernelICCUDA(
 	{
 		bool flag = loopCalculateDiscreteModel_int(x, localValues, h, blockIters,
 			amountOfInitialConditions, 1, 0, maxValue, nullptr, idx * sizeOfBlock);
-		if (!flag) { resultArray[idx] = 0; result;/* goto Error;*/ }
+		if (!flag) { resultArray[idx] = nan(""); return; }
 
 		flag = loopCalculateDiscreteModel_int(y, localValues, h, blockIters,
 			amountOfInitialConditions, 1, 0, maxValue, nullptr, idx * sizeOfBlock);
-		if (!flag) { resultArray[idx] = 0; result;/* goto Error; */ }
+		if (!flag) { resultArray[idx] = nan(""); return; }
 
 		numb tempData = 0;
 		numb tempData2 = 0;
@@ -797,10 +793,12 @@ __global__ void LLEKernelICCUDA(
 		//	tempData += (x[l] - y[l]) * (x[l] - y[l]);
 		//tempData = sqrt(tempData) / eps;
 
+		if (!(tempData > (numb)1e-300) || isinf(tempData)) {
+			resultArray[idx] = nan("");
+			return;
+		}
 		result += log(tempData);
-
-		if (tempData != 0)
-			tempData = (1 / tempData);
+		tempData = (1 / tempData);
 
 		for (int j = 0; j < amountOfInitialConditions; ++j) {
 			y[j] = (numb)(x[j] - ((x[j] - y[j]) * tempData));
@@ -1197,17 +1195,12 @@ __global__ void LSKernelCUDA(
 	calculateDiscreteModel(x, UCUDA_TA((numb)0) localValues, (numb)0);   // ДАУ: z0 на связь при параметрах точки
 #endif
 
-	// Общий seed для всех потоков + номер подпоследовательности = idx (см.
+	// Общий seed для всех потоков + номер подпоследовательности = глобальный индекс точки (см.
 	// LLEKernelCUDA выше — тот же аргумент против idx-как-seed).
 	const unsigned long long ppSeed = 1234567891ULL;
 	curandState_t state;
 
-#ifdef UCUDA_LYAPCLASS
-    // Additional QR batches must not restart the LS sequence at zero.
-    curand_init(ppSeed, (unsigned long long)amountOfCalculatedPoints + idx, 0, &state);
-#else
-    curand_init(ppSeed, (unsigned long long)idx, 0, &state);
-#endif
+	curand_init(ppSeed, (unsigned long long)amountOfCalculatedPoints + idx, 0, &state);
 
 	for (int j = 0; j < UCUDA_LYAP_K(amountOfInitialConditions); ++j)
 	{
@@ -1282,6 +1275,9 @@ __global__ void LSKernelCUDA(
 		if (flag == 0 || flag == REGIME_CANCELLED) {
 			for (int m = 0; m < amountOfInitialConditions; ++m) resultArray[idx * amountOfInitialConditions + m] = ucudaNoDataValue(flag);
 			ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
+#ifdef UCUDA_LYAPCLASS
+			lc.flush();
+#endif
 			return;
 		}
 		for (int j = 0; j < UCUDA_LYAP_K(amountOfInitialConditions); ++j)
@@ -1292,6 +1288,9 @@ __global__ void LSKernelCUDA(
 			if (flag == 0 || flag == REGIME_CANCELLED) {
 				for (int m = 0; m < amountOfInitialConditions; ++m) resultArray[idx * amountOfInitialConditions + m] = ucudaNoDataValue(flag);
 				ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
+#ifdef UCUDA_LYAPCLASS
+				lc.flush();
+#endif
 				return;
 			}
 		}
@@ -1312,14 +1311,35 @@ __global__ void LSKernelCUDA(
 		if (AMOUNTOFX <= 8 && amountOfInitialConditions == AMOUNTOFX) ucudaGramSchmidtN(y, z, denominators);
 		else gramSchmidtProcess(y, z, amountOfInitialConditions, denominators);
 #endif
+		for (int k = 0; k < UCUDA_LYAP_K(amountOfInitialConditions); ++k) {
+			if (!(denominators[k] > 0) || isinf(denominators[k])) {
+				for (int m = 0; m < amountOfInitialConditions; ++m)
+					resultArray[idx * amountOfInitialConditions + m] = nan("");
+				ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
+#ifdef UCUDA_LYAPCLASS
+				lc.flush();
+#endif
+				return;
+			}
+		}
 #ifdef UCUDA_LYAPCLASS
         if (i >= warmBlocks && i-warmBlocks < sizeOfBlock-lcBurn)
             lc.sample_speed(i-warmBlocks, x, UCUDA_TA((numb)ucudaStep*h_local)
                             localValues, h_local, lcMap != 0);
-        if (i >= warmBlocks && !lc.push(i-warmBlocks, sizeOfBlock, x, y, z, denominators, eps, NT, cancelFlag)) {
-            for (int j=0; j<AMOUNTOFX; ++j) resultArray[idx*AMOUNTOFX+j] = nan("");
-            ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
-            return;
+        // One log per exponent serves both the window and the LS sum below.
+        numb logd[AMOUNTOFX];
+        for (int k = 0; k < AMOUNTOFX; ++k) logd[k] = log(denominators[k] / eps);
+        // A CLV breakdown only drops the classification: the spectrum below is unaffected.
+        if (i >= warmBlocks && lc.stats[lyapclass::failed] == 0
+            && !lc.push(i-warmBlocks, sizeOfBlock, x, y, z, denominators, logd, eps,
+                        (numb)amountOfNTPoints * h_local, cancelFlag)) {
+            if (cancelFlag && *cancelFlag) {
+                for (int j=0; j<AMOUNTOFX; ++j) resultArray[idx*AMOUNTOFX+j] = ucudaNoDataValue(REGIME_CANCELLED);
+                ucudaProgressTopUp(progressCounter, progressStride, totalSteps, ticks);
+                lc.flush();
+                return;
+            }
+            lc.stats[lyapclass::failed] = 1;
         }
 #endif
 
@@ -1327,7 +1347,11 @@ __global__ void LSKernelCUDA(
 
 		for (int k = 0; k < UCUDA_LYAP_K(amountOfInitialConditions); ++k)
 		{
+#ifdef UCUDA_LYAPCLASS
+			if (i >= warmBlocks) result[k] += logd[k];
+#else
 			if (i >= warmBlocks) result[k] += log(denominators[k] / eps);
+#endif
 
 			for (int j = 0; j < amountOfInitialConditions; ++j) {
 				y[k * amountOfInitialConditions + j] = (numb)(x[j] + z[k * amountOfInitialConditions + j] * eps);
@@ -1341,6 +1365,9 @@ __global__ void LSKernelCUDA(
 	const numb tIntegrated = (numb)sizeOfBlock * (numb)amountOfNTPoints * h_local;
 	for (int i = 0; i < UCUDA_LYAP_K(amountOfInitialConditions); ++i)
 		resultArray[idx * amountOfInitialConditions + i] = result[i] / tIntegrated;
+#ifdef UCUDA_LYAPCLASS
+	lc.flush();
+#endif
 #ifdef UCUDA_LYAP_NX
 	for (int i = UCUDA_LYAP_NX; i < amountOfInitialConditions; ++i)   // хост обрезает спектр до x
 		resultArray[idx * amountOfInitialConditions + i] = nan("");
@@ -1466,13 +1493,21 @@ __global__ void LSKernelICCUDA(
 	{
 		bool flag = loopCalculateDiscreteModel_int(x, localValues, h, blockIters,
 			amountOfInitialConditions, 1, 0, maxValue, nullptr, idx * sizeOfBlock);
-		if (!flag) { for (int m = 0; m < amountOfInitialConditions; ++m) resultArray[idx * amountOfInitialConditions + m] = 0;/* goto Error;*/ }
+		if (!flag) {
+			for (int m = 0; m < amountOfInitialConditions; ++m)
+				resultArray[idx * amountOfInitialConditions + m] = nan("");
+			return;
+		}
 
 		for (int j = 0; j < amountOfInitialConditions; ++j)
 		{
 			flag = loopCalculateDiscreteModel_int(y + j * amountOfInitialConditions, localValues, h, blockIters,
 				amountOfInitialConditions, 1, 0, maxValue, nullptr, idx * sizeOfBlock);
-			if (!flag) { for (int m = 0; m < amountOfInitialConditions; ++m) resultArray[idx * amountOfInitialConditions + m] = 0;/* goto Error; */ }
+			if (!flag) {
+				for (int m = 0; m < amountOfInitialConditions; ++m)
+					resultArray[idx * amountOfInitialConditions + m] = nan("");
+				return;
+			}
 		}
 
 		//I'M STOPPED HERE!!!!!!!!!!!!
@@ -1490,6 +1525,11 @@ __global__ void LSKernelICCUDA(
 
 		for (int k = 0; k < amountOfInitialConditions; ++k)
 		{
+			if (!(denominators[k] > 0) || isinf(denominators[k])) {
+				for (int m = 0; m < amountOfInitialConditions; ++m)
+					resultArray[idx * amountOfInitialConditions + m] = nan("");
+				return;
+			}
 			result[k] += log(denominators[k] / eps);
 
 			for (int j = 0; j < amountOfInitialConditions; ++j) {

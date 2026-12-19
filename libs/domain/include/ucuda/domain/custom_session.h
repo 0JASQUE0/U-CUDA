@@ -251,6 +251,9 @@ struct CustomState {
         std::string pending;
         bool committed_ok = false;
         bool pending_armed = false;
+        // A queued item of this level failed to start: its sub-session keeps the
+        // previous run's success flag, which must not commit the new signature.
+        bool launch_failed = false;
     };
     LevelSig sig_l2d, sig_l1d, sig_l3;
 

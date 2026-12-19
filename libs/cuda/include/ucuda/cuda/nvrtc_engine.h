@@ -119,6 +119,12 @@ public:
     // Возвращает false при ошибке компиляции (error() содержит лог NVRTC).
     bool compile(const std::string& krs_body, int amountOfX);
 
+    // Use this entry point when another thread can prewarm the same engine.
+    bool compile_and_run_phase(const std::string& body, int nx,
+        const std::vector<double>& ic, int count, const std::vector<double>& values,
+        double h, int total, int skip, std::vector<std::vector<std::vector<double>>>& out,
+        long long step0, std::string* err);
+
     // Считает N траекторий на GPU параллельно (поток на траекторию).
     //   ic_flat — начальные условия всех НУ, плоско: ic_flat[tid*amountOfX + k]
     //   N       — число траекторий
@@ -146,8 +152,8 @@ public:
     // Замер адаптивного шага до T (см. AdaptiveEndpointRequest). Модуль — свой, в том же кэше.
     bool run_adaptive_endpoint(const AdaptiveEndpointRequest& rq, AdaptiveEndpointResult& out);
 
-    const std::string& error() const { return error_; }
-    bool ready() const { return compiled_; }
+    std::string error() const { std::lock_guard<std::recursive_mutex> lock(mutex_); return error_; }
+    bool ready() const { std::lock_guard<std::recursive_mutex> lock(mutex_); return compiled_; }
 
 private:
     // Сколько последних уникальных (КРС+amountOfX) держим скомпилированными
@@ -161,7 +167,7 @@ private:
         void* kernel = nullptr;  // CUfunction
     };
 
-    std::recursive_mutex mutex_;  // защищает все поля ниже
+    mutable std::recursive_mutex mutex_;  // защищает все поля ниже
 
     std::string error_;
     bool inited_ = false;

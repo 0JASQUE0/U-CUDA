@@ -239,6 +239,7 @@ void apply_shared_to_lle1d(const CustomTabSharedConfig& s, const LLECurveConfig&
     // LLE-специфика — из слота 2D: срез разрезает ту же карту, считать его с
     // другими eps/NT бессмысленно (см. объявление в custom_session.h).
     c.eps_text = c2d.eps_text;
+    c.vtr_text = c2d.vtr_text;
     c.nt_text  = c2d.nt_text;
 }
 
@@ -280,6 +281,7 @@ void apply_shared_to_ls1d(const CustomTabSharedConfig& s, const LSCurveConfig& c
     c.n_pts_text      = sweep.n_pts_text;
     // LS-специфика — из слота 2D, как и в apply_shared_to_lle1d.
     c.eps_text = c2d.eps_text;
+    c.vtr_text = c2d.vtr_text;
     c.nt_text  = c2d.nt_text;
 }
 
@@ -472,9 +474,17 @@ void CustomSession::request_cancel_all() {
     bif_session.request_cancel();
     lle_session.request_cancel();
     ls_session.request_cancel();
-    // PhaseAnalysisSession has no cancel_token in the current codebase — poll
-    // will still finish when the worker returns; nothing else to do here.
+    phase_session.request_cancel();
     basins_session.request_cancel();
+    invalidate_signatures();
+    // A slider moved just before Stop would otherwise re-queue the slices
+    // once the cancelled runs finish.
+    shared.last_fix_x_change_time = 0.0;
+    shared.last_fix_y_change_time = 0.0;
+}
+
+void CustomSession::invalidate_signatures() {
+    for (LevelSig* sig : {&sig_l2d, &sig_l1d, &sig_l3}) *sig = LevelSig{};
 }
 
 bool CustomSession::poll_all() {
@@ -581,10 +591,12 @@ std::string build_l2d_signature(const CustomTabSharedConfig& s, const CustomSess
     }
     if (!cs.lle_session.curves.empty()) {
         sig_append_str(o, "leps", cs.lle_session.curves[0].eps_text);
+        sig_append_str(o, "lvtr", cs.lle_session.curves[0].vtr_text);
         sig_append_str(o, "lnt",  cs.lle_session.curves[0].nt_text);
     }
     if (!cs.ls_session.curves.empty()) {
         sig_append_str(o, "seps", cs.ls_session.curves[0].eps_text);
+        sig_append_str(o, "svtr", cs.ls_session.curves[0].vtr_text);
         sig_append_str(o, "snt",  cs.ls_session.curves[0].nt_text);
     }
     return o;
@@ -641,10 +653,12 @@ std::string l1d_signature_base(const CustomTabSharedConfig& s, const CustomSessi
     // бы один его срез: на данные остальных эти поля не влияют.
     if ((s.lle1d_x_enabled || s.lle1d_y_enabled) && !cs.lle_session.curves.empty()) {
         sig_append_str(o, "leps", cs.lle_session.curves[0].eps_text);
+        sig_append_str(o, "lvtr", cs.lle_session.curves[0].vtr_text);
         sig_append_str(o, "lnt",  cs.lle_session.curves[0].nt_text);
     }
     if ((s.ls1d_x_enabled || s.ls1d_y_enabled) && !cs.ls_session.curves.empty()) {
         sig_append_str(o, "seps", cs.ls_session.curves[0].eps_text);
+        sig_append_str(o, "svtr", cs.ls_session.curves[0].vtr_text);
         sig_append_str(o, "snt",  cs.ls_session.curves[0].nt_text);
     }
     return o;
@@ -694,24 +708,29 @@ void CustomSession::commit_pending_signatures() {
     // Read each level's success from its sub-sessions' last_run flags.
     // Sticky flags — reflect the most recent completed run on that slot,
     // exactly what we want to attribute to the pending commit.
-    bool l2d_ok = false;
-    if (shared.bif2d_enabled && !bif_session.diagrams.empty()
-        && bif_session.diagrams[0].last_run_2d_ok) l2d_ok = true;
-    if (shared.lle2d_enabled && !lle_session.curves.empty()
-        && lle_session.curves[0].last_run_2d_ok)   l2d_ok = true;
-    if (shared.ls2d_enabled  && !ls_session.curves.empty()
-        && ls_session.curves[0].last_run_2d_ok)    l2d_ok = true;
-
-    bool l1d_ok = false;
-    auto slot_ok = [](auto& coll, size_t i) {
-        return coll.size() > i && coll[i].last_run_ok;
+    // A level is current only if EVERY enabled sub-session of it succeeded.
+    auto level_ok = [](std::initializer_list<std::pair<bool, bool>> parts) {
+        bool any = false;
+        for (auto [enabled, ok] : parts) {
+            if (!enabled) continue;
+            if (!ok) return false;
+            any = true;
+        }
+        return any;
     };
-    if (shared.bif1d_x_enabled && slot_ok(bif_session.diagrams, 1)) l1d_ok = true;
-    if (shared.bif1d_y_enabled && slot_ok(bif_session.diagrams, 2)) l1d_ok = true;
-    if (shared.lle1d_x_enabled && slot_ok(lle_session.curves,   1)) l1d_ok = true;
-    if (shared.lle1d_y_enabled && slot_ok(lle_session.curves,   2)) l1d_ok = true;
-    if (shared.ls1d_x_enabled  && slot_ok(ls_session.curves,    1)) l1d_ok = true;
-    if (shared.ls1d_y_enabled  && slot_ok(ls_session.curves,    2)) l1d_ok = true;
+    auto slot_ok = [](auto& coll, size_t i) { return coll.size() > i && coll[i].last_run_ok; };
+    auto slot_2d_ok = [](auto& coll) { return !coll.empty() && coll[0].last_run_2d_ok; };
+    const bool l2d_ok = level_ok({
+        {shared.bif2d_enabled, slot_2d_ok(bif_session.diagrams)},
+        {shared.lle2d_enabled, slot_2d_ok(lle_session.curves)},
+        {shared.ls2d_enabled,  slot_2d_ok(ls_session.curves)}});
+    const bool l1d_ok = level_ok({
+        {shared.bif1d_x_enabled, slot_ok(bif_session.diagrams, 1)},
+        {shared.bif1d_y_enabled, slot_ok(bif_session.diagrams, 2)},
+        {shared.lle1d_x_enabled, slot_ok(lle_session.curves,   1)},
+        {shared.lle1d_y_enabled, slot_ok(lle_session.curves,   2)},
+        {shared.ls1d_x_enabled,  slot_ok(ls_session.curves,    1)},
+        {shared.ls1d_y_enabled,  slot_ok(ls_session.curves,    2)}});
 
     bool l3_ok = false;
     if (shared.level3_kind == 0) l3_ok = phase_session.result.ok;
@@ -720,8 +739,9 @@ void CustomSession::commit_pending_signatures() {
     auto commit = [](LevelSig& sig, bool ok) {
         if (!sig.pending_armed) return;
         sig.committed     = sig.pending;
-        sig.committed_ok  = ok;
+        sig.committed_ok  = ok && !sig.launch_failed;
         sig.pending_armed = false;
+        sig.launch_failed = false;
         sig.pending.clear();
     };
     commit(sig_l2d, l2d_ok);

@@ -40,7 +40,25 @@
 
 
 namespace ucuda::cuda_detail {
+// Fixed-step continuation carries an integer step index. Multiplying it
+// by a new h would change the physical time of all preceding steps.
+template<class Request>
+bool invalid_time_sweep(const Request& req) {
+    return req.continuation && req.sweep_over_h && req.param_lo != req.param_hi
+        && req.n_pts > 1 && step_body_uses_time(req.krs_body);
+}
+constexpr const char* kTimeSweepError =
+    "Continuation over h cannot preserve explicit time t. Use independent points or a constant step.";
 inline unsigned long env_value(const char* name, char* buf, size_t cap) { const char* v=std::getenv(name); if(!v)return 0; const size_t n=std::strlen(v); if(n>=cap)return (unsigned long)(n+1); std::memcpy(buf,v,n+1); return (unsigned long)n; }
+// Allow reproducibility checks with a smaller launch on the same GPU.
+inline size_t lyap_batch_limit(size_t available) {
+    char value[24];
+    const auto len = env_value("UCUDA_LYAP_BATCH_LIMIT", value, sizeof value);
+    if (!len || len >= sizeof value || value[0] == '-') return available;
+    char* end = nullptr;
+    const auto cap = std::strtoull(value, &end, 10);
+    return *end == 0 && cap && cap < available ? (size_t)cap : available;
+}
 int launch_block_size(size_t sharedPerThread) ;
 void add_profiling_nvrtc_opts(std::vector<const char*>& opts, std::string& storage) ;
 bool nvrtc_prune_kernels() ;
@@ -143,6 +161,14 @@ void fill_bif1d_snapshot(data_export::Bif1DSnapshot& sn, const Bifurcation1DRequ
                                 bool continuation, bool on_cpu) ;
 Bifurcation1DResult run_bif1d_continuation_cpu(const Bifurcation1DRequest& req) ;
 Bifurcation1DResult run_bif1d_cpu(const Bifurcation1DRequest& req) ;
+// Both classic paths cap the row at the allocation for the smallest h of the sweep.
+// The transient's final fixed-point probe advances by pre_scaller steps.
+inline int bif1d_record_capacity(const Bifurcation1DRequest& req) {
+    // A sweep over h needs the room of its smallest step, whichever end of the range it is.
+    const double h = req.sweep_over_h ? (double)(numb)std::min(req.param_lo, req.param_hi) : req.h;
+    const double count = std::ceil(req.t_max / h / req.pre_scaller);
+    return count > 0 && count <= (std::numeric_limits<int>::max)() ? (int)count : 0;
+}
 std::string exe_dir() ;
 std::string read_text_file(const std::string& path, std::string& err) ;
 std::string replace_all(std::string s, const std::string& from, const std::string& to) ;

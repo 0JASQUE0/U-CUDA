@@ -7,10 +7,17 @@ namespace lyapclass {
 #endif
 LC_FN int tri(int j) { return j*(j+1)/2; }
 
+// Scaled by the largest component: squares of 1e-170 or 1e+170 must not under- or overflow.
 LC_FN bool normalize(numb* a, int n) {
+    numb m = 0;
+    for (int i=0; i<n; ++i) {
+        const numb v = fabs(a[i]);
+        if (!(v<=1e308)) return false;   // inf or NaN
+        if (v>m) m = v;
+    }
+    if (!(m>0)) return false;
     numb d = 0;
-    for (int i=0; i<n; ++i) d += a[i]*a[i];
-    if (!(d>0 && d<1e308)) return false;
+    for (int i=0; i<n; ++i) { a[i] /= m; d += a[i]*a[i]; }
     d = sqrt(d);
     for (int i=0; i<n; ++i) a[i] /= d;
     return true;
@@ -52,7 +59,11 @@ template<int N> LC_FN bool angles(const numb* c, numb* theta) {
                 for (int i=0; i<N; ++i) d += v[i]*b[j*N+i];
                 for (int i=0; i<N; ++i) v[i] -= d*b[j*N+i];
             }
-        if (!normalize(v,N)) return false;
+        // The unit CLV lies (numerically) in the span of the later ones: the tail basis is
+        // rank-deficient and the angle is unknown. Do not report it as zero.
+        numb rest = 0;
+        for (int i=0; i<N; ++i) rest = fmax(rest,fabs(v[i]));
+        if (!(rest>1e-12) || !normalize(v,N)) return false;
         // Smaller Gram matrix of the top p rows of the tail basis.
         const int m = p<N-p ? p : N-p;
         numb g[N*N];

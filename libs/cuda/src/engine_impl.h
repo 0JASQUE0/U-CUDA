@@ -1,8 +1,17 @@
 ﻿#pragma once
 #include "engine_helpers.h"
+#include <chrono>
+#include <thread>
+#include <type_traits>
 using namespace ucuda::cuda_detail;
 // Ключ кэша модуля по телу КРС и размерности (engine_runtime.cpp).
 std::string hash_key(const std::string& krs_body, int amountOfX);
+
+// Takes this run's turn on the engine (see EngineModuleCache::run_mu); Stop while waiting
+// returns "cancelled, nothing computed".
+#define UCUDA_RUN_TURN(Result, req) \
+    auto ucuda_turn = impl_->exclusive_run(req); \
+    if (!ucuda_turn.owns_lock()) { Result ucuda_stopped; ucuda_stopped.cancelled = true; return ucuda_stopped; }
 
 // ParametricEngine::Impl собран из слоёв (имена членов те же, порядок создания тот же):
 // EngineContext <- EngineSources <- EngineModuleCache <- EngineModuleBuilder <- Impl.
@@ -10,6 +19,7 @@ std::string hash_key(const std::string& krs_body, int amountOfX);
 
 // CUDA-контекст устройства, сигналы расчёта (отмена, прогресс) и ожидание потока.
 struct EngineContext {
+    std::mutex init_mutex;
     bool       inited   = false;
 
     CUcontext  context  = nullptr;
@@ -34,6 +44,11 @@ struct EngineContext {
     // своего неблокирующего потока: она идёт параллельно с ядром (проверено на WDDM — значения
     // приходят каждые ~60 мс, пока ядро работает), в отличие от синхронного cudaMemcpy.
     struct RunSignals {
+        RunSignals() = default;
+        RunSignals(const RunSignals&) = delete;
+        RunSignals& operator=(const RunSignals&) = delete;
+        ~RunSignals() { release(); }
+
         int* host = nullptr;          // mapped-страница: [0] — отмена
         int* dev  = nullptr;          // её device-проекция для ядра
         int* devTicks  = nullptr;     // счётчик тиков в памяти устройства (его прибавляют ядра)
@@ -445,6 +460,28 @@ struct EngineModuleCache : EngineSources {
     // Guards the pools and the active slots: background prewarming will make compile_* concurrent.
     std::recursive_mutex cache_mu;
 
+    // Full runs read the active slots below WITHOUT cache_mu. Two concurrent runs (Parametric and
+    // Tree, say) could launch a kernel the other one has just activated; plain LS and LyapClass
+    // also differ in the GPU memory their kernels write. So full runs take turns; a prewarm
+    // (pool only) does not. A run waiting for its turn still honours Stop.
+    std::recursive_mutex run_mu;
+    template <class T, class = void> struct has_cancel_token : std::false_type {};
+    template <class T> struct has_cancel_token<T,
+        std::void_t<decltype(std::declval<const T&>().cancel->load())>> : std::true_type {};
+    template <class Req>
+    std::unique_lock<std::recursive_mutex> exclusive_run(const Req& req) {
+        std::unique_lock<std::recursive_mutex> turn(run_mu, std::defer_lock);
+        while (!turn.try_lock()) {
+            if constexpr (has_cancel_token<Req>::value)
+                if (req.cancel && req.cancel->load(std::memory_order_relaxed)) return turn;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        // Stop may arrive while sleeping, just before the turn comes: do not start then.
+        if constexpr (has_cancel_token<Req>::value)
+            if (req.cancel && req.cancel->load(std::memory_order_relaxed)) turn.unlock();
+        return turn;
+    }
+
 
     ModuleLru<CachedModule>            pool_bif1d     { kModuleCacheCapacity };
 
@@ -770,14 +807,14 @@ struct ParametricEngine::Impl : EngineModuleBuilder {
             // Stop до запуска — прежний отказ, а не пустой частичный результат.
             if (cancel_requested(req.cancel)) { cancelled = true; err = "Cancelled by user"; return false; }
             // Второй поток переносит отмену во флаг DLL и число готовых точек в прогресс.
-            volatile int cancelFlag = 0;
-            int progressCount = 0;                  // цепочка: счётчик DLL (точки)
+            std::atomic<int> cancelFlag{0};
+            std::atomic<int> progressCount{0};                  // цепочка: счётчик DLL (точки)
             std::atomic<int> donePts{ 0 };          // классика: точки готовых кусков
             std::atomic<bool> done{ false };
             std::thread watcher([&]() {
                 while (!done.load(std::memory_order_relaxed)) {
                     if (req.cancel && req.cancel->load(std::memory_order_relaxed)) cancelFlag = 1;
-                    const int got = continuation ? *(volatile int*)&progressCount
+                    const int got = continuation ? progressCount.load(std::memory_order_relaxed)
                                                  : donePts.load(std::memory_order_relaxed);
                     if (req.progress)
                         req.progress->store((float)got / (float)(nPts > 0 ? nPts : 1), std::memory_order_relaxed);
@@ -806,7 +843,7 @@ struct ParametricEngine::Impl : EngineModuleBuilder {
                         const int c = nextChunk.fetch_add(1, std::memory_order_relaxed);
                         if (c >= nChunks || cancelFlag) return;
                         const int i0 = c * kChunk, i1 = (std::min)(nPts, i0 + kChunk);
-                        int prog = 0;
+                        std::atomic<int> prog{0};
                         mod.lyap_range()(ls ? 1 : 0, i0, i1, nPts, req.param_lo, req.param_hi, req.log_scale ? 1 : 0,
                                          ad_axis ? 0 : req.param_index, req.base_values.data(),
                                          (int)req.base_values.size(), req.initial_conditions.data(), &ad.params,

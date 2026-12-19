@@ -49,19 +49,31 @@ inline bool session_from_json_tree(const std::string& json, TreeSession& s) {
     AnalysisTree t;
     std::map<int, std::string> leaf_json;
     if (!tree_state_from_json(json, t, leaf_json)) return false;
-    s.tree = std::move(t);
-    s.leaves.clear();
-    s.ensure_leaf_runtimes();
-    for (auto& [id, rt] : s.leaves) {
+    TreeSession tmp;
+    tmp.tree = std::move(t);
+    tmp.record = s.record;
+    tmp.vars = s.vars;
+    tmp.params = s.params;
+    tmp.sys = s.sys;
+    tmp.custom_schemes = s.custom_schemes;
+    tmp.wrapper_schemes = s.wrapper_schemes;
+    tmp.enabled_builtin_schemes = s.enabled_builtin_schemes;
+    tmp.loaded_system_name = s.loaded_system_name;
+    tmp.ensure_leaf_runtimes();
+    for (auto& [id, rt] : tmp.leaves) {
         auto it = leaf_json.find(id);
         if (it == leaf_json.end()) continue;
-        if      (rt.bif)    session_from_json_parametric(it->second, *rt.bif);
-        else if (rt.lle)    session_from_json_lle(it->second, *rt.lle);
-        else if (rt.ls)     session_from_json_ls(it->second, *rt.ls);
-        else if (rt.phase)  session_from_json(it->second, *rt.phase);
-        else if (rt.basins) session_from_json_basins(it->second, *rt.basins);
+        bool ok = false;
+        if      (rt.bif)    ok = session_from_json_parametric(it->second, *rt.bif);
+        else if (rt.lle)    ok = session_from_json_lle(it->second, *rt.lle);
+        else if (rt.ls)     ok = session_from_json_ls(it->second, *rt.ls);
+        else if (rt.phase)  ok = session_from_json(it->second, *rt.phase);
+        else if (rt.basins) ok = session_from_json_basins(it->second, *rt.basins);
+        if (!ok) return false;
     }
-    s.propagate_identity();
+    tmp.propagate_identity();
+    s.tree = std::move(tmp.tree);
+    s.leaves = std::move(tmp.leaves);
     return true;
 }
 

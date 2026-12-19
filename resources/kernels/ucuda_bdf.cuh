@@ -714,7 +714,7 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
                                      UcudaLyapClones<NC>& cl, const bool carried, const numb tTr, const numb NT,
                                      const int nBlocks, const int nWarm, const numb eps, const int renorm,
                                      const numb maxValue, const int seq, numb* res,
-                                     const volatile int* cancelFlag) {
+                                     const UcudaAdCancel* cancelFlag) {
     (void)renorm;
     constexpr int n = AMOUNTOFX;
     numb z[NC * n], acc[NC], accWarm[NC];
@@ -748,11 +748,12 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
             for (int i = 0; i < n; ++i) yc[i] = UCUDA_BDF_V(cl.ws, n, 2)[i];
             if (ucuda_lyap_out(yc, maxValue)) return 0;
         }
-        ucuda_lyap_renorm<NC>(S.X, eps, cl.y, z, kb > nW ? acc : accWarm);
+        if (!ucuda_lyap_renorm<NC>(S.X, eps, cl.y, z, kb > nW ? acc : accWarm)) return 0;
         if (kb == nW) tAcc0 = S.t;
         if (UCUDA_AD_CANCELLED(cancelFlag)) return -1;
     }
     const numb tIntegrated = S.t - tAcc0;
+    if (!(tIntegrated > 0) || !(tIntegrated - tIntegrated == 0)) return 0;
     for (int c = 0; c < NC; ++c) res[c] = acc[c] / tIntegrated;
     return 1;
 }

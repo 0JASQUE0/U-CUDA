@@ -105,9 +105,9 @@ void emit(const PN& n, const NameMap& nm, std::ostream& o) {
             }
             else emit_child(n->a, nm, o, prec(Node::Neg));
             break;
-        case Node::Add:emit_child(n->a, nm, o, 1); o << " + "; emit_child(n->b, nm, o, 1); break;
+        case Node::Add:emit_child(n->a, nm, o, 1); o << " + "; emit_child(n->b, nm, o, 2); break;
         case Node::Sub:emit_child(n->a, nm, o, 1); o << " - "; emit_child(n->b, nm, o, 2); break;
-        case Node::Mul:emit_child(n->a, nm, o, 2); o << " * "; emit_child(n->b, nm, o, 2); break;
+        case Node::Mul:emit_child(n->a, nm, o, 2); o << " * "; emit_child(n->b, nm, o, 3); break;
         case Node::Div:
             emit_child(n->a, nm, o, 2);
             if (div_by_reciprocal(n)) { o << " * ((numb)1 / "; emit_child(n->b, nm, o, 3); o << ")"; }
@@ -116,7 +116,7 @@ void emit(const PN& n, const NameMap& nm, std::ostream& o) {
         case Node::Pow: {
             if (n->b->kind == Node::Num) {
                 double e = n->b->num; int ie = (int)e;
-                if (e == (double)ie && ie >= 2 && ie <= 4) { o << "("; for (int k = 0; k < ie; ++k) { if (k)o << " * "; emit_child(n->a, nm, o, 2); }o << ")"; break; }
+                if (e == (double)ie && ie >= 2 && ie <= 4) { o << "("; for (int k = 0; k < ie; ++k) { if (k)o << " * "; emit_child(n->a, nm, o, 3); }o << ")"; break; }
             }
             o << "pow("; emit(n->a, nm, o); o << ", "; emit(n->b, nm, o); o << ")"; break;
         }

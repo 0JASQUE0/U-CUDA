@@ -267,7 +267,7 @@ bool run_adaptive_phase(const PhaseRunInputs& in, int dim, int N,
             return false;
         }
         // Отмена: DLL смотрит volatile-флаг, его ставит этот наблюдатель по токену сессии.
-        volatile int cflag = 0;
+        std::atomic<int> cflag{0};
         std::atomic<bool> done{ false };
         std::thread watcher([&]() {
             while (!done.load(std::memory_order_relaxed)) {

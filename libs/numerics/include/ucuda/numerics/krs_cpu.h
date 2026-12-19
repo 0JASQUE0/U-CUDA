@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <atomic>
 #include <string>
 #include <vector>
 #include "ucuda/domain/configCUDA.h"      // typedef numb — CPU считает в той же точности, что GPU
@@ -146,15 +147,15 @@ public:
     // y(T) от ic: y[n], stats[8] = nacc, nrej, nforced, nrhs, hmin, hmax, hmean, diverged.
     // cancel (nullptr — нет): смотрится раз в 1024 принятых шага, прерывает счёт.
     using EndpointFn = int (*)(const double* ic, const double* a, const UcudaAdaptParams* P, double T,
-                               double* y, double* stats, const volatile int* cancel);
+                               double* y, double* stats, const std::atomic<int>* cancel);
     // Свип LLE (ls = 0) / LS (ls = 1) цепочкой точек — ucuda_lyap_chain (continuation = 1)
     // или классически (0). result[nPts * NC] (NaN — разлёт), stats[nPts * 4].
     using LyapFn = void (*)(int ls, int continuation, int nPts, double lo, double hi, int reverse,
                             int logScale, int mutParamIdx, const double* baseValues, int amountOfValues,
                             const double* baseX, const UcudaAdaptParams* P, int axisKind, double tolRatio,
                             double tTr, double NT, int nBlocks, int nWarm, double eps, int renorm,
-                            double maxValue, double* result, double* stats, const volatile int* cancel,
-                            int* progress);
+                            double maxValue, double* result, double* stats, const std::atomic<int>* cancel,
+                            std::atomic<int>* progress);
     // БД 1D (то же, что calculateDiscreteModelPeaksAdCUDA / ...AdContCUDA). Классика
     // (continuation = 0) — точки [i0, i1) сетки nPts, строки выходов — с i0 (строка
     // idx - i0); continuation — цепочка всех nPts точек (i0, i1 не читаются). flags — число
@@ -165,14 +166,14 @@ public:
                           int writableVar, double maxValue, double* outPeaks, double* timeOfPeaks, int* flags,
                           unsigned long long peakStride, int peakCapacity, double transientTime, double tRec,
                           double dtOut, int preScaller, unsigned long long iters, int raw, int interp,
-                          double* stats, const volatile int* cancel, int* progress);
+                          double* stats, const std::atomic<int>* cancel, std::atomic<int>* progress);
     // LLE / LS классикой по куску точек [i0, i1) сетки nPts (ucuda_lyap_classic_range): выходы — с i0.
     using LyapRangeFn = void (*)(int ls, int i0, int i1, int nPts, double lo, double hi, int logScale,
                                  int mutParamIdx, const double* baseValues, int amountOfValues,
                                  const double* baseX, const UcudaAdaptParams* P, int axisKind, double tolRatio,
                                  double tTr, double NT, int nBlocks, int nWarm, double eps, int renorm,
-                                 double maxValue, double* result, double* stats, const volatile int* cancel,
-                                 int* progress);
+                                 double maxValue, double* result, double* stats, const std::atomic<int>* cancel,
+                                 std::atomic<int>* progress);
     // Метрики 1D (calculateDiscreteModelMetricsAdCUDA / signalMetricsContinuationAdKernel). Классика —
     // точки [i0, i1), outMetrics[m * (i1 - i0) + row], intervals — строка на точку по peakStride;
     // continuation — вся цепочка, outMetrics[m * nPts + j], intervals — одна строка. raw — узлы шага
@@ -184,15 +185,15 @@ public:
                               unsigned long long peakStride, int peakCapacity, double* outMetrics,
                               int metricMask, int* flags, double transientTime, double tRec, double dtOut,
                               int preScaller, unsigned long long iters, int raw, int peakInterp,
-                              double* stats, const volatile int* cancel,
-                              int* progress);
+                              double* stats, const std::atomic<int>* cancel,
+                              std::atomic<int>* progress);
     // Фазовая траектория Analysis от одной НУ (phase_kernel_ad строка в строку): raw = 0 — сетка total
     // отсчётов через dt от t_skip, 1 — узлы шага (не больше max_pts, times). data[c * n + k], logs —
     // log_cap попыток по 4 числа, stats[9] как у ядра (+ truncated). Возвращает число точек.
     using PhaseFn = int (*)(const double* ic, const double* values, const UcudaAdaptParams* P, double t_skip,
                             double t_rec, double dt, int total, int raw, int max_pts, int log_cap, double* data,
                             double* times, double* logs, int* log_count, double* stats, double* final_h,
-                            const volatile int* cancel);   // cancel — как у EndpointFn
+                            const std::atomic<int>* cancel);   // cancel — как у EndpointFn
     AdaptiveCpuModule() = default;
     ~AdaptiveCpuModule();
     AdaptiveCpuModule(const AdaptiveCpuModule&) = delete;

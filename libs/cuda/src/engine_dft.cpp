@@ -558,8 +558,8 @@ Dft1DResult ParametricEngine::Impl::run_dft1d_classical(const Dft1DRequest& req)
             if (d_AkCOS)             cudaFree(d_AkCOS);
             if (d_BkSIN)             cudaFree(d_BkSIN);
             if (d_window)            cudaFree(d_window);
-        };
             sig.release();
+        };
 
         #define DFT_CHECK(call, where) do { \
             cudaError_t _e = (call); \

@@ -16,6 +16,8 @@ public:
     // Сохранить запись. Имя файла произ水одится от rec.name.
     // Если name пусто — генерируется "Untitled N". Возвращает итоговое имя.
     std::string save(const SystemRecord& rec);
+    // Reserve a fresh directory even when sanitized names collide.
+    std::string save_copy(SystemRecord rec);
 
     // Загрузить по имени. Бросает, если не найдено.
     SystemRecord load(const std::string& name) const;

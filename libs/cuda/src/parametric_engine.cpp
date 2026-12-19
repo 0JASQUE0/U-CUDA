@@ -6,6 +6,12 @@ ParametricEngine::ParametricEngine()  : impl_(std::make_unique<Impl>()) {}
 
 
 Bifurcation1DResult ParametricEngine::run_bifurcation_1d(const Bifurcation1DRequest& req) {
+    UCUDA_RUN_TURN(Bifurcation1DResult, req)
+    if (invalid_time_sweep(req)) {
+        Bifurcation1DResult r;
+        r.error = kTimeSweepError;
+        return r;
+    }
     Bifurcation1DResult res = impl_->run_bif1d(req);
     // Диапазон прогона для X точек в GUI — у всех путей, не только у continuation.
     res.param_lo = req.param_lo;
@@ -15,21 +21,40 @@ Bifurcation1DResult ParametricEngine::run_bifurcation_1d(const Bifurcation1DRequ
 
 
 Dft1DResult ParametricEngine::run_dft_1d(const Dft1DRequest& req) {
+    UCUDA_RUN_TURN(Dft1DResult, req)
+    if (invalid_time_sweep(req)) {
+        Dft1DResult r;
+        r.error = kTimeSweepError;
+        return r;
+    }
     return impl_->run_dft_1d(req);
 }
 
 
 Bifurcation2DResult ParametricEngine::run_bifurcation_2d(const Bifurcation2DRequest& req) {
+    UCUDA_RUN_TURN(Bifurcation2DResult, req)
     return impl_->run_bif2d(req);
 }
 
 
 LLE1DResult ParametricEngine::run_lle_1d(const LLE1DRequest& req) {
+    UCUDA_RUN_TURN(LLE1DResult, req)
+    if (invalid_time_sweep(req)) {
+        LLE1DResult r;
+        r.error = kTimeSweepError;
+        return r;
+    }
     return impl_->run_lle_1d(req);
 }
 
 
 LS1DResult ParametricEngine::run_ls_1d(const LS1DRequest& req) {
+    UCUDA_RUN_TURN(LS1DResult, req)
+    if (invalid_time_sweep(req)) {
+        LS1DResult r;
+        r.error = kTimeSweepError;
+        return r;
+    }
     LS1DResult res = impl_->run_ls_1d(req);
     trim_ls_spectrum(res, lyap_dim(req.krs_body, req.amountOfX));
     return res;
@@ -37,11 +62,13 @@ LS1DResult ParametricEngine::run_ls_1d(const LS1DRequest& req) {
 
 
 LLE2DResult ParametricEngine::run_lle_2d(const LLE2DRequest& req) {
+    UCUDA_RUN_TURN(LLE2DResult, req)
     return impl_->run_lle_2d(req);
 }
 
 
 LS2DResult ParametricEngine::run_ls_2d(const LS2DRequest& req) {
+    UCUDA_RUN_TURN(LS2DResult, req)
     LS2DResult res = impl_->run_ls_2d(req);
     trim_ls_spectrum(res, lyap_dim(req.krs_body, req.amountOfX));
     return res;
@@ -49,31 +76,37 @@ LS2DResult ParametricEngine::run_ls_2d(const LS2DRequest& req) {
 
 
 BasinsResult ParametricEngine::run_basins(const BasinsRequest& req) {
+    UCUDA_RUN_TURN(BasinsResult, req)
     return impl_->run_basins(req);
 }
 
 
 BasinsReclusterResult ParametricEngine::run_basins_recluster(const BasinsReclusterRequest& req) {
+    UCUDA_RUN_TURN(BasinsReclusterResult, req)
     return impl_->run_basins_recluster(req);
 }
 
 
 PerfResult ParametricEngine::run_performance(const PerfRequest& req) {
+    UCUDA_RUN_TURN(PerfResult, req)
     return impl_->run_performance(req);
 }
 
 
 OrderResult ParametricEngine::run_order(const OrderRequest& req) {
+    UCUDA_RUN_TURN(OrderResult, req)
     return impl_->run_order(req);
 }
 
 
 StabilityResult ParametricEngine::run_stability(const StabilityRequest& req) {
+    UCUDA_RUN_TURN(StabilityResult, req)
     return impl_->run_stability(req);
 }
 
 
 FastSyncResult ParametricEngine::run_fastsync(const FastSyncRequest& req) {
+    UCUDA_RUN_TURN(FastSyncResult, req)
     return impl_->run_fastsync(req);
 }
 

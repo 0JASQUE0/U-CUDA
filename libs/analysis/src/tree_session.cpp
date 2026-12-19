@@ -763,9 +763,11 @@ std::string TreeSession::leaf_signature(int leaf_id) const {
     }
     if (rt.lle && !rt.lle->curves.empty()) {
         sa(o, "leps", rt.lle->curves[0].eps_text); sa(o, "lnt", rt.lle->curves[0].nt_text);
+        sa(o, "lvtr", rt.lle->curves[0].vtr_text);
     }
     if (rt.ls && !rt.ls->curves.empty()) {
         sa(o, "seps", rt.ls->curves[0].eps_text); sa(o, "snt", rt.ls->curves[0].nt_text);
+        sa(o, "svtr", rt.ls->curves[0].vtr_text);
         if (rt.ls->curves[0].classify) {
             const auto& lc = rt.ls->curves[0].lc;
             std::ostringstream settings;
@@ -935,9 +937,13 @@ bool TreeSession::poll_all() {
         if (!done) continue;
         any = true;
         if (rt.pending_armed) {
-            const bool cancelled = rt.phase && rt.phase->data_generation == phase_gen;
-            rt.committed     = rt.pending;
-            rt.committed_ok  = rt.last_ok() && !cancelled;
+            const bool applied = rt.phase ? rt.phase->data_generation != phase_gen
+                : rt.bif ? rt.bif->last_run_succeeded
+                : rt.lle ? rt.lle->last_run_succeeded
+                : rt.ls ? rt.ls->last_run_succeeded
+                : rt.basins && rt.basins->last_run_succeeded;
+            rt.committed_ok = applied && rt.last_ok();
+            if (rt.committed_ok) rt.committed = rt.pending;
             rt.pending_armed = false;
             rt.pending.clear();
         }

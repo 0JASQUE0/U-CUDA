@@ -90,7 +90,7 @@ void draw_library_editor(AppModel& model, SystemLibrary& lib,
                     std::string rep, e;
                     if (copy.import_circuit(&rep, &e)) {
                         try {
-                            const std::string saved = lib.save(copy.to_record());
+                            const std::string saved = lib.save_copy(copy.to_record());
                             invalidate_library_cache();
                             cst.circuit_report = "saved the copy on ideal op-amps as '" + saved + "'\n" + rep;
                             cst.circuit_error.clear();
@@ -131,7 +131,7 @@ void draw_library_editor(AppModel& model, SystemLibrary& lib,
                         std::string rep, e;
                         if (copy.import_circuit(&rep, &e)) {
                             try {
-                                const std::string saved = lib.save(copy.to_record());
+                                const std::string saved = lib.save_copy(copy.to_record());
                                 invalidate_library_cache();
                                 cst.circuit_report = "saved the simplified copy as '" + saved + "'\n" + rep;
                                 cst.circuit_error.clear();

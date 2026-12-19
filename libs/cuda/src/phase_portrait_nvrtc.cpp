@@ -17,16 +17,14 @@ bool computePhasePortraitsNVRTC(
     std::string* err, long long step0)
 {
     outTrajectories.clear();
-    if (!g_engine.init()) { if (err)*err = g_engine.error(); return false; }
-    // compile() сам проверяет кэш (по krs_body+amountOfX) и перекомпилирует
-    // только при реальном промахе.
-    if (!g_engine.compile(krs_body, amountOfX)) { if (err)*err = g_engine.error(); return false; }
-    std::vector<double> ic(ic_flat, ic_flat + (size_t)N * amountOfX);
-    std::vector<double> a(values, values + amountOfValues);
-    if (!g_engine.run_phase_portraits(ic, N, a, h, totalPoints, skipPoints, outTrajectories, step0)) {
-        if (err)*err = g_engine.error(); return false;
+    if (!ic_flat || N <= 0 || amountOfX <= 0 || amountOfValues < 0 || (amountOfValues && !values)) {
+        if (err) *err = "Invalid phase input";
+        return false;
     }
-    return true;
+    std::vector<double> ic(ic_flat, ic_flat + (size_t)N * amountOfX), a;
+    if (amountOfValues) a.assign(values, values + amountOfValues);
+    return g_engine.compile_and_run_phase(krs_body, amountOfX, ic, N, a, h, totalPoints,
+                                          skipPoints, outTrajectories, step0, err);
 }
 
 void prewarmPhasePortraitsNVRTC(const std::string& krs_body, int amountOfX) {

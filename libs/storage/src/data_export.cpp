@@ -319,7 +319,7 @@ void write_ls1d_row(std::ofstream& out, double param,
 // Classification CSV follows the headless column order, including both flow splits.
 template<class Spectrum>
 static bool write_classified(std::ofstream& out, int n, int ne, const std::vector<double>& planes,
-                             const std::string& x, const std::string& y, bool grid,
+                             const std::vector<int>& flags, const std::string& x, const std::string& y, bool grid,
                              double lo, double hi, bool log_x, double lo2, double hi2, bool log_y,
                              Spectrum spectrum)
 {
@@ -336,7 +336,11 @@ static bool write_classified(std::ofstream& out, int n, int ne, const std::vecto
     for (size_t i=0; i<count; ++i) {
         out << node((int)(i%n),lo,hi,log_x);
         if (grid) out << ',' << node((int)(i/n),lo2,hi2,log_y);
-        for (int j=0; j<ne; ++j) out << ',' << (planes[i]<0 ? NAN : spectrum(i,j));
+        const bool valid = flags.empty() || (i < flags.size() && flags[i] == REGIME_OSCILLATION);
+        for (int j=0; j<ne; ++j) {
+            const double lambda = spectrum(i,j);
+            out << ',' << (valid && std::isfinite(lambda) ? lambda : NAN);
+        }
         for (auto k : {LSPlane::P,LSPlane::Class,LSPlane::Pseudo,LSPlane::Below,LSPlane::HypQ,
                        LSPlane::HypQ1,LSPlane::Nonexp1,LSPlane::Nonexp4,LSPlane::Nonexp16,
                        LSPlane::MinRate,LSPlane::Speed})
@@ -363,7 +367,7 @@ bool export_ls1d(const LS1DResult& res, const std::string& path)
         const auto& sn = res.snapshot;
         if ((int)res.spectrum.size()!=res.n_pts) return false;
         for (const auto& row : res.spectrum) if ((int)row.size()!=res.n_exponents) return false;
-        return write_classified(out,res.n_pts,res.n_exponents,res.classification,sn.lc_axis,"",false,
+        return write_classified(out,res.n_pts,res.n_exponents,res.classification,res.flags,sn.lc_axis,"",false,
             res.param_lo,res.param_hi,sn.log_scale,0,0,false,
             [&](size_t i,int j) { return res.spectrum[i][j]; });
     }
@@ -383,11 +387,11 @@ bool export_ls1d(const LS1DResult& res, const std::string& path)
 
 // 2D shared config helper
 
-static void write_par_or_var_line(std::ofstream& out, int par_or_var)
+static void write_par_or_var_line(std::ofstream& out, int par_or_var, bool parameter_x)
 {
     if (par_or_var == 1) out << "Parameter estimation\n";
     else if (par_or_var == 0) out << "Initial conditions estimation\n";
-    else if (par_or_var == 2) out << "Mixed: x=IC, y=parameter\n";
+    else if (par_or_var == 2) out << (parameter_x ? "Mixed: x=parameter, y=IC\n" : "Mixed: x=IC, y=parameter\n");
 }
 
 static void write_values_and_ic(std::ofstream& out,
@@ -430,7 +434,7 @@ void write_bif2d_config(std::ofstream& out, const Bif2DSnapshot& s)
     if (!out.is_open()) return;
     out << std::setprecision(set_precision);
     out << "2D bifurcation (DBSCAN)\n";
-    write_par_or_var_line(out, s.par_or_var);
+    write_par_or_var_line(out, s.par_or_var, s.mixed_parameter_x);
     write_values_and_ic(out, s.values, s.initial_conditions);
     out << "CT = " << s.tMax << "\nTT = " << s.transientTime
         << "\nh = " << s.h << "\ndecimator = " << s.preScaller << "\n";
@@ -471,7 +475,7 @@ void write_lle2d_config(std::ofstream& out, const LLE2DSnapshot& s)
     if (!out.is_open()) return;
     out << std::setprecision(set_precision);
     out << "2D LLE\n";
-    write_par_or_var_line(out, s.par_or_var);
+    write_par_or_var_line(out, s.par_or_var, s.mixed_parameter_x);
     write_values_and_ic(out, s.values, s.initial_conditions);
     out << "CT = " << s.tMax << "\nNT = " << s.NT << "\nTT = " << s.transientTime << "\n";
     out << "h = " << s.h << "\neps = " << s.eps << "\n";
@@ -509,7 +513,7 @@ void write_ls2d_config(std::ofstream& out, const LS2DSnapshot& s)
     if (!out.is_open()) return;
     out << std::setprecision(set_precision);
     out << "2D LS\n";
-    write_par_or_var_line(out, s.par_or_var);
+    write_par_or_var_line(out, s.par_or_var, s.mixed_parameter_x);
     write_values_and_ic(out, s.values, s.initial_conditions);
     out << "CT = " << s.tMax << "\nNT = " << s.NT << "\nTT = " << s.transientTime << "\n";
     out << "h = " << s.h << "\neps = " << s.eps << "\n";
@@ -554,7 +558,7 @@ bool export_ls2d(const LS2DResult& res, const std::string& path)
         const auto& sn = res.snapshot;
         const size_t count = (size_t)res.n_pts*res.n_pts;
         if (res.values.size()!=count*res.n_exponents) return false;
-        return write_classified(out,res.n_pts,res.n_exponents,res.classification,sn.lc_axis,sn.lc_axis_y,true,
+        return write_classified(out,res.n_pts,res.n_exponents,res.classification,res.flags,sn.lc_axis,sn.lc_axis_y,true,
             res.param_lo,res.param_hi,sn.log_scale,res.param_lo_2,res.param_hi_2,sn.log_scale_2,
             [&](size_t i,int j) { return res.values[j*count+i]; });
     }

@@ -9,6 +9,8 @@
 //  - запись системы: старый формат (alphabet_text, без kind) и ДАУ (kind, alg_text, индексы, выключенные
 //    методы, alpha уровня C) переживают круг через JSON; импорт схемы заполняет поля ДАУ.
 #include "ucuda/application/app_model.h"
+#include "ucuda/application/session_persistence.h"
+#include <future>
 #include "ucuda/domain/num_parse.h"
 #include "ucuda/equations/dae_ir.h"
 #include "ucuda/platform/platform_paths.h"
@@ -181,6 +183,90 @@ void cancellation() {
     session.in_flight = false;
 }
 
+void shutdown_and_tree_regressions() {
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    auto nested = std::make_shared<std::atomic<bool>>(false);
+    bool waited = false;
+    {
+        auto m = make_model();
+        m.ls_session.cancel_token = cancelled;
+        m.custom_session.lle_session.cancel_token = nested;
+        m.ls_session.run_future = std::async(std::launch::deferred, [&] {
+            waited = cancelled->load() && nested->load();
+            return LS1DResult{};
+        });
+    }
+    require(waited, "shutdown must cancel nested jobs before joining workers");
+
+    TreeSession tree;
+    tree.load_from_record(SystemRecord{}, {"x","y"}, {"a","b"});
+    int id = 0;
+    for (auto& [key, leaf] : tree.leaves) {
+        if (!leaf.ls && !leaf.lle) continue;
+        const auto old = tree.leaf_signature(key);
+        if (leaf.ls) {
+            id = key;
+            leaf.ls->curves.at(0).vtr_text = "123";
+        } else leaf.lle->curves.at(0).vtr_text = "123";
+        require(old != tree.leaf_signature(key), "tree ignored vector transient");
+    }
+    require(id != 0, "missing default spectrum leaf");
+    const auto saved = session_to_json_tree(tree);
+    const auto broken = tree_state_to_json(tree.tree, {{id, R"({"curves":[{"lc_window":"invalid"}]})"}});
+    require(!session_from_json_tree(broken, tree) && session_to_json_tree(tree) == saved,
+            "bad leaf must not replace the live tree");
+    require(session_from_json_tree(saved, tree), "valid tree failed to reload");
+    auto& leaf = tree.leaves.at(id);
+    auto& s = *leaf.ls;
+    require(s.curves.at(0).vtr_text == "123", "tree lost vector transient");
+    s.curves[0].mode_2d = true;
+    s.curves[0].last_run_2d_ok = true;
+    s.is_2d_run = s.in_flight = true;
+    s.running_curve_index = 0;
+    leaf.committed = "previous";
+    leaf.pending = tree.leaf_signature(id);
+    leaf.pending_armed = leaf.committed_ok = true;
+    std::promise<LS2DResult> finished;
+    s.run_future_2d = finished.get_future();
+    LS2DResult result;
+    result.cancelled = true;
+    finished.set_value(std::move(result));
+    require(tree.poll_all() && !leaf.committed_ok && leaf.committed == "previous" && tree.leaf_dirty(id),
+            "Stop committed an old spectrum under new inputs");
+
+    CustomSession cs;
+    cs.shared.ls1d_x_enabled = true;
+    cs.ls_session.curves.emplace_back();
+    auto one = build_l1d_signature(cs.shared, cs);
+    auto two = build_l2d_signature(cs.shared, cs);
+    cs.ls_session.curves[0].vtr_text = "123";
+    require(one != build_l1d_signature(cs.shared, cs) && two != build_l2d_signature(cs.shared, cs),
+            "custom ignored vector transient");
+}
+
+void storage_regressions() {
+    TempDir dir("ucuda-copy-test-");
+    SystemLibrary lib(dir.root.string());
+    auto rec = record_from_json(R"({"name":"A:B","note":"\u041b\u043e\u0440\u0435\u043d\u0446 \uD83D\uDE80"})");
+    require(rec.note == u8"Лоренц 🚀", "Unicode record escapes");
+    const auto first = lib.save_copy(rec);
+    rec.note = "edited";
+    lib.save(rec);
+    rec.name = "A?B";
+    rec.note = "new";
+    const auto second = lib.save_copy(rec);
+    const auto third = lib.save_copy(rec);
+    require(second != third && lib.load(first).note == "edited" && lib.load(second).note == "new",
+            "sanitized copy names collided");
+    LyapunovSpectrumAnalysisSession s, restored;
+    require(session_from_json_ls(R"({"curves":[{"label":"\u041b\uD83D\uDE80"}]})",s) &&
+            session_from_json_ls(session_to_json_ls(s),restored) &&
+            restored.curves.at(0).label == u8"Л🚀", "Unicode session round trip");
+    for (auto invalid : {R"(\ud800)", R"(\udc00)", R"(\u0x11)", R"(\ud800\u0041)"})
+        require(!session_from_json_ls(std::string("{\"curves\":[{\"label\":\"")+invalid+"\"}]}",s),
+                "malformed Unicode accepted");
+}
+
 void headless_method_availability() {
     TempDir dir("ucuda-tick-test-");
     SystemLibrary library(dir.root.string());
@@ -304,6 +390,8 @@ int main() {
         session_compatibility();
         queue_cleanup();
         cancellation();
+        shutdown_and_tree_regressions();
+        storage_regressions();
         headless_method_availability();
         generated_method_selection();
         records();

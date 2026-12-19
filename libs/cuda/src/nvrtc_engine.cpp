@@ -7,6 +7,7 @@
 #include <cuda.h>
 #include <nvrtc.h>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <sstream>
 #include <fstream>
@@ -40,6 +41,34 @@ static bool cu_ok(CUresult r, std::string& err, const char* where) {
 // раскладкой, а CPU-ветка Analysis считает в numb. Повторный typedef того же типа в
 // configCUDA.h (комплексные схемы) легален. Хостовый интерфейс движка остаётся в double,
 // буферы устройства — в numb (to_numb / from_numb).
+namespace {
+template<size_t N>
+struct PhaseBuffers {
+    CUdeviceptr* slots[N];
+    void release() {
+        for (auto p : slots) {
+            if (*p) cuMemFree(*p);
+            *p = 0;
+        }
+    }
+    ~PhaseBuffers() { release(); }
+};
+
+struct PhaseCompilation {
+    nvrtcProgram program = nullptr;
+    CUmodule module = nullptr;
+    ~PhaseCompilation() {
+        if (program) nvrtcDestroyProgram(&program);
+        if (module) cuModuleUnload(module);
+    }
+};
+
+// Match configCUDA.h for real schemes that do not include it.
+constexpr const char* phaseConstants =
+    "constexpr numb pi = 3.1415926535897932384626433832795;\n"
+    "constexpr numb euler = 2.7182818284590452353602874713527;\n";
+}
+
 static const char* const kNumbTypedef =
     std::is_same<numb, float>::value ? "typedef float numb;\n" : "typedef double numb;\n";
 
@@ -100,6 +129,8 @@ bool NvrtcEngine::init() {
     CUOK(cuInit(0), "cuInit");
     CUdevice dev;
     CUOK(cuDeviceGet(&dev, 0), "cuDeviceGet");
+    CUOK(cuDeviceGetAttribute(&cc_major_, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev), "ccMajor");
+    CUOK(cuDeviceGetAttribute(&cc_minor_, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev), "ccMinor");
     CUcontext ctx;
     // В CUDA 13 у cuCtxCreate появился параметр CUctxCreateParams* перед flags.
     // nullptr эквивалентен поведению старого 3-арг вызова.
@@ -109,8 +140,6 @@ bool NvrtcEngine::init() {
     CUOK(cuCtxCreate(&ctx, 0, dev), "cuCtxCreate");
 #endif
     context_ = ctx;
-    CUOK(cuDeviceGetAttribute(&cc_major_, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev), "ccMajor");
-    CUOK(cuDeviceGetAttribute(&cc_minor_, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev), "ccMinor");
     inited_ = true;
     return true;
 }
@@ -122,7 +151,7 @@ bool NvrtcEngine::compile(const std::string& krs_body, int amountOfX) {
     // ParametricEngine, который работал в той же thread-pool ячейке), модуль
     // и kernel из нашего контекста дадут "invalid resource handle @ launch".
     // Жёстко выставляем НАШ контекст текущим перед любыми CU/NVRTC-вызовами.
-    cuCtxSetCurrent((CUcontext)context_);
+    CUOK(cuCtxSetCurrent((CUcontext)context_), "cuCtxSetCurrent");
 
     // Ключ кэша: КРС-текст + размерность + режим FMA. 0x1F — разделитель (не
     // встречается в сгенерированном коде), иначе "foo"+"12" неотличимо от
@@ -153,7 +182,7 @@ bool NvrtcEngine::compile(const std::string& krs_body, int amountOfX) {
         }
     }
 
-    amountOfX_ = amountOfX;
+    compiled_ = false;
 
     // Схемы с комплексными коэффициентами (Complex CD) держат внутри шага
     // ucmplx — тип объявлен в configCUDA.h. В отличие от параметрического
@@ -193,7 +222,7 @@ bool NvrtcEngine::compile(const std::string& krs_body, int amountOfX) {
         << "#define AMOUNTOFX " << amountOfX << "\n";
     // configCUDA.h сам объявляет numb и AMOUNTOFX (второе — под #ifndef, первое
     // повторным typedef того же типа, что легально), поэтому порядок безопасен.
-    if (needs_complex) src << "#include \"configCUDA.h\"\n";
+    src << (needs_complex ? "#include \"configCUDA.h\"\n" : phaseConstants);
     // Стадия предрасчёта (krs_prep.h, "CD fast"): константы шага — один раз до
     // траектории. У прочих схем — пустая структура и прямой вызов шага.
     KrsPrepSplit prep_sp;
@@ -264,7 +293,8 @@ bool NvrtcEngine::compile(const std::string& krs_body, int amountOfX) {
         << "}\n";
     std::string code = src.str();
 
-    nvrtcProgram prog;
+    PhaseCompilation compilation;
+    auto& prog = compilation.program;
     const char* hdr_src[]  = { cfg_header.c_str() };
     const char* hdr_name[] = { "configCUDA.h" };
     NVOK(nvrtcCreateProgram(&prog, code.c_str(), "model.cu",
@@ -287,14 +317,12 @@ bool NvrtcEngine::compile(const std::string& krs_body, int amountOfX) {
     if (logsz > 1) { log.resize(logsz); nvrtcGetProgramLog(prog, &log[0]); }
     if (comp != NVRTC_SUCCESS) {
         error_ = "NVRTC compile failed:\n" + log;
-        nvrtcDestroyProgram(&prog);
         return false;
     }
     size_t ptxsz = 0; NVOK(nvrtcGetPTXSize(prog, &ptxsz), "ptxSize");
     std::string ptx(ptxsz, '\0'); NVOK(nvrtcGetPTX(prog, &ptx[0]), "getPtx");
-    nvrtcDestroyProgram(&prog);
 
-    CUmodule mod;
+    auto& mod = compilation.module;
     CUOK(cuModuleLoadDataEx(&mod, ptx.c_str(), 0, nullptr, nullptr), "moduleLoad");
     CUfunction fn;
     CUOK(cuModuleGetFunction(&fn, mod, "phase_kernel"), "getFunction");
@@ -305,9 +333,23 @@ bool NvrtcEngine::compile(const std::string& krs_body, int amountOfX) {
         cache_.erase(cache_.begin());
     }
     cache_.push_back({ key, mod, fn });
+    mod = nullptr;
     kernel_ = fn;
+    amountOfX_ = amountOfX;
     compiled_ = true;
     return true;
+}
+
+bool NvrtcEngine::compile_and_run_phase(const std::string& body, int nx,
+        const std::vector<double>& ic, int count, const std::vector<double>& values,
+        double h, int total, int skip, std::vector<std::vector<std::vector<double>>>& out,
+        long long step0, std::string* err) {
+    std::lock_guard<std::recursive_mutex> lock(mutex_);
+    out.clear();
+    if (compile(body, nx) && run_phase_portraits(ic, count, values, h, total, skip, out, step0))
+        return true;
+    if (err) *err = error_;
+    return false;
 }
 
 bool NvrtcEngine::run_phase_portraits(const std::vector<double>& ic_flat, int N,
@@ -317,15 +359,17 @@ bool NvrtcEngine::run_phase_portraits(const std::vector<double>& ic_flat, int N,
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     out.clear();
     // см. комментарий в compile() — нужно выставить НАШ контекст текущим.
-    cuCtxSetCurrent((CUcontext)context_);
+    CUOK(cuCtxSetCurrent((CUcontext)context_), "cuCtxSetCurrent");
     if (!compiled_) NV_FAIL("not compiled");
     if (N <= 0) NV_FAIL("N<=0");
-    if ((int)ic_flat.size() != N * amountOfX_) NV_FAIL("ic_flat size != N*amountOfX");
+    if (amountOfX_ <= 0 || ic_flat.size() != (size_t)N * amountOfX_) NV_FAIL("ic_flat size != N*amountOfX");
+    if (total > 0 && ic_flat.size() > SIZE_MAX / sizeof(numb) / total) NV_FAIL("Phase output too large");
     if (total <= 0) NV_FAIL("total<=0");
 
     int nx = amountOfX_, nv = (int)values.size();
     size_t data_count = (size_t)N * total * nx;
     CUdeviceptr d_ic = 0, d_val = 0, d_data = 0;
+    PhaseBuffers<3> buffers{{&d_ic, &d_val, &d_data}};
     const std::vector<numb> ic_n = to_numb(ic_flat), val_n = to_numb(values);
     CUOK(cuMemAlloc(&d_ic, (size_t)N * nx * sizeof(numb)), "allocIc");
     CUOK(cuMemAlloc(&d_val, (nv > 0 ? nv : 1) * sizeof(numb)), "allocVal");
@@ -338,13 +382,13 @@ bool NvrtcEngine::run_phase_portraits(const std::vector<double>& ic_flat, int N,
     long long n0 = step0;
     void* args[] = { &d_ic, &d_val, &hh, &tot, &sk, &n, &d_data, &n0 };
     // N потоков: поток tid -> траектория tid. Раскладка под N.
-    int threads = 256, blocks = (N + threads - 1) / threads;
+    int threads = 256, blocks = 1 + (N - 1) / threads;
     CUOK(cuLaunchKernel((CUfunction)kernel_, blocks, 1, 1, threads, 1, 1, 0, nullptr, args, nullptr), "launch");
     CUOK(cuCtxSynchronize(), "sync");
 
     std::vector<numb> flat(data_count);
     CUOK(cuMemcpyDtoH(flat.data(), d_data, data_count * sizeof(numb)), "cpyOut");
-    cuMemFree(d_ic); cuMemFree(d_val); cuMemFree(d_data);
+    buffers.release();
 
     // раскладка: out[tid][step][coord]
     out.resize(N);
@@ -400,7 +444,8 @@ bool nvrtc_check_ctrl_body(const std::string& body, std::string& log) {
            "    ucuda_ctrl_custom_prep(c, q, k);\n"
            "}\n";
     const std::string code = src.str();
-    nvrtcProgram prog = nullptr;
+    PhaseCompilation compilation;
+    auto& prog = compilation.program;
     const char* hdr_src[]  = { hdr.c_str() };
     const char* hdr_name[] = { "ucuda_adaptive.cuh" };
     if (nvrtcCreateProgram(&prog, code.c_str(), "controller_check.cu", 1, hdr_src, hdr_name) != NVRTC_SUCCESS) {
@@ -412,7 +457,6 @@ bool nvrtc_check_ctrl_body(const std::string& body, std::string& log) {
     size_t logsz = 0; nvrtcGetProgramLogSize(prog, &logsz);
     if (logsz > 1) { log.resize(logsz); nvrtcGetProgramLog(prog, &log[0]); }
     while (!log.empty() && (log.back() == '\0' || log.back() == '\n' || log.back() == '\r')) log.pop_back();
-    nvrtcDestroyProgram(&prog);
     return comp == NVRTC_SUCCESS;
 }
 
@@ -485,7 +529,7 @@ bool NvrtcEngine::compile_adaptive(const PhaseAdaptiveRequest& rq, void** fn, in
     std::ostringstream src;
     src << kNumbTypedef
         << "#define AMOUNTOFX " << rq.amountOfX << "\n"
-        << (needs_complex ? "#include \"configCUDA.h\"\n" : "")
+        << (needs_complex ? "#include \"configCUDA.h\"\n" : phaseConstants)
         << (nonauto ? "#define UCUDA_NONAUTONOMOUS\n" : "")
         << "#define UCUDA_AD_KRS_FUNCS\n"
         << "#define UCUDA_AD_STATIC_N\n"   // поток на траекторию, потоков мало: состояние — в регистры
@@ -577,7 +621,8 @@ bool NvrtcEngine::compile_adaptive(const PhaseAdaptiveRequest& rq, void** fn, in
            "}\n";
     const std::string code = src.str();
 
-    nvrtcProgram prog;
+    PhaseCompilation compilation;
+    auto& prog = compilation.program;
     const char* hdr_src[]  = { hdr.c_str(), cfg.c_str() };
     const char* hdr_name[] = { "ucuda_adaptive.cuh", "configCUDA.h" };
     NVOK(nvrtcCreateProgram(&prog, code.c_str(), "model_ad.cu", needs_complex ? 2 : 1, hdr_src, hdr_name),
@@ -591,14 +636,12 @@ bool NvrtcEngine::compile_adaptive(const PhaseAdaptiveRequest& rq, void** fn, in
     if (logsz > 1) { log.resize(logsz); nvrtcGetProgramLog(prog, &log[0]); }
     if (comp != NVRTC_SUCCESS) {
         error_ = "NVRTC compile failed (adaptive):\n" + log;
-        nvrtcDestroyProgram(&prog);
         return false;
     }
     size_t ptxsz = 0; NVOK(nvrtcGetPTXSize(prog, &ptxsz), "ptxSize(ad)");
     std::string ptx(ptxsz, '\0'); NVOK(nvrtcGetPTX(prog, &ptx[0]), "getPtx(ad)");
-    nvrtcDestroyProgram(&prog);
 
-    CUmodule mod;
+    auto& mod = compilation.module;
     CUOK(cuModuleLoadDataEx(&mod, ptx.c_str(), 0, nullptr, nullptr), "moduleLoad(ad)");
     CUfunction f;
     CUOK(cuModuleGetFunction(&f, mod, variant == 1 ? "endpoint_kernel_ad" : "phase_kernel_ad"), "getFunction(ad)");
@@ -610,6 +653,7 @@ bool NvrtcEngine::compile_adaptive(const PhaseAdaptiveRequest& rq, void** fn, in
         cache_.erase(cache_.begin());
     }
     cache_.push_back({ key, mod, f });
+    mod = nullptr;
     *fn = f;
     return true;
 }
@@ -617,7 +661,7 @@ bool NvrtcEngine::compile_adaptive(const PhaseAdaptiveRequest& rq, void** fn, in
 bool NvrtcEngine::prewarm_adaptive(const PhaseAdaptiveRequest& rq) {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     if (!inited_ && !init()) return false;
-    cuCtxSetCurrent((CUcontext)context_);
+    CUOK(cuCtxSetCurrent((CUcontext)context_), "cuCtxSetCurrent");
     void* fn = nullptr;
     return compile_adaptive(rq, &fn, 0);
 }
@@ -626,7 +670,7 @@ bool NvrtcEngine::run_adaptive_endpoint(const AdaptiveEndpointRequest& rq, Adapt
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     out = AdaptiveEndpointResult();
     if (!inited_ && !init()) return false;
-    cuCtxSetCurrent((CUcontext)context_);
+    CUOK(cuCtxSetCurrent((CUcontext)context_), "cuCtxSetCurrent");
     const int nx = rq.amountOfX, N = rq.replicas;
     if (nx < 1 || nx > UCUDA_AD_MAXN) NV_FAIL("adaptive: dimension out of range");
     if ((int)rq.ic.size() != nx) NV_FAIL("adaptive: ic size != amountOfX");
@@ -640,9 +684,7 @@ bool NvrtcEngine::run_adaptive_endpoint(const AdaptiveEndpointRequest& rq, Adapt
 
     const int nv = (int)rq.values.size();
     CUdeviceptr d_ic = 0, d_val = 0, d_y = 0, d_st = 0, d_ts = 0;
-    auto free_all = [&]() {
-        for (CUdeviceptr p : { d_ic, d_val, d_y, d_st, d_ts }) if (p) cuMemFree(p);
-    };
+    PhaseBuffers<5> buffers{{&d_ic, &d_val, &d_y, &d_st, &d_ts}};
     const std::vector<numb> ic_n = to_numb(rq.ic), val_n = to_numb(rq.values);
     bool ok = cu_ok(cuMemAlloc(&d_ic, (size_t)nx * sizeof(numb)), error_, "allocIc(end)")
            && cu_ok(cuMemAlloc(&d_val, (size_t)(nv > 0 ? nv : 1) * sizeof(numb)), error_, "allocVal(end)")
@@ -659,7 +701,7 @@ bool NvrtcEngine::run_adaptive_endpoint(const AdaptiveEndpointRequest& rq, Adapt
     CUdeviceptr ts_none = 0;
     void* args_warm[] = { &d_ic, &d_val, &par, &T, &n, &d_y, &d_st, &d_cancel, &ts_none };
     void* args[]      = { &d_ic, &d_val, &par, &T, &n, &d_y, &d_st, &d_cancel, &d_ts };
-    const int threads = 32, blocks = (N + threads - 1) / threads;
+    const int threads = 32, blocks = 1 + (N - 1) / threads;
     auto launch_with = [&](void** a) {
         return cu_ok(cuLaunchKernel((CUfunction)fn, blocks, 1, 1, threads, 1, 1, 0, nullptr, a, nullptr),
                      error_, "launch(end)");
@@ -689,12 +731,12 @@ bool NvrtcEngine::run_adaptive_endpoint(const AdaptiveEndpointRequest& rq, Adapt
         else { if (us < out.t_min) out.t_min = us; if (us > out.t_max) out.t_max = us; }
         tsum += us;
     }
-    if (ok && cancelled) { free_all(); error_ = kNvrtcCancelled; return false; }
+    if (ok && cancelled) { error_ = kNvrtcCancelled; return false; }
     std::vector<numb> y((size_t)nx), st(8);
     if (ok)
         ok = cu_ok(cuMemcpyDtoH(y.data(), d_y, (size_t)nx * sizeof(numb)), error_, "cpyY(end)")
           && cu_ok(cuMemcpyDtoH(st.data(), d_st, 8 * sizeof(numb)), error_, "cpyStats(end)");
-    free_all();
+    buffers.release();
     if (!ok) return false;
     out.t_avg = tsum / (double)rq.repeats;
     out.y_end = from_numb(y);
@@ -743,11 +785,11 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     out = PhaseAdaptiveResult();
     if (!inited_ && !init()) return false;
-    cuCtxSetCurrent((CUcontext)context_);
+    CUOK(cuCtxSetCurrent((CUcontext)context_), "cuCtxSetCurrent");
     const int nx = rq.amountOfX, N = rq.N;
     if (N <= 0) NV_FAIL("N<=0");
     if (nx < 1 || nx > 512) NV_FAIL("BDF: dimension out of range");
-    if ((int)rq.ic_flat.size() != N * nx || (int)rq.kidx.size() != nx || (int)rq.atol.size() != nx)
+    if (rq.ic_flat.size() != (size_t)N * nx || (int)rq.kidx.size() != nx || (int)rq.atol.size() != nx)
         NV_FAIL("BDF: ic / kidx / atol size");
     if (rq.raw ? rq.max_pts <= 0 : rq.total <= 0) NV_FAIL("BDF: no output points");
 
@@ -761,7 +803,7 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
         std::string hdr;
         if (!read_kernel_text("ucuda_bdf.cuh", hdr, error_)) return false;
         std::ostringstream src;
-        src << kNumbTypedef
+        src << kNumbTypedef << phaseConstants
             << "#define AMOUNTOFX " << nx << "\n"
             << "__device__ __forceinline__ void ucuda_bdf_res(const numb* X, const numb ucuda_t, const numb* a, numb* F) {\n"
             << "    (void)ucuda_t;\n" << rq.res << "\n}\n"
@@ -770,7 +812,8 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
             << "#include \"ucuda_bdf.cuh\"\n"
             << kBdfPhaseKernel;
         const std::string code = src.str();
-        nvrtcProgram prog;
+        PhaseCompilation compilation;
+        auto& prog = compilation.program;
         const char* hdr_src[]  = { hdr.c_str() };
         const char* hdr_name[] = { "ucuda_bdf.cuh" };
         NVOK(nvrtcCreateProgram(&prog, code.c_str(), "model_bdf.cu", 1, hdr_src, hdr_name), "createProgram(bdf)");
@@ -783,13 +826,11 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
         if (logsz > 1) { log.resize(logsz); nvrtcGetProgramLog(prog, &log[0]); }
         if (comp != NVRTC_SUCCESS) {
             error_ = "NVRTC compile failed (BDF):\n" + log;
-            nvrtcDestroyProgram(&prog);
             return false;
         }
         size_t ptxsz = 0; NVOK(nvrtcGetPTXSize(prog, &ptxsz), "ptxSize(bdf)");
         std::string ptx(ptxsz, '\0'); NVOK(nvrtcGetPTX(prog, &ptx[0]), "getPtx(bdf)");
-        nvrtcDestroyProgram(&prog);
-        CUmodule mod;
+        auto& mod = compilation.module;
         CUOK(cuModuleLoadDataEx(&mod, ptx.c_str(), 0, nullptr, nullptr), "moduleLoad(bdf)");
         CUOK(cuModuleGetFunction(&fn, mod, "bdf_phase_kernel"), "getFunction(bdf)");
         if (cache_.size() >= kCacheCapacity) {
@@ -798,14 +839,16 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
             cache_.erase(cache_.begin());
         }
         cache_.push_back({ key, mod, fn });
+        mod = nullptr;
     }
 
     const int cap = rq.raw ? rq.max_pts : rq.total;
+    if (rq.ic_flat.size() > SIZE_MAX / sizeof(numb) / cap ||
+        (rq.log_cap > 0 && (size_t)N > SIZE_MAX / sizeof(numb) / 4 / rq.log_cap))
+        NV_FAIL("Phase output too large");
     const int nv = (int)rq.values.size();
     CUdeviceptr d_ic = 0, d_val = 0, d_k = 0, d_at = 0, d_data = 0, d_times = 0, d_cnt = 0, d_st = 0, d_log = 0, d_lcnt = 0;
-    auto free_all = [&]() {
-        for (CUdeviceptr p : { d_ic, d_val, d_k, d_at, d_data, d_times, d_cnt, d_st, d_log, d_lcnt }) if (p) cuMemFree(p);
-    };
+    PhaseBuffers<10> buffers{{&d_ic, &d_val, &d_k, &d_at, &d_data, &d_times, &d_cnt, &d_st, &d_log, &d_lcnt}};
     const int log_cap = rq.log_cap > 0 ? rq.log_cap : 0;   // журнал попыток на траекторию
     auto alloc = [&](CUdeviceptr& p, size_t bytes, const char* what) {
         const CUresult r = cuMemAlloc(&p, bytes > 0 ? bytes : 8);
@@ -819,7 +862,6 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
         || !alloc(d_cnt, (size_t)N * sizeof(int), "allocCnt(bdf)") || !alloc(d_st, (size_t)N * 10 * sizeof(numb), "allocStats(bdf)")
         || !alloc(d_log, (size_t)N * log_cap * 4 * sizeof(numb), "allocLog(bdf)")
         || !alloc(d_lcnt, (size_t)N * sizeof(int), "allocLogCnt(bdf)")) {
-        free_all();
         return false;
     }
     const std::vector<numb> ic_n = to_numb(rq.ic_flat), val_n = to_numb(rq.values), at_n = to_numb(rq.atol);
@@ -839,11 +881,11 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
         CUdeviceptr d_cancel = (CUdeviceptr)cancel_dev_;
         void* args[] = { &d_ic, &d_val, &d_k, &d_at, &par, &nxd, &t_skip, &t_rec, &dt, &total, &raw, &max_pts, &capv,
                          &n, &d_data, &d_times, &d_cnt, &d_st, &d_cancel, &lcap, &d_log, &d_lcnt };
-        const int threads = 32, blocks = (N + threads - 1) / threads;
+        const int threads = 32, blocks = 1 + (N - 1) / threads;
         ok = cu_ok(cuLaunchKernel(fn, blocks, 1, 1, threads, 1, 1, 0, nullptr, args, nullptr), error_, "launch(bdf)")
           && wait_default_stream(rq.cancel, cancelled);
     }
-    if (ok && cancelled) { free_all(); error_ = kNvrtcCancelled; return false; }
+    if (ok && cancelled) { error_ = kNvrtcCancelled; return false; }
     std::vector<numb> st((size_t)N * 10);
     std::vector<int> cnt(N), lcnt(N, 0);
     if (ok)
@@ -888,7 +930,6 @@ bool NvrtcEngine::run_phase_portraits_bdf(const BdfGpuRequest& rq, PhaseAdaptive
         as.hmin = s[4]; as.hmax = s[5]; as.hmean = s[6];
         as.diverged = s[7] != 0; as.truncated = s[8] != 0;
     }
-    free_all();
     return ok;
 }
 
@@ -896,26 +937,26 @@ bool NvrtcEngine::run_phase_portraits_adaptive(const PhaseAdaptiveRequest& rq, P
     std::lock_guard<std::recursive_mutex> lock(mutex_);
     out = PhaseAdaptiveResult();
     if (!inited_ && !init()) return false;
-    cuCtxSetCurrent((CUcontext)context_);
+    CUOK(cuCtxSetCurrent((CUcontext)context_), "cuCtxSetCurrent");
     const int nx = rq.amountOfX, N = rq.N;
     if (N <= 0) NV_FAIL("N<=0");
     if (nx < 1 || nx > UCUDA_AD_MAXN) NV_FAIL("adaptive: dimension out of range");
-    if ((int)rq.ic_flat.size() != N * nx) NV_FAIL("ic_flat size != N*amountOfX");
+    if (rq.ic_flat.size() != (size_t)N * nx) NV_FAIL("ic_flat size != N*amountOfX");
     if (rq.raw ? rq.max_pts <= 0 : rq.total <= 0) NV_FAIL("adaptive: no output points");
 
     void* fn = nullptr;
     if (!compile_adaptive(rq, &fn)) return false;
 
     const int cap = rq.raw ? rq.max_pts : rq.total;
+    if (rq.ic_flat.size() > SIZE_MAX / sizeof(numb) / cap ||
+        (rq.log_cap > 0 && (size_t)N > SIZE_MAX / sizeof(numb) / 4 / rq.log_cap))
+        NV_FAIL("Phase output too large");
     const int nv = (int)rq.values.size();
     const size_t data_count = (size_t)N * cap * nx;
     const size_t log_count  = (size_t)N * (rq.log_cap > 0 ? rq.log_cap : 0) * 4;
     CUdeviceptr d_ic = 0, d_val = 0, d_data = 0, d_times = 0, d_cnt = 0,
                 d_log = 0, d_logc = 0, d_st = 0, d_fh = 0;
-    auto free_all = [&]() {
-        for (CUdeviceptr p : { d_ic, d_val, d_data, d_times, d_cnt, d_log, d_logc, d_st, d_fh })
-            if (p) cuMemFree(p);
-    };
+    PhaseBuffers<9> buffers{{&d_ic, &d_val, &d_data, &d_times, &d_cnt, &d_log, &d_logc, &d_st, &d_fh}};
     auto alloc = [&](CUdeviceptr& p, size_t bytes, const char* what) {
         CUresult r = cuMemAlloc(&p, bytes > 0 ? bytes : 8);
         if (r != CUDA_SUCCESS) { cu_ok(r, error_, what); return false; }
@@ -930,7 +971,6 @@ bool NvrtcEngine::run_phase_portraits_adaptive(const PhaseAdaptiveRequest& rq, P
         || !alloc(d_logc, (size_t)N * sizeof(int), "allocLogc(ad)")
         || !alloc(d_st, (size_t)N * 9 * sizeof(numb), "allocStats(ad)")
         || !alloc(d_fh, (size_t)N * sizeof(numb), "allocFh(ad)")) {
-        free_all();
         return false;
     }
     const std::vector<numb> ic_n = to_numb(rq.ic_flat), val_n = to_numb(rq.values);
@@ -945,11 +985,11 @@ bool NvrtcEngine::run_phase_portraits_adaptive(const PhaseAdaptiveRequest& rq, P
         CUdeviceptr d_cancel = (CUdeviceptr)cancel_dev_;
         void* args[] = { &d_ic, &d_val, &par, &t_skip, &t_rec, &dt, &total, &raw, &max_pts, &log_cap, &n,
                          &d_data, &d_times, &d_cnt, &d_log, &d_logc, &d_st, &d_fh, &d_cancel };
-        const int threads = 32, blocks = (N + threads - 1) / threads;
+        const int threads = 32, blocks = 1 + (N - 1) / threads;
         ok = cu_ok(cuLaunchKernel((CUfunction)fn, blocks, 1, 1, threads, 1, 1, 0, nullptr, args, nullptr), error_, "launch(ad)")
           && wait_default_stream(rq.cancel, cancelled);
     }
-    if (ok && cancelled) { free_all(); error_ = kNvrtcCancelled; return false; }
+    if (ok && cancelled) { error_ = kNvrtcCancelled; return false; }
     std::vector<numb> st((size_t)N * 9), fh(N);
     std::vector<int> cnt(N), logc(N);
     if (ok) {
@@ -995,6 +1035,5 @@ bool NvrtcEngine::run_phase_portraits_adaptive(const PhaseAdaptiveRequest& rq, P
         a.hmin = s[4]; a.hmax = s[5]; a.hmean = s[6];
         a.diverged = s[7] != 0; a.truncated = s[8] != 0;
     }
-    free_all();
     return ok;
 }

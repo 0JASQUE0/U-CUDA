@@ -51,8 +51,12 @@ int cpu_loop_model(KrsCpuStep::StepFn step,
     xPrev.assign(x, x + amountOfX);
     for (int j = 0; j < preScaller; ++j) step(x, a, h);
 
-    numb tempResult = (numb)0;
-    for (int j = 0; j < amountOfX; ++j) tempResult += std::fabs(x[j] - xPrev[j]);
+    numb tempResult = 0, checker = 0;
+    for (int j = 0; j < amountOfX; ++j) {
+        tempResult += std::fabs(x[j] - xPrev[j]);
+        checker += std::fabs(x[j]);
+    }
+    if (!std::isfinite(checker) || (maxValue != 0 && checker > maxValue)) return REGIME_UNBOUND;
     if (std::fabs(tempResult) < (numb)get_peak_config().eps_fixed_point)
         return REGIME_FIXED_POINT;
     return REGIME_OSCILLATION;
@@ -323,13 +327,7 @@ Bifurcation1DResult run_bif1d_cpu(const Bifurcation1DRequest& req) {
         return fail(msg);
     }
 
-    // При h-свипе шаг свой в каждой точке — буфер под худший случай
-    // (минимальный h => больше всего записей), как в continuation-ветке.
-    const double worstCaseH = req.sweep_over_h
-                            ? ((req.param_lo < req.param_hi) ? req.param_lo : req.param_hi)
-                            : req.h;
-    if (worstCaseH <= 0.0) return fail("h must be > 0 (for an h-sweep, over the whole range)");
-    const int maxPointsInBlock = (int)std::ceil(req.t_max / worstCaseH / req.pre_scaller);
+    const int maxPointsInBlock = bif1d_record_capacity(req);
     if (maxPointsInBlock <= 0) return fail("amountOfPointsInBlock <= 0");
 
     const int nPts = req.n_pts;
@@ -396,10 +394,13 @@ Bifurcation1DResult run_bif1d_cpu(const Bifurcation1DRequest& req) {
         else if (req.sweep_over_var) x[(size_t)req.var_sweep_index] = (numb)p;
         else                         a[(size_t)req.param_index]     = (numb)p;
 
-        int pointsInBlock = (h_local > (numb)0)
-            ? (int)(req.t_max / h_local / req.pre_scaller) : 0;
-        if (pointsInBlock > maxPointsInBlock) pointsInBlock = maxPointsInBlock;
-        const size_t pointsForSkip = steps_from_time_size_t(req.transient_time, (double)h_local);
+        int pointsInBlock = maxPointsInBlock;
+        size_t pointsForSkip = steps_from_time_size_t(req.transient_time, req.h);
+        if (req.sweep_over_h && h_local > 0) {
+            const double local = std::ceil((numb)req.t_max / h_local / (numb)req.pre_scaller);
+            if (local < maxPointsInBlock) pointsInBlock = (int)local;
+            pointsForSkip = (size_t)std::ceil((numb)req.transient_time / h_local);
+        }
         // Шаг между записанными сэмплами: h*preScaller. Передаём его в
         // peak-finder напрямую, поэтому поправка time_scale из run_bif1d
         // (там peakFinderCUDA получает один h на весь запуск) здесь не нужна.
@@ -418,7 +419,7 @@ Bifurcation1DResult run_bif1d_cpu(const Bifurcation1DRequest& req) {
         dae_point_start(step, req.krs_body, x.data(), a.data());
         int flag = cpu_loop_model(step.fn(), x.data(), a.data(), h_local,
                                   pointsForSkip, req.amountOfX,
-                                  /*preScaller*/ 1, /*writableVar*/ 0,
+                                  req.pre_scaller, /*writableVar*/ 0,
                                   req.max_value, nullptr);
         // Ровно как в kernel'е: основной участок считается только при
         // OSCILLATION и FIXED_POINT.
@@ -509,7 +510,7 @@ LLE1DResult run_lle1d_cpu(const LLE1DRequest& req, bool continuation) {
     const int K = lyap_dim(req.krs_body, N);   // ДАУ: щуп и норма только по x, как в ядре
 
     // Случайное единичное направление щупа. subsequence = индекс точки: в
-    // kernel'е это idx потока, поэтому классический CPU-свип получает те же
+    // kernel'е это глобальный индекс, поэтому классический CPU-свип получает те же
     // направления, что и GPU. В continuation цепочка одна на весь свип, и
     // subsequence используется только при разрыве.
     CpuRandState rng;
@@ -546,12 +547,12 @@ LLE1DResult run_lle1d_cpu(const LLE1DRequest& req, bool continuation) {
             d += t * t;
         }
         d = std::sqrt(d);
-        if (d <= 1e-14) d = 1e-14;
+        if (!(d > 1e-300) || !std::isfinite(d)) return false;
         out_log = std::log(d);
 
         const double inv = 1.0 / d;
         for (int l = 0; l < N; ++l)
-            y[l] = x[l] - ((x[l] - y[l] + 1e-14) * inv);
+            y[l] = x[l] - ((x[l] - y[l]) * inv);
         dae_project(step, x.data(), y.data(), a.data(), K, N);
         return true;
     };
@@ -627,7 +628,7 @@ LLE1DResult run_lle1d_cpu(const LLE1DRequest& req, bool continuation) {
 
         if (alive) {
             res.lyapunov[j] = (double)(sum / ((numb)nBlocks * (numb)ntSteps * (numb)h_local));
-            res.flags[j]    = REGIME_OSCILLATION;
+            res.flags[j] = std::isfinite(res.lyapunov[j]) ? REGIME_OSCILLATION : REGIME_UNBOUND;
         } else {
             // LLE не различает fixed point: единственная причина «не посчиталось»
             // — расходимость. lyapunov[j] остаётся NaN.
@@ -850,7 +851,7 @@ LS1DResult run_ls1d_cpu(const LS1DRequest& req, bool continuation) {
 
     CpuRandState rng;
     // Случайный базис из N векторов — та же процедура и тот же RNG, что в
-    // kernel'е (subsequence = idx потока).
+    // kernel'е (subsequence = глобальный индекс точки).
     auto seed_probe_basis = [&](unsigned long long subsequence) {
         cpu_curand_init(1234567891ULL, subsequence, 0ULL, &rng);
         for (int j = 0; j < K; ++j) {
@@ -897,6 +898,7 @@ LS1DResult run_ls1d_cpu(const LS1DRequest& req, bool continuation) {
         gram_schmidt(denominators.data());
 
         for (int k = 0; k < K; ++k) {
+            if (!(denominators[k] > 0) || !std::isfinite(denominators[k])) return false;
             if (out_logs) out_logs[k] = std::log(denominators[k] / req.eps);
             for (int j = 0; j < N; ++j)
                 y[(size_t)k * N + j] = x[j] + z[(size_t)k * N + j] * req.eps;
@@ -973,8 +975,11 @@ LS1DResult run_ls1d_cpu(const LS1DRequest& req, bool continuation) {
 
         if (alive) {
             const numb tIntegrated = (numb)nBlocks * (numb)ntSteps * (numb)h_local;
-            for (int k = 0; k < K; ++k) res.spectrum[j][k] = (double)(sum[k] / tIntegrated);
-            res.flags[j] = REGIME_OSCILLATION;
+            for (int k = 0; k < K; ++k) {
+                res.spectrum[j][k] = (double)(sum[k] / tIntegrated);
+                if (!std::isfinite(res.spectrum[j][k])) alive = false;
+            }
+            res.flags[j] = alive ? REGIME_OSCILLATION : REGIME_UNBOUND;
         } else {
             // Как и LLE, LS не различает fixed point — только расходимость.
             res.flags[j] = REGIME_UNBOUND;      // spectrum[j] остаётся NaN

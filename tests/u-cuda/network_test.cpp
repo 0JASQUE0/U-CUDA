@@ -190,6 +190,11 @@ int main(int argc, char** argv) {
             write(dir / "build.txt", std::string(__DATE__) + " " + __TIME__ + "\n");
         }
         if (mode == "--compare") equal_bytes(read(dir / "environment.txt"), env, "baseline environment/sources");
+        // The last warp has a single live node. Also run under Compute Sanitizer.
+        auto partial = request(network_fixtures()[0], Scheme::CDFast, NetTopology::Ring, 33, false);
+        const auto reference = run(engine, partial);
+        partial.steps_per_launch = 7;
+        equal_bytes(result_bytes(reference), result_bytes(run(engine, partial)), "CD fast partial warp");
         int cases = 0;
         for (const auto& f : network_fixtures())
             for (auto scheme : {Scheme::Euler, Scheme::RK4, Scheme::CD})

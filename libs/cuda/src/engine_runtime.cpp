@@ -107,7 +107,7 @@ namespace ucuda::cuda_detail {
 double lyap_value_from_kernel(double v, int& flag)
 {
     if (v == (double)UCUDA_CANCELLED_VALUE) { flag = REGIME_CANCELLED; return std::numeric_limits<double>::quiet_NaN(); }
-    if (v == 999.0 || v == -999.0)         { flag = REGIME_UNBOUND;   return std::numeric_limits<double>::quiet_NaN(); }
+    if (!std::isfinite(v) || v == 999.0 || v == -999.0) { flag = REGIME_UNBOUND;   return std::numeric_limits<double>::quiet_NaN(); }
     flag = REGIME_OSCILLATION;
     return v;
 }
@@ -390,19 +390,29 @@ ParametricEngine::Impl::~Impl() {
     }
 
 bool EngineContext::ensure_init(std::string& err) {
+        std::lock_guard<std::mutex> lock(init_mutex);
         if (inited) return true;
         CUresult r = cuInit(0);
         if (r != CUDA_SUCCESS) { err = "cuInit: " + cu_err(r); return false; }
-        r = cuDeviceGet(&device, 0);
+        CUdevice dev;
+        int major, minor;
+        r = cuDeviceGet(&dev, 0);
         if (r != CUDA_SUCCESS) { err = "cuDeviceGet: " + cu_err(r); return false; }
+        r = cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, dev);
+        if (r == CUDA_SUCCESS)
+            r = cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, dev);
+        if (r != CUDA_SUCCESS) { err = "cuDeviceGetAttribute: " + cu_err(r); return false; }
+        CUcontext ctx;
 #if CUDA_VERSION >= 13000
-        r = cuCtxCreate(&context, nullptr, 0, device);
+        r = cuCtxCreate(&ctx, nullptr, 0, dev);
 #else
-        r = cuCtxCreate(&context, 0, device);
+        r = cuCtxCreate(&ctx, 0, dev);
 #endif
         if (r != CUDA_SUCCESS) { err = "cuCtxCreate: " + cu_err(r); return false; }
-        cuDeviceGetAttribute(&cc_major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, device);
-        cuDeviceGetAttribute(&cc_minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, device);
+        context = ctx;
+        device = dev;
+        cc_major = major;
+        cc_minor = minor;
         inited = true;
         return true;
     }

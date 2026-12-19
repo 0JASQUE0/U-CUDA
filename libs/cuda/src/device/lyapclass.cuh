@@ -1,25 +1,42 @@
 ﻿#ifdef UCUDA_LYAPCLASS
 namespace lyapclass {
+// The ring is element-major across the trajectories of a launch: element e of slot s of
+// trajectory idx is ring[(s*stride + e)*count + idx], so a warp writes and reads it coalesced.
+// Q is kept only in point mode, where the CLVs are written out; angles need R alone.
+// Statistics accumulate in the thread's own memory and are written by flush().
 template<int N> struct Window {
-    static constexpr int stride = frame_size(N);
-    numb *ring, *rows, *stats;
-    int length, burn;
+    static constexpr int rsize = N*(N+1)/2;
+    numb *ring, *rows, *gstats;
+    numb stats[6*N];
+    size_t count, idx;
+    int length, burn, stride, qsize;
     numb threshold;
     numb rates[N][16], sums[N][2];
 
-    __device__ void init(numb* memory, int idx, int count, int S, int B, numb angle, bool point) {
+    __device__ numb& at(int slot, int e) { return ring[((size_t)slot*stride + e)*count + idx]; }
+
+    __device__ void init(numb* memory, int idx_, int count_, int S, int B, numb angle, bool point) {
         length = S+B;
         burn = B;
         threshold = angle;
-        stats = memory + (size_t)idx*stats_size(N);
-        ring = memory + (size_t)count*stats_size(N) + (size_t)idx*length*stride;
-        rows = point ? ring + (size_t)length*stride : nullptr;
+        count = count_;
+        idx = idx_;
+        qsize = point ? N*N : 0;
+        stride = qsize + rsize;
+        gstats = memory + (size_t)idx_*stats_size(N);
+        ring = memory + (size_t)count_*stats_size(N);
+        rows = point ? ring + (size_t)length*stride*count_ : nullptr;
         for (int p=0; p<N; ++p) {
             for (int j=0; j<6; ++j) stats[p*6+j] = 0;
             stats[p*6] = 2;
             stats[p*6+5] = 1e308;
             sums[p][0] = sums[p][1] = 0;
         }
+    }
+
+    // Must run on every exit after init: the host reads the statistics from gstats.
+    __device__ void flush() {
+        for (int i=0; i<6*N; ++i) gstats[i] = stats[i];
     }
 
     __device__ void sample_speed(int k, const numb* x, UCUDA_TP(numb time)
@@ -42,10 +59,11 @@ template<int N> struct Window {
     }
 
     __device__ bool push(int k, int total, const numb* x, const numb* w, const numb* q,
-                         const numb* diag, numb eps, numb nt, const volatile int* cancel) {
-        numb* frame = ring + (size_t)(k%length)*stride;
-        numb* r = frame + N*N;
-        for (int i=0; i<N*N; ++i) frame[i] = q[i];
+                         const numb* diag, const numb* logd, numb eps, numb nt,
+                         const volatile int* cancel) {
+        const int slot = k%length;
+        numb r[rsize];
+        for (int i=0; i<qsize; ++i) at(slot,i) = q[i];
         numb volume = 0;
         constexpr int width = row_size(N);
         for (int j=0; j<N; ++j) {
@@ -57,7 +75,7 @@ template<int N> struct Window {
             numb d = diag[j]/eps;
             if (!(d>0 && d<1e308)) return false;
             r[tri(j)+j] = d;
-            numb rate = log(d)/nt;
+            numb rate = logd[j]/nt;   // logd[j] = log(diag[j]/eps), shared with the LS sum
             if (rows && k<total-burn) {
                 rows[(size_t)k*width+j] = x[j];
                 rows[(size_t)k*width+N+j] = rate;
@@ -76,18 +94,29 @@ template<int N> struct Window {
             }
             rates[p][k%16] = volume;
         }
+        for (int i=0; i<rsize; ++i) at(slot,qsize+i) = r[i];
         int samples = k+1-burn, step = length-burn;
         if (samples<=0 || (samples%step && k+1!=total)) return true;
         int first = ((samples-1)/step)*step;
         numb c[N*N], theta[N];
         seed<N>(c);
         for (int t=k; t>=first; --t) {
-            if (cancel && *cancel) return false;
-            const numb* f = ring + (size_t)(t%length)*stride;
+            // The flag is in mapped host memory: every read crosses PCIe. Once per 64 frames
+            // is enough for Stop and made the whole classification about twice faster at NT=0.1.
+            if (cancel && ((k-t)&63)==0 && *cancel) return false;
+            numb f[N*N + rsize];
+            const int ts = t%length;
+            for (int i=0; i<qsize; ++i) f[i] = at(ts,i);
+            for (int i=0; i<rsize; ++i) f[N*N+i] = at(ts,qsize+i);
             // Evaluate C_t before solving R_t C_(t-1) = C_t.
             if (t<samples) {
-                if (!angles<N>(c,theta)) return false;
-                for (int p=1; p<N; ++p) {
+                // The forward basis Q starts random and needs about B blocks to converge
+                // (vector_transient may be 0): the first B forward blocks give no angle statistics.
+                const bool counted = t>=burn;
+                const bool ok = angles<N>(c,theta);
+                if (!ok && counted) return false;
+                if (!ok) for (int j=0; j<N; ++j) theta[j] = nan("");
+                if (counted) for (int p=1; p<N; ++p) {
                     stats[6*p] = fmin(stats[6*p],theta[p]);
                     stats[6*p+1] += theta[p]<threshold;
                 }
