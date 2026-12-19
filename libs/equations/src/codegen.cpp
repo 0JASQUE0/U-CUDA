@@ -1287,6 +1287,21 @@ AdaptiveCode codegen_adaptive_dae(const System& s, DaeScheme sch) {
 
 std::string codegen_rhs_body(const System& s) { return adaptive_rhs_body(s); }
 
+std::string codegen_rhs_jacobian(const System& s, std::string* why) {
+    auto refuse = [&](const char* m) { if (why) *why = m; return std::string(); };
+    if (system_uses_time(s))  return refuse("the right-hand side depends on t");
+    if (s.dae_nx >= 0)        return refuse("the system is a DAE");
+    if (!s.zb_g.empty())      return refuse("the system has implicit level-B variables");
+    std::vector<std::string> J;
+    try { J = jac_over(s, "X"); }
+    catch (const std::exception& e) { if (why) *why = e.what(); return std::string(); }
+    const int N = (int)s.vars.size();
+    std::ostringstream o;
+    for (int i = 0; i < N; ++i)
+        for (int j = 0; j < N; ++j) o << "    J[" << i * N + j << "] = " << J[(size_t)i * N + j] << ";\n";
+    return o.str();
+}
+
 
 void codegen_bdf_bodies(const System& s, std::string& res, std::string& jac, const char* jname) {
     const int N = (int)s.vars.size();

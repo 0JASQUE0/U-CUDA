@@ -1151,6 +1151,9 @@ struct FastSyncConfig {
     int         gn_obs            = 0;   // наблюдаемая переменная (методы 1, 2, 3)
     std::string rc_q_text         = "1000";
     std::string rc_p0_text        = "100";
+    bool        rc_turn_pump      = false;   // TRS_Riccati: подкачка P на развороте
+    std::string rc_turn_text      = "1000";  // её величина (P += value·I)
+    bool        rc_analytic_jac   = false;   // TRS_Riccati: символьный якобиан вместо разностей
     int         gn_k              = 5;
     std::string gn_p_text         = "8";
     std::string gn_iters_text     = "15";
@@ -1197,11 +1200,13 @@ struct FastSyncConfig {
     // окне — ||Xm − Xs|| в окне синхронизации на каждом проходе (FastSyncTrace).
     // trace_iter — счётчик итераций окна (1..iter_of_synchr, 0 — последняя);
     // trace_cumulative — показывать итерации 1..trace_iter, а не одну.
+    // trace_show_v — TRS_Riccati: добавить кривые V = eᵀP⁻¹e (FastSyncTrace::v).
     // Сохраняются в сессии; сама история — нет, она пересчитывается после Run.
     bool        trace_mode       = false;
     int         trace_point      = -1;
     int         trace_iter       = 0;
     bool        trace_cumulative = true;
+    bool        trace_show_v     = false;
     // Runtime: история выбранной точки и флаг «пересчитать, когда сессия освободится».
     FastSyncTrace trace;
     bool        trace_pending    = false;

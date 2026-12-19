@@ -226,6 +226,10 @@ bool scheme_supports_adaptive(Scheme sch);
 AdaptiveCode codegen_adaptive(const System& s, Scheme sch);
 // Тело F[i] = f_i(X) без шага: связь внутри стадий в движке больших сетей.
 std::string codegen_rhs_body(const System& s);
+// Тело J[i*N + j] = df_i/dx_j (X, a) — символьный якобиан правых частей (TRS_Riccati,
+// «Analytic Jacobian»). Пустая строка и причина в why, если система зависит от t,
+// это ДАУ или уровень B, либо правая часть не дифференцируема (abs, sign, …).
+std::string codegen_rhs_jacobian(const System& s, std::string* why = nullptr);
 
 // Адаптивный шаг экстраполяторов: вложенная пара из одних и тех же стадий. Y — по всем K
 // стадиям (веса и порядок постоянного шага), младшее решение — по первым K-1 (свои веса,

@@ -1019,6 +1019,9 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
     o << "\"gn_fd_text\":";        jstr(o, c.gn_fd_text);        o << ",";
     o << "\"rc_q_text\":";         jstr(o, c.rc_q_text);         o << ",";
     o << "\"rc_p0_text\":";        jstr(o, c.rc_p0_text);        o << ",";
+    o << "\"rc_turn_pump\":"      << (c.rc_turn_pump ? "true" : "false") << ",";
+    o << "\"rc_turn_text\":";      jstr(o, c.rc_turn_text);      o << ",";
+    o << "\"rc_analytic_jac\":"   << (c.rc_analytic_jac ? "true" : "false") << ",";
     o << "\"gn_bank_ic\":";        jmap(o, c.gn_bank_ic);        o << ",";
     o << "\"anderson\":"         << (c.anderson ? "true" : "false") << ",";
     o << "\"anderson_m\":"        << c.anderson_m            << ",";
@@ -1038,6 +1041,7 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
     o << "\"trace_point\":"       << c.trace_point           << ",";
     o << "\"trace_iter\":"        << c.trace_iter            << ",";
     o << "\"trace_cumulative\":"  << (c.trace_cumulative ? "true" : "false") << ",";
+    o << "\"trace_show_v\":"      << (c.trace_show_v ? "true" : "false") << ",";
     o << "\"csv_save_enabled\":"  << (c.csv_save_enabled ? "true" : "false") << ",";
     o << "\"csv_output_path\":";  jstr(o, c.csv_output_path);  o << ",";
     o << "\"ic_master\":";        jmap(o, c.ic_master);        o << ",";
@@ -1100,6 +1104,9 @@ bool read_fastsync_field(JP& p, FastSyncConfig& c, const std::string& key) {
     else if (key == "gn_fd_text")          c.gn_fd_text          = p.str();
     else if (key == "rc_q_text")           c.rc_q_text           = p.str();
     else if (key == "rc_p0_text")          c.rc_p0_text          = p.str();
+    else if (key == "rc_turn_pump")        c.rc_turn_pump        = p.boolean();
+    else if (key == "rc_turn_text")        c.rc_turn_text        = p.str();
+    else if (key == "rc_analytic_jac")     c.rc_analytic_jac     = p.boolean();
     else if (key == "gn_bank_ic")          c.gn_bank_ic          = p.map_ss();
     else if (key == "anderson")            c.anderson            = p.boolean();
     else if (key == "anderson_m")          c.anderson_m          = std::stoi(p.str_or_num());
@@ -1120,6 +1127,7 @@ bool read_fastsync_field(JP& p, FastSyncConfig& c, const std::string& key) {
     else if (key == "trace_point")         c.trace_point         = std::stoi(p.str_or_num());
     else if (key == "trace_iter")          c.trace_iter          = std::stoi(p.str_or_num());
     else if (key == "trace_cumulative")    c.trace_cumulative    = p.boolean();
+    else if (key == "trace_show_v")        c.trace_show_v        = p.boolean();
     else if (key == "csv_save_enabled")    c.csv_save_enabled    = p.boolean();
     else if (key == "csv_output_path")     c.csv_output_path     = p.str();
     else if (key == "decimator_view")      p.skip_value();   // legacy, не используется

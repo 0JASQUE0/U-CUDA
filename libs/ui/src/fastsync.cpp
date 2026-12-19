@@ -554,11 +554,12 @@ static void draw_fs_plot_windows_manager(AppModel& model, const int method, cons
 // По X — время внутри окна синхронизации, по Y — ||Xm − Xs|| (лог-ось); на итерацию две
 // кривые: прямой проход сплошной (0 → window), обратный пунктиром (window → 0).
 // Счётчик итераций выбирает k; «Show 1..k» — все итерации до k, иначе только k-я.
+// У TRS_Riccati «Show V» добавляет V = eᵀP⁻¹e тем же цветом, тонкой линией с точками.
 static void draw_fastsync_trace_windows(AppModel& model, const GuiCallbacks& cb) {
     FastSyncAnalysisSession& s = model.fastsync_session;
     auto& renderers = ui_resource<std::map<int, std::unique_ptr<PlotRenderer>>, 3031>();
     auto& views     = ui_resource<std::map<int, std::unique_ptr<Plot2DView>>, 3032>();
-    struct TraceSeries { int gen = -1, k0 = -1, k1 = -1; std::vector<std::vector<double>> pts; };
+    struct TraceSeries { int gen = -1, k0 = -1, k1 = -1; bool v = false; std::vector<std::vector<double>> pts; };
     auto& series_cache = ui_resource<std::map<int, TraceSeries>, 3033>();
 
     for (int ci = 0; ci < (int)s.configs.size(); ++ci) {
@@ -616,6 +617,16 @@ static void draw_fastsync_trace_windows(AppModel& model, const GuiCallbacks& cb)
             ImGui::Checkbox("Show 1..k##fs_trace_cum", &c.trace_cumulative);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("On: iterations 1..k (colour runs from the first to the last).\nOff: iteration k only.");
+            const bool has_v = tr.v.size() == tr.err.size() && !tr.v.empty();
+            if (has_v) {
+                ImGui::SameLine();
+                ImGui::Checkbox("Show V##fs_trace_v", &c.trace_show_v);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("V = e^T P^-1 e over all variables: the error in units of the\n"
+                                      "Riccati covariance P. The Kalman filter decreases V on every\n"
+                                      "step (linear approximation), while ||e|| may rise for a while.");
+            }
+            const bool show_v = has_v && c.trace_show_v;
             k = (c.trace_iter <= 0 || c.trace_iter > cycles) ? cycles : c.trace_iter;
 
             if (busy) {
@@ -633,15 +644,18 @@ static void draw_fastsync_trace_windows(AppModel& model, const GuiCallbacks& cb)
                 const int k1 = std::min(k, tr.cycles);
                 const int k0 = c.trace_cumulative ? 1 : k1;
                 TraceSeries& ts = series_cache[ci];
-                const bool rebuilt = ts.gen != c.trace_generation || ts.k0 != k0 || ts.k1 != k1;
+                const bool rebuilt = ts.gen != c.trace_generation || ts.k0 != k0 || ts.k1 != k1 || ts.v != show_v;
+                const int n_src = show_v ? 2 : 1;           // 0 — ||e||, 1 — V
                 if (rebuilt) {
-                    ts.gen = c.trace_generation; ts.k0 = k0; ts.k1 = k1;
-                    ts.pts.assign((size_t)2 * (k1 - k0 + 1), {});
+                    ts.gen = c.trace_generation; ts.k0 = k0; ts.k1 = k1; ts.v = show_v;
+                    ts.pts.assign((size_t)2 * n_src * (k1 - k0 + 1), {});
+                    for (int src = 0; src < n_src; ++src)
                     for (int m = k0; m <= k1; ++m)
                         for (int dir = 0; dir < 2; ++dir) {
-                            std::vector<double>& p = ts.pts[(size_t)2 * (m - k0) + dir];
+                            std::vector<double>& p = ts.pts[(size_t)src * 2 * (k1 - k0 + 1) + (size_t)2 * (m - k0) + dir];
                             p.resize((size_t)2 * tr.lw);
-                            const double* e = &tr.err[(size_t)(2 * (m - 1) + dir) * tr.lw];
+                            const std::vector<double>& srcv = src == 0 ? tr.err : tr.v;
+                            const double* e = &srcv[(size_t)(2 * (m - 1) + dir) * tr.lw];
                             for (int q = 0; q < tr.lw; ++q) {
                                 // Обратный проход идёт по времени окна от window к 0.
                                 const int i = dir == 0 ? q : tr.lw - 1 - q;
@@ -666,26 +680,31 @@ static void draw_fastsync_trace_windows(AppModel& model, const GuiCallbacks& cb)
                 v.x_axis.name = "t in window";
                 v.y_axis.name = (tr.err_var >= 0 && tr.err_var < (int)s.vars.size())
                               ? "|e_" + s.vars[(size_t)tr.err_var] + "|" : std::string("||e||");
+                if (show_v) v.y_axis.name += ",  V = e^T P^-1 e";
                 const int n_it = k1 - k0 + 1;
-                v.show_legend = n_it <= 4;
+                v.show_legend = n_it <= (show_v ? 2 : 4);
 
-                std::vector<PlotSeriesInput> in((size_t)2 * n_it);
+                std::vector<PlotSeriesInput> in((size_t)2 * n_src * n_it);
+                for (int src = 0; src < n_src; ++src)
                 for (int m = k0; m <= k1; ++m) {
                     const float t = (n_it > 1) ? (float)(m - k0) / (float)(n_it - 1) : 1.0f;
                     const ImVec4 col = ImGui::ColorConvertU32ToFloat4(
                         cmap_sample_id(0.1f + 0.8f * t, colormap_id_or(c.colormap_idx, kColormapTurbo)));
                     for (int dir = 0; dir < 2; ++dir) {
-                        PlotSeriesInput& si = in[(size_t)2 * (m - k0) + dir];
-                        si.points   = ts.pts[(size_t)2 * (m - k0) + dir].data();
+                        const size_t at = (size_t)src * 2 * n_it + (size_t)2 * (m - k0) + dir;
+                        PlotSeriesInput& si = in[at];
+                        si.points   = ts.pts[at].data();
                         si.n_points = tr.lw;
-                        si.color    = ImVec4(col.x, col.y, col.z, 1.0f);
-                        si.label    = (dir == 0 ? "Forward " : "Backward ") + std::to_string(m);
-                        if (dir == 1) { si.dash_period_px = 10.0f; si.dash_on_px = 6.0f; }
+                        si.color    = ImVec4(col.x, col.y, col.z, src == 0 ? 1.0f : 0.55f);
+                        si.label    = std::string(src == 0 ? "" : "V ")
+                                    + (dir == 0 ? "Forward " : "Backward ") + std::to_string(m);
+                        if (src == 1)      { si.dash_period_px = dir == 0 ? 5.0f : 12.0f; si.dash_on_px = 2.0f; }
+                        else if (dir == 1) { si.dash_period_px = 10.0f; si.dash_on_px = 6.0f; }
                     }
                 }
                 std::vector<bool> vis(in.size(), true);
                 const int token = (int)(((unsigned)c.trace_generation * 7919u + (unsigned)k0 * 131071u
-                                         + (unsigned)k1) & 0x3fffffffu);
+                                         + (unsigned)k1 + (show_v ? 0x20000000u : 0u)) & 0x3fffffffu);
                 v.popup_extras = [&c, &cb, busy]() {
                     draw_export_menu_item(busy, cb, [&c](const std::string& p) {
                         data_export::export_fastsync_trace(c.result, c.trace, p);
@@ -1188,12 +1207,31 @@ static void draw_trs_controls(AppModel& model, SystemLibrary& lib, const int met
             InputNumStr("P0 (start)##rc_p0", c.rc_p0_text, kFieldW);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Start value P = P0 * I. P carries over between passes and cycles.");
+            ImGui::Checkbox("##rc_turn_on", &c.rc_turn_pump);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Pump P at every turn: at the start of each pass except the\n"
+                                  "first, P <- P + value * I. The backward pass then starts with\n"
+                                  "a strong gain instead of the small P left by the forward pass.");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!c.rc_turn_pump);
+            InputNumStr("P pump at turn##rc_turn", c.rc_turn_text, kFieldW - ImGui::GetFrameHeight()
+                                                                   - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::EndDisabled();
+            ImGui::Checkbox("Analytic Jacobian##rc_ajac", &c.rc_analytic_jac);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Step Jacobian from the symbolic df/dX of the system:\n"
+                                  "F = I + s A + s^2 A^2 / 2, A at the middle of the step (s = +-h).\n"
+                                  "Matches the CD step Jacobian to O(h^3); no finite-difference clones.\n"
+                                  "Not available for time-dependent, DAE or non-differentiable systems.");
+            ImGui::BeginDisabled(c.rc_analytic_jac);
             InputNumStr("fd step (relative)##rc_fd", c.gn_fd_text, kFieldW);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Jacobian of the model step by finite differences:\n"
                                   "one clone per variable, shifted by step * max(1, |x|).");
+            ImGui::EndDisabled();
             ImGui::TextDisabled("Per step: P <- F P F' + Q|h| I, K = P[:,obs] / (P_obs,obs + 1/|h|),\n"
-                                "X <- step(X) + K (Xm_obs - step(X)_obs). Backward pass: step with -h.");
+                                "X <- step(X) + K (Xm_obs - step(X)_obs). Backward pass: step with -h.\n"
+                                "Turn pump: P <- P + value * I before every pass but the first.");
         }
         const bool aa_allowed = (c.type_of_synch == 0 && c.error_estim != 7 && !rc);
         if (!gn && !rc) {

@@ -426,6 +426,8 @@ extern "C" __global__ void gnTrsAttrCUDA(
 // m — отсчёт мастера в новой точке. При малом h это фильтр Калмана–Бьюси
 // Ṗ = JP + PJᵀ − P hᵀh P / r + Q·I, K = P hᵀ / r. Масштаб задаёт только Q/r,
 // поэтому r = 1. P переносится между проходами и циклами; старт P = P0·I.
+// pTurn > 0 — подкачка на развороте: в начале каждого прохода, кроме самого
+// первого, P <- P + pTurn·I (обратный проход стартует с заметным K).
 //
 // Слейв стартует так же, как у PID_TRS (Slave init или мастер + случайный
 // отступ). Оценщики 0..6 — те же формулы и та же точка измерения, что у PID_TRS
@@ -435,6 +437,17 @@ extern "C" __global__ void gnTrsAttrCUDA(
 
 #define RC_R ((numb)1)
 
+// Analytic Jacobian: тело rcRhsJacobian подставляет codegen_rhs_jacobian, A = df/dX.
+// Якобиан шага F = I + s A + s²/2 A² с A в середине шага (X + Xp)/2: совпадает
+// с якобианом CD до O(h³) и при s -> -s обратим с той же точностью.
+#define RC_ANALYTIC_JAC {{RC_ANALYTIC_JAC}}
+#if RC_ANALYTIC_JAC
+__device__ __forceinline__ void rcRhsJacobian(const numb* X, const numb* a, numb* J)
+{
+{{RC_JAC_BODY}}
+}
+#endif
+
 __device__ __forceinline__ void rcStep(numb* X, numb* P, const numb mNext, const int obs,
                                        const numb* values, const numb hs, const numb Q,
                                        const numb fdRel, numb* zeros, const bool moveX)
@@ -443,6 +456,21 @@ __device__ __forceinline__ void rcStep(numb* X, numb* P, const numb mNext, const
     numb Xp[AMOUNTOFX], F[AMOUNTOFX * AMOUNTOFX];
     for (int j = 0; j < AMOUNTOFX; ++j) Xp[j] = X[j];
     gnModelStep(Xp, values, hs, zeros);
+#if RC_ANALYTIC_JAC
+    (void)fdRel;
+    {
+        numb Xm[AMOUNTOFX], A[AMOUNTOFX * AMOUNTOFX];
+        for (int j = 0; j < AMOUNTOFX; ++j) Xm[j] = (numb)0.5 * (X[j] + Xp[j]);
+        rcRhsJacobian(Xm, values, A);
+        const numb h2 = (numb)0.5 * hs * hs;
+        for (int i = 0; i < AMOUNTOFX; ++i)
+            for (int j = 0; j < AMOUNTOFX; ++j) {
+                numb a2 = 0;
+                for (int k = 0; k < AMOUNTOFX; ++k) a2 += A[i * AMOUNTOFX + k] * A[k * AMOUNTOFX + j];
+                F[i * AMOUNTOFX + j] = ((i == j) ? (numb)1 : (numb)0) + hs * A[i * AMOUNTOFX + j] + h2 * a2;
+            }
+    }
+#else
     for (int k = 0; k < AMOUNTOFX; ++k) {
         numb Xc[AMOUNTOFX];
         for (int j = 0; j < AMOUNTOFX; ++j) Xc[j] = X[j];
@@ -453,6 +481,7 @@ __device__ __forceinline__ void rcStep(numb* X, numb* P, const numb mNext, const
         const numb rd = (numb)1 / d;
         for (int j = 0; j < AMOUNTOFX; ++j) F[j * AMOUNTOFX + k] = (Xc[j] - Xp[j]) * rd;
     }
+#endif
     // Pp = F P Fᵀ + Q|h| I. P симметрична, поэтому Pp и новая P считаются только в
     // верхнем треугольнике (j >= i) и отражаются: симметрия точная, без усреднения.
     numb FP[AMOUNTOFX * AMOUNTOFX], Pp[AMOUNTOFX * AMOUNTOFX];
@@ -485,10 +514,37 @@ __device__ __forceinline__ void rcStep(numb* X, numb* P, const numb mNext, const
     for (int i = 0; i < AMOUNTOFX; ++i) zeros[AMOUNTOFX + i] = K[i];
 }
 
+// V = eᵀ P⁻¹ e, e = M − Xs по всем переменным: ошибка в единицах неуверенности
+// фильтра (функция Ляпунова Калмана–Бьюси). Холецкий в копии P; NaN, если P
+// не положительно определена.
+__device__ numb rcMahalanobis(const numb* M, const numb* Xs, const numb* P)
+{
+    numb L[AMOUNTOFX * AMOUNTOFX], y[AMOUNTOFX];
+    for (int i = 0; i < AMOUNTOFX; ++i)
+        for (int j = 0; j <= i; ++j) {
+            numb s = P[i * AMOUNTOFX + j];
+            for (int k = 0; k < j; ++k) s -= L[i * AMOUNTOFX + k] * L[j * AMOUNTOFX + k];
+            if (i == j) {
+                if (!(s > 0)) return (numb)nan("");
+                L[i * AMOUNTOFX + i] = sqrt(s);
+            } else {
+                L[i * AMOUNTOFX + j] = s / L[j * AMOUNTOFX + j];
+            }
+        }
+    numb v = 0;
+    for (int i = 0; i < AMOUNTOFX; ++i) {
+        numb s = M[i] - Xs[i];
+        for (int k = 0; k < i; ++k) s -= L[i * AMOUNTOFX + k] * y[k];
+        y[i] = s / L[i * AMOUNTOFX + i];
+        v += y[i] * y[i];
+    }
+    return v;
+}
+
 // Оценщик 7: log10 спектрального радиуса оператора цикла (среднее по циклам
 // после прогрева), как fsBenettinCycleExponent у PID_TRS.
 __device__ numb rcBenettin(const numb* M, const int LW, const int obs, const numb* values, const numb h,
-                           const numb Q, const numb P0, const numb fdRel, const numb maxValue,
+                           const numb Q, const numb P0, const numb pTurn, const numb fdRel, const numb maxValue,
                            const int cycles, const numb eps, const int gsWarmup)
 {
     if (!(eps > 0) || cycles <= 0) return fsDivergedError();
@@ -504,6 +560,8 @@ __device__ numb rcBenettin(const numb* M, const int LW, const int obs, const num
     numb sumLog10 = 0; int counted = 0;
     for (int m = 0; m < cycles; ++m) {
         for (int dir = 0; dir < 2; ++dir) {
+            if (pTurn > 0 && (m > 0 || dir > 0))
+                for (int i = 0; i < AMOUNTOFX; ++i) P[i * AMOUNTOFX + i] += pTurn;
             const numb hs = dir == 0 ? h : -h;
             for (int s = 0; s < LW - 1; ++s) {
                 const int i  = dir == 0 ? s : LW - 1 - s;      // точка мастера до шага
@@ -548,6 +606,7 @@ extern "C" __global__ void rcTrsAttrCUDA(
     const int obs,
     const numb Q,
     const numb P0,
+    const numb pTurn,             // подкачка P на развороте, 0 — выкл.
     const numb fdRel,
     const numb maxValue,
     numb* output,
@@ -556,6 +615,7 @@ extern "C" __global__ void rcTrsAttrCUDA(
     // История ошибки одной точки (nPts = 1): cellBase — индекс точки для отступа
     // Random IC, trace — 2 * cycles * LW, trace[(2m + dir) * LW + i] = ||M[i] − Xs||
     // в точке i окна, dir 0 — вперёд, 1 — назад. Ранних выходов и Беннеттина нет.
+    // Вторая половина буфера (ещё 2 * cycles * LW) — V = eᵀP⁻¹e в тех же точках.
     // Обычный расчёт: 0 и nullptr.
     const int cellBase,
     numb* trace)
@@ -566,7 +626,7 @@ extern "C" __global__ void rcTrsAttrCUDA(
     const numb* M = timeDomain + (size_t)idx * (size_t)preScaller * AMOUNTOFX;
 
     if (error_estim == 7 && trace == nullptr) {
-        output[idx] = rcBenettin(M, LW, obs, values, h, Q, P0, fdRel, maxValue, cycles, icEps, gsWarmup);
+        output[idx] = rcBenettin(M, LW, obs, values, h, Q, P0, pTurn, fdRel, maxValue, cycles, icEps, gsWarmup);
         if (progressCounter != nullptr) atomicAdd(progressCounter, 1);
         return;
     }
@@ -584,32 +644,46 @@ extern "C" __global__ void rcTrsAttrCUDA(
     for (int j = lo; j < hi; ++j) { const numb e = M[j] - Xs[j]; err_start += e * e; }
     err_start = sqrt(err_start);
 
+    numb* traceV = (trace != nullptr) ? trace + (size_t)2 * (size_t)cycles * (size_t)LW : nullptr;
     numb rms = 0;
     numb res = 0; bool done = false;
     for (int m = 0; m < cycles && !done; ++m) {
+        if (pTurn > 0 && m > 0)
+            for (int i = 0; i < AMOUNTOFX; ++i) P[i * AMOUNTOFX + i] += pTurn;
         for (int i = 0; i < LW - 1; ++i) {
             numb e2 = 0;
             for (int j = lo; j < hi; ++j) { const numb e = M[(size_t)i * AMOUNTOFX + j] - Xs[j]; e2 += e * e; }
-            if (trace != nullptr) trace[(size_t)(2 * m) * LW + i] = sqrt(e2);
+            if (trace != nullptr) {
+                trace[(size_t)(2 * m) * LW + i]  = sqrt(e2);
+                traceV[(size_t)(2 * m) * LW + i] = rcMahalanobis(M + (size_t)i * AMOUNTOFX, Xs, P);
+            }
             if (error_estim == 0 && m == cycles - 1) rms += e2;
             if ((error_estim == 1 && i == LW - 2) || (error_estim == 2 && m == cycles - 1 && i == LW - 2)) rms = e2;
             if (error_estim == 3 && trace == nullptr && sqrt(e2) <= (numb)FS_error_trs) { res = (numb)(i + 1) * h; done = true; break; }
             rcStep(Xs, P, M[(size_t)(i + 1) * AMOUNTOFX + obs], obs, values, h, Q, fdRel, zk, true);
         }
         if (done) break;
-        if (trace != nullptr)
-            trace[(size_t)(2 * m) * LW + LW - 1] = fsErrNorm(M + (size_t)(LW - 1) * AMOUNTOFX, Xs, lo, hi);
+        if (trace != nullptr) {
+            trace[(size_t)(2 * m) * LW + LW - 1]  = fsErrNorm(M + (size_t)(LW - 1) * AMOUNTOFX, Xs, lo, hi);
+            traceV[(size_t)(2 * m) * LW + LW - 1] = rcMahalanobis(M + (size_t)(LW - 1) * AMOUNTOFX, Xs, P);
+        }
         if (error_estim == 1) {
             if (trace == nullptr && sqrt(rms) <= (numb)FS_error_trs) { res = (numb)(m + 1); done = true; break; }
             rms = 0;
         }
+        if (pTurn > 0)
+            for (int i = 0; i < AMOUNTOFX; ++i) P[i * AMOUNTOFX + i] += pTurn;
         for (int i = LW - 1; i > 0; --i) {
-            if (trace != nullptr)
-                trace[(size_t)(2 * m + 1) * LW + i] = fsErrNorm(M + (size_t)i * AMOUNTOFX, Xs, lo, hi);
+            if (trace != nullptr) {
+                trace[(size_t)(2 * m + 1) * LW + i]  = fsErrNorm(M + (size_t)i * AMOUNTOFX, Xs, lo, hi);
+                traceV[(size_t)(2 * m + 1) * LW + i] = rcMahalanobis(M + (size_t)i * AMOUNTOFX, Xs, P);
+            }
             rcStep(Xs, P, M[(size_t)(i - 1) * AMOUNTOFX + obs], obs, values, -h, Q, fdRel, zk, true);
         }
-        if (trace != nullptr)
-            trace[(size_t)(2 * m + 1) * LW] = fsErrNorm(M, Xs, lo, hi);
+        if (trace != nullptr) {
+            trace[(size_t)(2 * m + 1) * LW]  = fsErrNorm(M, Xs, lo, hi);
+            traceV[(size_t)(2 * m + 1) * LW] = rcMahalanobis(M, Xs, P);
+        }
     }
 
     if (!done) {
