@@ -569,19 +569,22 @@ struct EngineModuleCache : EngineSources {
             // with cache_mu already held -- it would wait here holding the lock and deadlock.
             compile_done.wait(lk);                          // someone is: take their result
         }
-        if (!load_sources(err)) {
-            in_flight_keys.erase(key);
-            compile_done.notify_all();
-            return false;
-        }
+        // The key leaves in_flight_keys on every exit, an exception from load_sources or
+        // build included; otherwise a waiter for the same key would wait forever.
+        struct KeyRelease {
+            EngineModuleCache& self; const std::string& key; std::unique_lock<std::recursive_mutex>& lk;
+            ~KeyRelease() {
+                if (!lk.owns_lock()) lk.lock();
+                self.in_flight_keys.erase(key);
+                self.compile_done.notify_all();
+            }
+        } release{*this, key, lk};
+        if (!load_sources(err)) return false;
 
         T fresh;
         lk.unlock();
         const bool ok = build(fresh);   // seconds of NVRTC, lock released
         lk.lock();
-
-        in_flight_keys.erase(key);
-        compile_done.notify_all();
         if (!ok) return false;
         if (activate) cache_publish(pool, fresh, active);
         else          cache_store(pool, fresh, active.key);

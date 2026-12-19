@@ -129,7 +129,7 @@ std::string validate_class(const Request& r, const LyapClassOptions& o) {
         !(r.t_max/r.NT >= 2.0*o.backtrans+1.0 && r.t_max/r.NT+r.vector_transient/r.NT<INT_MAX) ||
         !(r.vector_transient>=0 && std::isfinite(r.h) && std::isfinite(r.eps)
           && std::isfinite(r.transient_time) && std::isfinite(r.NT)))
-        return "invalid lyapclass window or time range (need tmax/NT > 2*lc_backtrans)";
+        return "invalid lyapclass window or time range (need floor(tmax/NT) > 2*lc_backtrans)";
     if (!(o.angle>=0 && o.angle<=1.570796326794897 && o.gap>=0 && std::isfinite(o.gap)
           && o.angle_hyp>=0 && o.angle_hyp<=1.5707963267948966
           && o.speed>=0 && std::isfinite(o.speed)

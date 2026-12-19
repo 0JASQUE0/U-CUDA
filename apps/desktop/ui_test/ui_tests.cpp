@@ -61,6 +61,101 @@ static void show_menu_ctrl_shift_click(ImGuiTestContext* ctx, const char* label)
 void register_tests(ImGuiTestEngine* engine) {
     ImGuiTest* t = nullptr;
 
+    // Custom: Stop while the levels run cancels every sub-session, drops all level signatures and
+    // the slider timers, so a slider moved just before Stop does not queue slices once the cancelled
+    // runs end. Then an engine reset while Custom runs: it waits for the job, and the next Run
+    // computes and commits the level. Needs a loaded ODE system (Chen) and a GPU.
+    t = IM_REGISTER_TEST(engine, "custom", "stop_and_engine_reset");
+    t->TestFunc = [](ImGuiTestContext* ctx) {
+        AppModel* m = app_model();
+        IM_CHECK_NO_RET(m != nullptr);
+        if (!m) return;
+        ctx->SetRef("//MainHost");
+        ctx->ItemClick("Custom");
+        ctx->Yield(10);
+        // Run and Stop of the Custom controls: the window that holds "Stop / clear queue".
+        ImGuiID run_id = 0, stop_id = 0;
+        {
+            ImGuiContext& g = *ImGui::GetCurrentContext();
+            for (ImGuiWindow* w : g.Windows) {
+                if (!w->WasActive || w->Hidden) continue;
+                ImGuiTestItemList items;
+                ctx->GatherItems(&items, ImGuiTestRef(w->ID), 2);
+                ImGuiID run = 0, stop = 0;
+                for (int i = 0; i < items.GetSize(); ++i) {
+                    const ImGuiTestItemInfo* it = items.GetByIndex(i);
+                    if (std::strcmp(it->DebugLabel, "Run") == 0) run = it->ID;
+                    if (std::strcmp(it->DebugLabel, "Stop / clear queue") == 0) stop = it->ID;
+                }
+                if (run && stop) { run_id = run; stop_id = stop; break; }
+            }
+        }
+        IM_CHECK_NO_RET(run_id != 0 && stop_id != 0);
+        if (!run_id || !stop_id) return;
+        auto& cs = m->custom_session;
+        auto busy = [&] { return cs.any_in_flight() || !m->custom_queue().empty(); };
+        auto wait_idle = [&] { for (int i = 0; i < 20000 && busy(); ++i) ctx->Yield(); };
+        auto sig_empty = [](const CustomSession::LevelSig& s) {
+            return s.committed.empty() && s.pending.empty() && !s.pending_armed && !s.committed_ok;
+        };
+        wait_idle();
+
+        // 1. Stop during the run, with a slider "moved" just before it.
+        ctx->ItemClick(run_id);
+        ctx->Yield(2);
+        IM_CHECK_NO_RET(busy());
+        // The crosshair moves along X just before Stop: the held move must still reach the
+        // shared parameter field (when X sweeps a parameter), but run nothing.
+        const EffectiveSweep esx = effective_sweep_x(cs.shared);
+        const bool x_is_param = !esx.over_h && !esx.over_var
+                             && esx.par_index >= 0 && esx.par_index < (int)cs.params.size();
+        const double lo = parse_num(cs.shared.axis_x_lo_text, 0.0), hi = parse_num(cs.shared.axis_x_hi_text, 1.0);
+        const double new_fix = lo + 0.37 * (hi - lo);
+        cs.shared.fix_x_value = new_fix;
+        cs.shared.last_fix_x_change_time = ImGui::GetTime();
+        cs.shared.last_fix_y_change_time = ImGui::GetTime();
+        ctx->ItemClick(stop_id);
+        ctx->Yield(2);
+        IM_CHECK(m->custom_queue().empty());
+        IM_CHECK(cs.shared.last_fix_x_change_time <= 0.0 && cs.shared.last_fix_y_change_time <= 0.0);
+        for (int i = 0; i < 20000 && cs.any_in_flight(); ++i) ctx->Yield();
+        IM_CHECK(!cs.any_in_flight());
+        // Well past the slider debounce: nothing may be queued again.
+        const double t_end = ImGui::GetTime() + 1.5;
+        bool requeued = false;
+        while (ImGui::GetTime() < t_end) { ctx->Yield(); requeued |= busy(); }
+        IM_CHECK(!requeued);
+        ctx->LogInfo("[custom] X sweeps a parameter: %d", (int)x_is_param);
+        if (x_is_param)
+            IM_CHECK(cs.shared.param_values[cs.params[esx.par_index]] == fmt_num_shortest(new_fix));
+        IM_CHECK(cs.shared.last_fix_x_change_time == 0.0 && cs.shared.last_fix_y_change_time == 0.0);
+        IM_CHECK(sig_empty(cs.sig_l2d) && sig_empty(cs.sig_l1d) && sig_empty(cs.sig_l3));
+
+        // 2. Engine reset while Custom runs.
+        ctx->ItemClick(run_id);
+        ctx->Yield(2);
+        IM_CHECK_NO_RET(busy());
+        m->clear_custom_queue();          // the reset stops the running item; the rest must not start
+        m->reset_engine();   // returns once the job has stopped; its session is polled next frame
+        for (int i = 0; i < 30 && m->any_gpu_job_in_flight(); ++i) ctx->Yield();
+        IM_CHECK(!m->any_gpu_job_in_flight());
+        ctx->Yield(5);
+        wait_idle();
+        cs.invalidate_signatures();       // the cancelled run left its level pending: start clean
+
+        // 3. A full Run after the reset computes and commits every enabled level.
+        ctx->ItemClick(run_id);
+        ctx->Yield(2);
+        wait_idle();
+        ctx->Yield(5);
+        IM_CHECK(!busy());
+        ctx->LogInfo("[custom] committed: 2d %d, 1d %d, l3 %d",
+                     (int)cs.sig_l2d.committed_ok, (int)cs.sig_l1d.committed_ok, (int)cs.sig_l3.committed_ok);
+        if (cs.shared.level_2d_enabled) IM_CHECK(cs.sig_l2d.committed_ok);
+        if (cs.shared.level_1d_enabled) IM_CHECK(cs.sig_l1d.committed_ok);
+        if (cs.shared.level_phase_enabled) IM_CHECK(cs.sig_l3.committed_ok);
+    };
+
     t = IM_REGISTER_TEST(engine, "smoke", "startup");
     t->TestFunc = [](ImGuiTestContext* ctx) {
         ctx->Yield(5);

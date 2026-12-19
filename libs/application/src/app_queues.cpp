@@ -730,6 +730,7 @@ void AppModel::clear_custom_queue() { custom_queue_.clear(); }
 void AppModel::clear_all_queues() {
     // Custom items left in the queue will not run: its pending levels must not commit.
     if (!custom_queue_.empty()) custom_session.invalidate_signatures();
+    custom_session.hold_auto_recompute();
     parametric_queue_.clear();
     dft1d_queue_.clear();
     basins_queue_.clear();

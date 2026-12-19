@@ -797,7 +797,7 @@ bool draw_leaf_panel(AppModel& model, TreeSession& ts, TreeNode& n) {
                     "Backward warm-up blocks: the backward Ginelli iteration runs B blocks\n"
                     "before angles are taken, so the CLVs converge.\n"
                     "The first B forward blocks give no angles while the tangent basis\n"
-                    "converges. T/NT must exceed 2B.");
+                    "converges. The number of whole blocks floor(T/NT) must exceed 2B.");
             if (ImGui::TreeNode("Advanced##lc_more")) {
                 real("lc_gap", lc.gap,
                      "Minimal gap lambda_p - lambda_(p+1). A smaller gap means the split\n"
@@ -815,7 +815,7 @@ bool draw_leaf_panel(AppModel& model, TreeSession& ts, TreeNode& n) {
                 ImGui::TextDisabled("Auto: lc_zero = -1, lc_p = 0");
                 ImGui::TreePop();
             }
-            ImGui::TextWrapped("GPU, fixed step. The number of blocks T/NT must exceed 2B.");
+            ImGui::TextWrapped("GPU, fixed step. The number of whole blocks floor(T/NT) must exceed 2B.");
         }
         break;
     }

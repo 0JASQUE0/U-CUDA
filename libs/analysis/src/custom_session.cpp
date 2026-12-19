@@ -477,10 +477,14 @@ void CustomSession::request_cancel_all() {
     phase_session.request_cancel();
     basins_session.request_cancel();
     invalidate_signatures();
-    // A slider moved just before Stop would otherwise re-queue the slices
-    // once the cancelled runs finish.
-    shared.last_fix_x_change_time = 0.0;
-    shared.last_fix_y_change_time = 0.0;
+    hold_auto_recompute();
+}
+
+void CustomSession::hold_auto_recompute() {
+    // A slider move that has not settled is kept as a negative time: the settle code then
+    // only copies the new crosshair into the shared fields and queues nothing.
+    for (double* t : {&shared.last_fix_x_change_time, &shared.last_fix_y_change_time})
+        if (*t > 0.0) *t = -*t;
 }
 
 void CustomSession::invalidate_signatures() {
@@ -737,7 +741,7 @@ void CustomSession::commit_pending_signatures() {
     else l3_ok = !basins_session.configs.empty() && basins_session.configs[0].last_run_ok;
 
     auto commit = [](LevelSig& sig, bool ok) {
-        if (!sig.pending_armed) return;
+        if (!sig.pending_armed) { sig.launch_failed = false; return; }
         sig.committed     = sig.pending;
         sig.committed_ok  = ok && !sig.launch_failed;
         sig.pending_armed = false;
@@ -763,13 +767,18 @@ void CustomSession::arm_auto_recompute_signatures(bool x_slices, bool y_slices, 
         // Нетронутая половина срезов должна быть посчитана при тех же полях и своей фиксации
         // (Y-срезы — при fix_x, X-срезы — при fix_y), иначе уровень остаётся грязным для Run.
         const std::string& c = sig_l1d.committed;
-        if (!sig_l1d.committed_ok || c.compare(0, base.size(), base) != 0) return;
+        // Half of the level is recomputed but the level cannot be confirmed: a Run must
+        // recompute it, even if the sliders go back to the committed values.
+        if (!sig_l1d.committed_ok || c.compare(0, base.size(), base) != 0) {
+            sig_l1d.committed_ok = false;
+            return;
+        }
         const std::string tail = c.substr(base.size());
         const bool kept_ok = x_slices
             ? tail.compare(0, fx.size(), fx) == 0
             : tail.size() >= fy.size() && tail.compare(tail.size() - fy.size(), fy.size(), fy) == 0
                                        && tail.compare(0, 3, "fx=") == 0;
-        if (!kept_ok) return;
+        if (!kept_ok) { sig_l1d.committed_ok = false; return; }
     }
     arm(sig_l1d, base + fx + fy);
 }
