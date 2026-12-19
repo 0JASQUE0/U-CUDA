@@ -299,8 +299,7 @@ void draw_2d_leaf(AppModel& model, TreeSession& ts, const TreeNode& n, TreeLeafR
         hv.value_name = "period";
         hv.value_is_regime_code = true;
     }
-    if (hv.class_palette) hv.draw_class_legend();
-    else if (ls_cfg && hv.display_exponent_idx<=-3 && hv.display_exponent_idx>=-4)
+    if (!hv.class_palette && ls_cfg && hv.display_exponent_idx<=-3 && hv.display_exponent_idx>=-4)
         ImGui::TextDisabled("log10(rad)");
     const double* vals = ls_plane ? ls_plane : values;
     // Основное окно гасит запрос конфига; любое окно подгоняется под новое поколение данных.

@@ -113,24 +113,61 @@ void HeatmapView::upload_overlay(int nx, int ny, const unsigned char* mask) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void HeatmapView::draw_class_legend() const {
-    static const char* labels[] = {"-1 No data", "0 Regular", "1 Quasi",
-                                   "2 Pseudo", "3 Hyp. candidate", "4 Undecided"};
-    const float size = ImGui::GetTextLineHeight();
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-    for (int i=0; i<6; ++i) {
-        const float width = size + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(labels[i]).x;
-        if (i && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width < right)
-            ImGui::SameLine();
-        const auto* rgb = class_colors+3*i;
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddRectFilled(p,ImVec2(p.x+size,p.y+size),
-            ImGui::ColorConvertFloat4ToU32(ImVec4(rgb[0],rgb[1],rgb[2],1)));
-        ImGui::Dummy(ImVec2(size,size));
-        ImGui::SameLine();
-        ImGui::TextUnformatted(labels[i]);
-    }
+namespace {
+// Attractor classes of the LyapClass layer, index = class + 1 (-1 .. 4); colours are
+// HeatmapView::class_colors. Same names as the LyapClass reference.
+const char* const kClassNames[6] = {
+    "No data", "Regular", "Quasiattractor", "Pseudohyperbolic attractor",
+    "Hyperbolicity candidate", "Undecided"
+};
+// Short names for the legend; the tooltips keep the full ones.
+const char* const kClassShort[6] = {
+    "No data", "Regular", "Quasiattractor", "Pseudohyperbolic",
+    "Hyperbolicity cand.", "Undecided"
+};
+// What each class means (LyapClass reference): p splits E^cu from E^ss, q counts the positive
+// exponents without the flow direction.
+const char* const kClassNotes[6] = {
+    "The orbit diverged, or the covariant vectors (CLV) failed on a chaotic orbit. "
+    "The spectrum is kept.",
+    "No positive exponent apart from the flow direction (q = 0): equilibrium, cycle or torus.",
+    "Chaotic (q > 0), but the angle between E^cu and E^ss falls below lc_angle: "
+    "tangencies, no pseudohyperbolicity.",
+    "Chaotic. E^cu and E^ss stay apart (angle >= lc_angle) and E^cu expands volume, "
+    "but the stricter hyperbolicity test fails.",
+    "Pseudohyperbolic, and the angles at q (and q+1 for autonomous flows) stay >= "
+    "max(lc_angle, lc_angle_hyp) with no extra neutral exponent. "
+    "A numerical test, not a proof of hyperbolicity.",
+    "Chaotic, but the test is not reliable: p = 0, gap at p below lc_gap, spectrum not "
+    "converged (unsorted), or E^cu of a manual lc_p does not expand volume."
+};
+// Explanation text wrapped at a readable width (tooltips have no width of their own).
+void class_note(int i) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 30.0f * ImGui::GetFontSize());
+    ImGui::TextDisabled("%s", kClassNotes[i]);
+    ImGui::PopTextWrapPos();
 }
+int class_index(double v) {
+    const int k = (int)std::lround(v);
+    return (v == (double)k && k >= -1 && k <= 4) ? k + 1 : -1;
+}
+const char* class_name(double v) {
+    const int i = class_index(v);
+    return i >= 0 ? kClassNames[i] : nullptr;
+}
+// Legend rows of the classes present on the map (present[i] for class i - 1), in class order.
+std::vector<LegendEntry> class_legend_entries(const bool* present, std::vector<int>& classes) {
+    std::vector<LegendEntry> e;
+    classes.clear();
+    for (int i = 0; i < 6; ++i) {
+        if (!present[i]) continue;
+        const float* rgb = HeatmapView::class_colors + 3 * i;
+        e.push_back({ kClassShort[i], ImVec4(rgb[0], rgb[1], rgb[2], 1.0f) });
+        classes.push_back(i);
+    }
+    return e;
+}
+} // namespace
 
 void HeatmapView::ensure_tex(int src_w, int src_h) {
     const int w = std::min(src_w, heatmap_max_tex_side());
@@ -441,9 +478,9 @@ void HeatmapView::render(PlotRenderer& renderer,
     const bool x_shown = show_x_ticks || show_x_label;
     const bool y_shown = show_y_ticks || show_y_label;
     const float compact = plot_compact_margin();
-    const float margin_left   = (!fit || x_shown || y_shown) ? left_margin_px_ : compact;
-    const float margin_top    = (!fit || y_shown || show_colorbar) ? 20.0f : compact;
-    const float margin_bottom = (!fit || x_shown || y_shown || show_colorbar)
+    float margin_left   = (!fit || x_shown || y_shown) ? left_margin_px_ : compact;
+    float margin_top    = (!fit || y_shown || show_colorbar) ? 20.0f : compact;
+    float margin_bottom = (!fit || x_shown || y_shown || show_colorbar)
                               ? std::max(plot_bottom_margin_for(show_x_ticks, show_x_label),
                                          show_colorbar ? plot_text_line_height() * 0.5f + 4.0f : 0.0f)
                               : compact;
@@ -470,8 +507,34 @@ void HeatmapView::render(PlotRenderer& renderer,
     const int max_ticks = (int)(0.95f * plot_h / std::max(1.0f, 1.4f * plot_text_line_height()));
     const auto tick_vals = show_colorbar ? colorbar_ticks(vmin_raw, vmax_raw, n_disc, max_ticks)
                                          : std::vector<ColorbarTick>{};
-    const float margin_right = show_colorbar ? colorbar_total_width(tick_vals)
-                             : (!fit || x_shown) ? 20.0f : compact;
+    float margin_right = show_colorbar ? colorbar_total_width(tick_vals)
+                       : (!fit || x_shown) ? 20.0f : compact;
+    // Class layer: the classes are named in a legend like the series of a 2D plot (same
+    // placement, box and menu); an outside location takes its room from the margins.
+    const bool legend_on = class_palette && wp.legend;
+    std::vector<LegendEntry> legend_entries;
+    std::vector<int> legend_classes;   // class index (class + 1) of each legend row
+    ImVec2 legend_sz(0.0f, 0.0f);
+    if (class_palette && values && (class_present_gen_ != data_generation
+                                    || class_present_n_ != (size_t)nx * (size_t)ny)) {
+        // Which classes the map shows: scanned once per data generation, not per frame.
+        class_present_gen_ = data_generation;
+        class_present_n_   = (size_t)nx * (size_t)ny;
+        std::fill(class_present_, class_present_ + 6, false);
+        for (size_t k = 0; k < class_present_n_; ++k) {
+            const int i = class_index(values[k]);
+            class_present_[i >= 0 ? i : 0] = true;   // anything else is drawn as no data
+        }
+    }
+    if (legend_on) {
+        legend_entries = class_legend_entries(class_present_, legend_classes);
+        legend_sz = legend_size(legend_entries, std::vector<bool>(legend_entries.size(), true),
+                                wp.legend_place.columns);
+        float plot_h_margin_top = margin_top, plot_h_margin_bottom = margin_bottom;
+        legend_reserve_margins(wp.legend_place.location, legend_sz,
+                               margin_left, plot_h_margin_top, margin_right, plot_h_margin_bottom);
+        margin_top = plot_h_margin_top; margin_bottom = plot_h_margin_bottom;
+    }
 
     int plot_w = std::max(64, (int)(avail_size.x - margin_left - margin_right));
 
@@ -694,6 +757,19 @@ void HeatmapView::render(PlotRenderer& renderer,
     }
     overlay_mask = nullptr;   // одноразовый: см. heatmap_view.h
 
+    // 6c. Class legend, interaction pass: before the plot button, so the legend gets its clicks
+    //     and drags. A click does not hide a class (the map has no per-class visibility).
+    LegendFrame legend_frame;
+    legend_frame.plot_min  = img_pos;
+    legend_frame.plot_max  = ImVec2(img_pos.x + plot_w, img_pos.y + plot_h);
+    legend_frame.block_min = block_origin;
+    legend_frame.block_max = ImVec2(block_origin.x + avail_size.x, block_origin.y + avail_size.y);
+    std::vector<bool> legend_vis(legend_entries.size(), true);
+    const std::vector<bool> legend_all(legend_entries.size(), true);
+    if (legend_on)
+        draw_legend(dl, legend_frame, wp.legend_place, legend_entries, legend_vis, legend_all,
+                    owner_id, LegendPass::Interact);
+
     // 7. Hit-test'ы — отдельные кнопки для плота и для зон осей. Pan по X / Y
     //    через drag ЛКМ в самой оси (как у Plot2DView), общий pan/zoom — ЛКМ
     //    drag / колесо в самом плоте, rect-zoom — drag ПКМ.
@@ -744,7 +820,9 @@ void HeatmapView::render(PlotRenderer& renderer,
         if (ImGui::MenuItem("Invert Y", nullptr, &y_axis.invert)) { wp.invert_y = y_axis.invert; ImGui::MarkIniSettingsDirty(); }
         ImGui::Separator();
         plot_toolbar_menu();   // элементы тулбара окна (plot_axis.h)
-        plot_show_menu(wp, PlotShowColorbar | PlotShowAxes2D | PlotShowSmooth);
+        plot_show_menu(wp, class_palette ? (PlotShowLegend | PlotShowAxes2D)
+                                         : (PlotShowColorbar | PlotShowAxes2D | PlotShowSmooth));
+        if (class_palette) plot_legend_menu(wp, false);
         ImGui::Separator();
         ImGui::Checkbox("Discrete colorbar", &discrete);
         if (discrete) {
@@ -1414,8 +1492,37 @@ void HeatmapView::render(PlotRenderer& renderer,
                       (float)plot_h, vmin, vmax, cmap_eff,
                       reverse_colormap, n_disc, tick_vals);
 
+    // 10a. Class legend hover: what every class means.
+    bool legend_hov = false;
+    if (legend_on && legend_sz.x > 0.0f) {
+        const ImVec2 o = legend_origin(wp.legend_place.location, wp.legend_place, legend_sz, legend_frame);
+        legend_hov = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)
+                  && ImGui::IsMouseHoveringRect(o, ImVec2(o.x + legend_sz.x, o.y + legend_sz.y))
+                  && !ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        if (legend_hov) {
+            ImGui::BeginTooltip();
+            for (size_t r = 0; r < legend_classes.size(); ++r) {
+                const int i = legend_classes[r];
+                const float* rgb = class_colors + 3 * i;
+                const float sz = ImGui::GetTextLineHeight();
+                const ImVec2 q = ImGui::GetCursorScreenPos();
+                ImGui::GetWindowDrawList()->AddRectFilled(q, ImVec2(q.x + sz, q.y + sz),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(rgb[0], rgb[1], rgb[2], 1.0f)));
+                ImGui::GetWindowDrawList()->AddRect(q, ImVec2(q.x + sz, q.y + sz), IM_COL32(0, 0, 0, 90));
+                ImGui::Dummy(ImVec2(sz, sz));
+                ImGui::SameLine();
+                ImGui::Text("%d  %s", i - 1, kClassNames[i]);
+                ImGui::Indent(sz + ImGui::GetStyle().ItemSpacing.x);
+                class_note(i);
+                ImGui::Unindent(sz + ImGui::GetStyle().ItemSpacing.x);
+                if (r + 1 < legend_classes.size()) ImGui::Spacing();
+            }
+            ImGui::EndTooltip();
+        }
+    }
+
     // 10. Hover-tooltip: (p1, p2, λ) по позиции курсора.
-    if (plot_hov && step_x > 0.0 && step_y > 0.0) {
+    if (plot_hov && !legend_hov && step_x > 0.0 && step_y > 0.0) {
         // Курсор в vis-домене: тот же маппинг, что у UV/ticks выше (учитывает
         // invert, см. screen_to_world).
         double dx, dy; mouse_world(dx, dy);
@@ -1439,7 +1546,13 @@ void HeatmapView::render(PlotRenderer& renderer,
                                : (swap_axes ? regime_of(iy, ix) : regime_of(ix, iy));
             const bool special = !std::isfinite(v) || v == 999.0 || v == -999.0;
             ImGui::BeginTooltip();
-            if (regime && value_code && !special)
+            const char* cls = class_palette && !special ? class_name(v) : nullptr;
+            if (cls) {
+                ImGui::Text("%s = %.6g\n%s = %.6g\n%s %d: %s", xn, snap_x, yn, snap_y, value_nm,
+                            (int)std::lround(v), cls);
+                class_note(class_index(v));
+            }
+            else if (regime && value_code && !special)
                 ImGui::Text("%s = %.6g\n%s = %.6g\n%s (%.6g)", xn, snap_x, yn, snap_y, regime, v);
             else if (special && regime)
                 ImGui::Text("%s = %.6g\n%s = %.6g\n%s", xn, snap_x, yn, snap_y, regime);
@@ -1497,4 +1610,9 @@ void HeatmapView::render(PlotRenderer& renderer,
     if (plot_hov && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         do_autofit(param_lo_x, param_hi_x, param_lo_y, param_hi_y);
     }
+
+    // 12. Class legend, drawing pass: last, on top of the map, its frame and overlays.
+    if (legend_on)
+        draw_legend(dl, legend_frame, wp.legend_place, legend_entries, legend_vis, legend_all,
+                    owner_id, LegendPass::Draw);
 }

@@ -55,8 +55,9 @@ void draw_colorbar(ImDrawList* dl, ImVec2 top_left, float height,
 
 class HeatmapView {
 public:
+    // LyapClass layer: values are classes -1..4, drawn in class_colors and named in a legend
+    // (window legend settings) instead of a colorbar.
     bool class_palette = false;
-    void draw_class_legend() const;
     // Class -1 through 4, shared by the heatmap shader and the legend.
     static constexpr float class_colors[18] = {
         189/255.f,189/255.f,189/255.f, 1,1,1, 69/255.f,117/255.f,180/255.f,
@@ -65,6 +66,10 @@ public:
     AxisInfo x_axis;
     AxisInfo y_axis;
     bool view_valid = false;
+    // Classes present on the map (index = class + 1), for the class legend; per data generation.
+    int    class_present_gen_ = -1;
+    size_t class_present_n_   = 0;
+    bool   class_present_[6]  = {};
     int  data_gen_cached = -1;
     // Забыть поколения данных и оверлея и вид: следующий render() перезальёт текстуры и сделает автофит.
     void invalidate() { view_valid = false; data_gen_cached = -1; overlay_gen_cached_ = -1; }

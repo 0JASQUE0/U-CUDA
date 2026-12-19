@@ -242,6 +242,10 @@ void draw_legend(ImDrawList* dl,
         ImVec2 mmax = ImVec2(mmin.x + marker_w, row_y + row_h - 2);
         if (do_visual) {
             dl->AddRectFilled(mmin, mmax, cu);
+            // A near-white swatch vanishes on a light legend box: give it a thin outline.
+            const ImVec4 sc = ImGui::ColorConvertU32ToFloat4(cu);
+            if (0.299f * sc.x + 0.587f * sc.y + 0.114f * sc.z > 0.85f)
+                dl->AddRect(mmin, mmax, (plot_col_text() & ~IM_COL32_A_MASK) | (110u << IM_COL32_A_SHIFT));
             // Рамка на наведении именно КВАДРАТА — подсказка, что ПКМ по нему
             // (и только по нему, не по подписи) открывает выбор цвета.
             if (out_clicks && ImGui::IsMouseHoveringRect(mmin, mmax, false))
