@@ -1,5 +1,9 @@
 # Developer and runtime tools
 
+The optional [precision worker](precision/README.md) runs TLFloat trajectories on Windows.
+The [local MCP server](mcp/README.md) controls opt-in desktop instances. See
+[background precision jobs](../apps/desktop/TLFloat.md) for experiments, comparisons and CSV export.
+
 Tools are auxiliary programs that are not linked into C++ targets. Currently [ocr](ocr/README.md) contains the optional Python recognition server and its pinned environment. Runtime packaging copies the server beside executables; Python packages are installed separately.
 
 ## Code graph (graphify)
