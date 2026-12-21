@@ -38,6 +38,8 @@ std::string prewarm_sig(const std::string& session_id, const Cfg& c) {
     std::string s = session_id;
     s += '\x1f';
     s += c.scheme;
+    s += '\x1f';
+    s += c.numeric_precision;
     s += c.mode_2d              ? "|2d" : "|1d";
     s += c.sweep_over_var       ? 'v' : '-';
     s += c.sweep_over_h         ? 'h' : '-';
@@ -107,8 +109,7 @@ void AppModel::poll_parametric_prewarm() {
 
     if (!task) return;
     // Движок создаётся тут же: CUDA-контекст он поднимает лениво, уже в фоновом потоке.
-    if (!parametric_engine) parametric_engine = std::make_unique<ParametricEngine>();
-    ParametricEngine* eng = parametric_engine.get();
+    ParametricEngine* eng = &ensure_engine();
     parametric_prewarm_future = std::async(std::launch::async,
                                            [eng, task = std::move(task)] { task(*eng); });
 }
@@ -149,7 +150,6 @@ bool AppModel::start_next_in_parametric_queue() {
         ls_session.in_flight ||
         metrics_session.in_flight) return false;
     if (parametric_queue_.empty()) return false;
-    if (!parametric_engine) parametric_engine = std::make_unique<ParametricEngine>();
     while (!parametric_queue_.empty()) {
         ParametricQueueItem it = parametric_queue_.front();
         parametric_queue_.pop_front();
@@ -157,19 +157,19 @@ bool AppModel::start_next_in_parametric_queue() {
         switch (it.kind) {
         case ParametricQueueItem::Kind::Bifurcation:
             if (it.index >= 0 && it.index < (int)bifurcation_session.diagrams.size())
-                ok = bifurcation_session.run_async(*parametric_engine, it.index);
+                ok = run_bifurcation(it.index);
             break;
         case ParametricQueueItem::Kind::LLE:
             if (it.index >= 0 && it.index < (int)lle_session.curves.size())
-                ok = lle_session.run_async(*parametric_engine, it.index);
+                ok = run_lle(it.index);
             break;
         case ParametricQueueItem::Kind::LS:
             if (it.index >= 0 && it.index < (int)ls_session.curves.size())
-                ok = ls_session.run_async(*parametric_engine, it.index);
+                ok = run_ls(it.index);
             break;
         case ParametricQueueItem::Kind::Metrics:
             if (it.index >= 0 && it.index < (int)metrics_session.configs.size())
-                ok = metrics_session.run_async(*parametric_engine, it.index);
+                ok = run_metrics(it.index);
             break;
         }
         if (ok) { prewarm_rest_of_parametric_queue(); return true; }
@@ -229,7 +229,7 @@ void pin_fixed_ic(std::map<std::string,std::string>& ic,
 bool AppModel::start_next_in_custom_queue() {
     if (custom_session.any_in_flight()) return false;
     if (custom_queue_.empty()) return false;
-    if (!parametric_engine) parametric_engine = std::make_unique<ParametricEngine>();
+    auto& engine = ensure_engine();
 
     using K = CustomQueueItem::Kind;
     auto& cs = custom_session;
@@ -244,19 +244,19 @@ bool AppModel::start_next_in_custom_queue() {
         case K::Bif2D:
             if (cs.bif_session.diagrams.size() > 0) {
                 apply_shared_to_bif2d(shared, cs.bif_session.diagrams[0]);
-                ok = cs.bif_session.run_async(*parametric_engine, 0);
+                ok = cs.bif_session.run_async(engine, 0);
             }
             break;
         case K::LLE2D:
             if (cs.lle_session.curves.size() > 0) {
                 apply_shared_to_lle2d(shared, cs.lle_session.curves[0]);
-                ok = cs.lle_session.run_async(*parametric_engine, 0);
+                ok = cs.lle_session.run_async(engine, 0);
             }
             break;
         case K::LS2D:
             if (cs.ls_session.curves.size() > 0) {
                 apply_shared_to_ls2d(shared, cs.ls_session.curves[0]);
-                ok = cs.ls_session.run_async(*parametric_engine, 0);
+                ok = cs.ls_session.run_async(engine, 0);
             }
             break;
 
@@ -269,7 +269,7 @@ bool AppModel::start_next_in_custom_queue() {
                 pin_fixed_param(c.param_values, cs.params, swy, shared.fix_y_value);
                 pin_fixed_ic   (c.initial_conditions, cs.vars, swy, shared.fix_y_value);
                 pin_fixed_h    (c.h_text, swy, shared.fix_y_value);
-                ok = cs.bif_session.run_async(*parametric_engine, 1);
+                ok = cs.bif_session.run_async(engine, 1);
             }
             break;
         case K::Bif1D_Y:
@@ -280,7 +280,7 @@ bool AppModel::start_next_in_custom_queue() {
                 pin_fixed_param(c.param_values, cs.params, swx, shared.fix_x_value);
                 pin_fixed_ic   (c.initial_conditions, cs.vars, swx, shared.fix_x_value);
                 pin_fixed_h    (c.h_text, swx, shared.fix_x_value);
-                ok = cs.bif_session.run_async(*parametric_engine, 2);
+                ok = cs.bif_session.run_async(engine, 2);
             }
             break;
         case K::LLE1D_X:
@@ -291,7 +291,7 @@ bool AppModel::start_next_in_custom_queue() {
                 pin_fixed_param(c.param_values, cs.params, swy, shared.fix_y_value);
                 pin_fixed_ic   (c.initial_conditions, cs.vars, swy, shared.fix_y_value);
                 pin_fixed_h    (c.h_text, swy, shared.fix_y_value);
-                ok = cs.lle_session.run_async(*parametric_engine, 1);
+                ok = cs.lle_session.run_async(engine, 1);
             }
             break;
         case K::LLE1D_Y:
@@ -302,7 +302,7 @@ bool AppModel::start_next_in_custom_queue() {
                 pin_fixed_param(c.param_values, cs.params, swx, shared.fix_x_value);
                 pin_fixed_ic   (c.initial_conditions, cs.vars, swx, shared.fix_x_value);
                 pin_fixed_h    (c.h_text, swx, shared.fix_x_value);
-                ok = cs.lle_session.run_async(*parametric_engine, 2);
+                ok = cs.lle_session.run_async(engine, 2);
             }
             break;
         case K::LS1D_X:
@@ -313,7 +313,7 @@ bool AppModel::start_next_in_custom_queue() {
                 pin_fixed_param(c.param_values, cs.params, swy, shared.fix_y_value);
                 pin_fixed_ic   (c.initial_conditions, cs.vars, swy, shared.fix_y_value);
                 pin_fixed_h    (c.h_text, swy, shared.fix_y_value);
-                ok = cs.ls_session.run_async(*parametric_engine, 1);
+                ok = cs.ls_session.run_async(engine, 1);
             }
             break;
         case K::LS1D_Y:
@@ -324,7 +324,7 @@ bool AppModel::start_next_in_custom_queue() {
                 pin_fixed_param(c.param_values, cs.params, swx, shared.fix_x_value);
                 pin_fixed_ic   (c.initial_conditions, cs.vars, swx, shared.fix_x_value);
                 pin_fixed_h    (c.h_text, swx, shared.fix_x_value);
-                ok = cs.ls_session.run_async(*parametric_engine, 2);
+                ok = cs.ls_session.run_async(engine, 2);
             }
             break;
 
@@ -338,7 +338,7 @@ bool AppModel::start_next_in_custom_queue() {
             if (cs.basins_session.configs.size() > 0) {
                 auto& c = cs.basins_session.configs[0];
                 apply_shared_to_basins(shared, c);
-                ok = cs.basins_session.run_async(*parametric_engine, 0);
+                ok = cs.basins_session.run_async(engine, 0);
             }
             break;
         }
@@ -408,28 +408,20 @@ static bool run_next_queued_with(Session& s, std::deque<Item>& q, Run run) {
     return false;
 }
 
-template <class Session, class Item>
-static bool run_next_queued(Session& s, std::deque<Item>& q, std::unique_ptr<ParametricEngine>& engine) {
-    return run_next_queued_with(s, q, [&](int idx) {
-        if (!engine) engine = std::make_unique<ParametricEngine>();
-        return s.run_async(*engine, idx);
-    });
-}
-
 bool AppModel::start_next_in_dft1d_queue() {
-    return run_next_queued(dft1d_session, dft1d_queue_, parametric_engine);
+    return run_next_queued_with(dft1d_session, dft1d_queue_, [&](int idx) { return run_dft1d(idx); });
 }
 
 bool AppModel::start_next_in_basins_queue() {
-    return run_next_queued(basins_session, basins_queue_, parametric_engine);
+    return run_next_queued_with(basins_session, basins_queue_, [&](int idx) { return run_basins(idx); });
 }
 
 bool AppModel::start_next_in_order_queue() {
-    return run_next_queued(order_session, order_queue_, parametric_engine);
+    return run_next_queued_with(order_session, order_queue_, [&](int idx) { return run_order(idx); });
 }
 
 bool AppModel::start_next_in_network_queue() {
-    return run_next_queued(network_session, network_queue_, parametric_engine);
+    return run_next_queued_with(network_session, network_queue_, [&](int idx) { return run_network(idx); });
 }
 
 bool AppModel::start_next_in_neural_queue() {
@@ -437,7 +429,7 @@ bool AppModel::start_next_in_neural_queue() {
 }
 
 bool AppModel::start_next_in_fastsync_queue() {
-    if (run_next_queued(fastsync_session, fastsync_queue_, parametric_engine)) return true;
+    if (run_next_queued_with(fastsync_session, fastsync_queue_, [&](int idx) { return run_fastsync(idx); })) return true;
     // История ошибки выбранной точки (щелчок по траектории) — после очереди общих расчётов.
     if (fastsync_session.in_flight || !fastsync_queue_.empty()) return false;
     bool pending = false;
@@ -653,7 +645,7 @@ void TrajTimeEstimator::start_cost(const std::string& key, const std::string& bo
 }
 
 ParametricEngine& AppModel::ensure_engine() {
-    if (!parametric_engine) parametric_engine = std::make_unique<ParametricEngine>();
+    if (!parametric_engine) parametric_engine = std::make_unique<ParametricEngine>(trajectory_precision_from_env());
     return *parametric_engine;
 }
 

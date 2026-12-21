@@ -17,6 +17,10 @@ struct GuiCallbacks {
     std::function<std::string()> pick_open_file_text;
     // Диалог открытия схемы для вкладки DAE: SPICE-netlist или .kicad_sch.
     std::function<std::string()> pick_open_file_circuit;
+    // One-frame requests, routed through the same session initialisation as a manual click.
+    int requested_mode = -1;
+    int requested_layout = -1; // DockLayoutPreset for the requested mode
+    int requested_parametric_group = -1; // 0=BD, 1=LLE, 2=LS, 3=Metrics
 };
 
 // Рисует один кадр интерфейса. lib — библиотека систем (вкладка Library).

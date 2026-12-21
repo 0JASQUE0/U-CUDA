@@ -243,7 +243,9 @@ LLE1DResult ParametricEngine::Impl::run_lle_1d(const LLE1DRequest& req) {
         if (ad) res.ad_stats.assign((size_t)nPts * 4, 0.0);
 
         // Главный цикл (порт NonLinAnal LLE1D:2403-2496)
+        BatchControl control(req,"Lyapunov exponent");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             LLE_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
@@ -688,7 +690,9 @@ LLE2DResult ParametricEngine::Impl::run_lle_2d(const LLE2DRequest& req) {
             std::ofstream trunc(OUT_FILE_PATH); trunc.close();
         }
 
+        BatchControl control(req,"Lyapunov exponent");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             LLE2_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).

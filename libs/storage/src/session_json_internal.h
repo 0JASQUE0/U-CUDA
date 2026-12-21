@@ -24,6 +24,9 @@ namespace ucuda::storage_detail {
 
     void jstr(std::ostringstream& o, const std::string& v) ;
 
+    void write_numeric_precision(std::ostringstream& o, const std::string& precision,
+                                 const char* prefix, const char* suffix);
+
 
     void jmap(std::ostringstream& o, const std::map<std::string, std::string>& m) ;
 

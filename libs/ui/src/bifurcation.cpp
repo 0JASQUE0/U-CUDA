@@ -23,6 +23,7 @@ void draw_diagram_controls(AppModel& model, BifurcationAnalysisSession& s, int i
     // Scheme (built-in + custom)
     draw_scheme_combo("Scheme", bd.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
                       &model, model.is_map, &s.wrapper_schemes);
+    if (draw_numeric_precision(bd.numeric_precision, bd.mode_2d ? bd.result_2d.precision_output : bd.result.precision_output) && bd.numeric_precision != "double") bd.use_gpu = true;
     ImGui::Separator();
 
     // Sweep target (parameter ИЛИ initial condition): один combo с разделителем — сверху

@@ -84,7 +84,8 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
 
         // По памяти чанк ничем не ограничен: буферы, росшие вместе с ним,
         // ушли вместе с траекторией, а выходные массивы выделяются на всю сетку.
-        size_t nPtsLimiter = total_cells;
+        // A very long grid otherwise occupies a single non-pausable launch.
+        size_t nPtsLimiter = req.cancel && req.progress ? (std::min)(total_cells,size_t(32768)) : total_cells;
 
         size_t originalNPtsLimiter = nPtsLimiter;
 
@@ -214,7 +215,9 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
         // phase reports its own 0..1 fraction; GUI shows the phase label.
         if (req.progress_phase) req.progress_phase->store(1, std::memory_order_relaxed);
         if (req.progress)       req.progress->store(0.0f, std::memory_order_relaxed);
+        BatchControl control(req,"Basins");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration,90);
             BAS_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
             if (req.progress) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerCell / ticksTotal), std::memory_order_relaxed);
@@ -348,6 +351,7 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
 
         // 2. DBSCAN — на CPU сеткой в пространстве признаков (basins_dbscan_grid). Прогресс фазы —
         // доля обработанных ячеек сетки.
+        control.clustering();
         if (req.progress_phase) req.progress_phase->store(2, std::memory_order_relaxed);
         if (req.progress)       req.progress->store(0.0f, std::memory_order_relaxed);
         int amountOfClusters         = 0;

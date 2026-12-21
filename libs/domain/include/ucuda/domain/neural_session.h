@@ -274,6 +274,7 @@ struct NeuralSpikeStatistics {
 
 struct NeuralConfig {
     std::string label = "Experiment";
+    std::string numeric_precision = "double";
     NeuralSchedule schedule = NeuralSchedule::Stage;
     std::string scheme = "RK4";        // шаг узла post/heun; stage всегда RK4
     std::string symmetry_s = "0.5";

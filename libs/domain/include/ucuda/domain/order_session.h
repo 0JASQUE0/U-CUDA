@@ -63,7 +63,7 @@ constexpr int kErrTimeRefScheme = 1;   // другая схема, h/m
 // p >= 8 пригодного окна по h почти не остаётся — кривая p(h) ложится на
 // полку раньше, чем схема выйдет на асимптотику. dd опускает полку на 16
 // десятичных порядков и возвращает окно вплоть до p = 16.
-// GPU-ветки это не касается: там всегда double.
+// Эти варианты CPU независимы от выбора формата в numeric_precision.
 constexpr int kOrderPrecDouble = 0;
 constexpr int kOrderPrecDD     = 1;
 constexpr int kOrderPrecQD     = 2;
@@ -71,6 +71,7 @@ constexpr int kOrderPrecQD     = 2;
 struct OrderConfig {
     std::string label  = "Order";
     std::string scheme = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s = "0.5";        // a[0], когда s не свипуется
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)

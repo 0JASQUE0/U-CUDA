@@ -3,9 +3,12 @@
 #include "ucuda/cuda/parametric_engine.h"
 #include "ucuda/equations/codegen.hpp"   // codegen_coupling
 #include "ucuda/equations/sysparse.hpp"
+#include "precision_session.h"
+#include "vector_codegen.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <set>
 #include <stdexcept>
 #include <sstream>
@@ -333,6 +336,134 @@ NetworkRequest build_network_request(const NetworkSession& s, const NetworkConfi
     return req;
 }
 
+using Fields = std::map<std::string, std::string>;
+
+// Keep node overrides and weights as expressions until the worker has set the
+// requested precision. The compact records below use '|' and ';' as separators.
+Fields network_fields(const NetworkSession& s, const NetworkConfig& c) {
+    using std::to_string;
+    const auto& sys = s.sys;
+    const size_t dim = s.vars.size();
+    const bool vector = ucuda::full_precision::vector_scheme(sys, c.scheme, s.custom_schemes);
+    if (c.numeric_precision != "float" && c.numeric_precision != "quad_full" &&
+        c.numeric_precision != "octuple_full" && c.numeric_precision != "double")
+        throw std::runtime_error("Unknown Network precision");
+    if (dim < 1 || s.vars != sys.vars || s.params != sys.params ||
+        sys.dae_nx >= 0 || !sys.out_exprs.empty() || !sys.zb_g.empty())
+        throw std::runtime_error("Network requires an ODE or map with matching state variables");
+    if (c.nodes.empty() || c.nodes.size() > kMaxNetworkNodes)
+        throw std::runtime_error("Check the Network node count");
+    Fields p{{"native","1"}, {"method","network"}, {"model","custom"}, {"mode",c.numeric_precision},
+             {"scheme",sys.is_map ? "map" : c.scheme},
+             {"h",sys.is_map ? "1" : c.h_text},
+             {"duration",c.t_max_text}, {"discard",c.transient_text}, {"maximum",c.max_value_text},
+             {"stride",c.pre_scaller_text}, {"max_points",c.max_points_text}, {"coupling",c.coupling_text},
+             {"normalize",to_string(c.normalize_coupling)}, {"spread",c.ic_spread_text},
+             {"random_seed",c.ic_seed_text}, {"n",to_string(c.nodes.size())}};
+
+    // Same shadowing as codegen_coupling. Each node vector contains first the
+    // state, then its parameters. v is the receiver, u is the source.
+    Fields link{{"K","K"}, {"w","K"}};
+    for (size_t i = 0; i < dim + s.params.size(); ++i) {
+        const auto& key = i < dim ? s.vars[i] : s.params[i-dim];
+        link[key] = link[key+"_i"] = "v"+to_string(i);
+        link[key+"_j"] = "u"+to_string(i);
+    }
+    if (!vector) p["compact_export"]="1";
+    p["backend"]="cuda";
+    p["vector"]="1"; p["dims"]=to_string(dim); p["nparams"]=to_string(sys.params.size());
+    p["symmetry"]=c.symmetry_s; p["cd_fp_iters"]=c.cd_fp_iters;
+    p["newton_tol"]=c.newton.tol; p["newton_max_iters"]=c.newton.max_iters;
+    p["newton_full"]=to_string(c.newton.full);
+    ucuda::full_precision::add_vector_scheme(p,sys,s.custom_schemes,c.scheme,{});
+    auto& laws = p["laws"];
+    for (const auto& law : c.laws) {
+        if (!laws.empty()) laws += '|';
+        for (size_t k = 0; k < dim; ++k) {
+            if (k) laws += ';';
+            laws += k < law.expr.size() && !law.expr[k].empty()
+                  ? precision_expression(law.expr[k], false, link) : "0";
+        }
+    }
+    auto number = [](const std::string& value, const char* fallback = "0") -> std::string {
+        if (value.find_first_of(";|") != std::string::npos)
+            throw std::runtime_error("Invalid Network numeric field");
+        return value.empty() ? fallback : value;
+    };
+    auto& nodes = p["nodes"];
+    for (const auto& node : c.nodes) {
+        if (!nodes.empty()) nodes += '|';
+        std::string own(dim, '0');
+        for (size_t k = 0; k < dim; ++k) {
+            auto it = node.initial_conditions.find(s.vars[k]);
+            if (it != node.initial_conditions.end() && !it->second.empty()) own[dim-1-k] = '1';
+        }
+        nodes += "0b" + own;
+        auto& symmetry=p["node_s"];
+        if (!symmetry.empty()) symmetry += ';';
+        symmetry += number(node.symmetry_s.empty()?c.symmetry_s:node.symmetry_s, "0.5");
+        for (const auto& key : s.vars)
+            nodes += ";" + number(node_value(node.initial_conditions, c.initial_conditions, key));
+        for (const auto& key : s.params)
+            nodes += ";" + number(node_value(node.param_values, c.param_values, key));
+    }
+    auto& edges = p["edges"];
+    for (const auto& e : c.edges) {
+        if (!edges.empty()) edges += '|';
+        edges += to_string(e.from)+";"+to_string(e.to)+";"+to_string(e.bidirectional)+";"+
+                 to_string(e.law)+";"+number(e.weight_text, "1");
+    }
+    return p;
+}
+
+NetworkResult run_precision_network(const Fields& p, int dim,
+        const std::shared_ptr<std::atomic<bool>>& cancel,
+        const std::shared_ptr<std::atomic<float>>& progress) {
+    using namespace ucuda::full_precision;
+    NetworkResult r;
+    try {
+        const auto file = run_network_worker(p, cancel, progress, r.precision_output);
+        const auto info = std::filesystem::u8path(file).parent_path() / "network.csv";
+        r.n_nodes = std::stoi(p.at("n"));
+        r.n_vars = dim;
+        read_network_table(info.u8string(), cancel, [&](const auto& v, size_t i) {
+            if (i >= (size_t)r.n_nodes || std::stoi(v[0]) != (int)i)
+                throw std::runtime_error("Invalid Network status index");
+            if (i == 0) {
+                r.n_points = std::stoi(v[2]);
+                r.pre_scaller = std::stoi(v[3]);
+                r.h = display(v[4]); r.t0 = display(v[5]); r.dt = display(v[6]);
+            }
+            r.status.push_back(std::stoi(v[1]));
+            if (r.status.back() == NET_ST_DIVERGED) ++r.n_diverged;
+        });
+        if ((int)r.status.size() != r.n_nodes || r.n_points < 1 || r.n_points > 8388608 / r.n_nodes)
+            throw std::runtime_error("Invalid Network result shape");
+        const size_t rows = (size_t)r.n_points * r.n_nodes;
+        r.data.reserve(rows * dim);
+        r.vmin.resize(dim); r.vmax.resize(dim);
+        std::vector<bool> seen(dim);
+        read_vector_table(file, r.precision_output.compiled ? 4+dim : 8, cancel, [&](const auto& v, size_t index) {
+            if (index >= rows || std::stoi(v[0]) != (int)index / r.n_nodes ||
+                std::stoi(v[1]) != (int)index % r.n_nodes)
+                throw std::runtime_error("Invalid Network point index");
+            for (int k = 0; k < dim; ++k) {
+                const double x = display(v[!r.precision_output.compiled && k == 2 ? 7 : 4+k]);
+                r.data.push_back(x);
+                if (!std::isfinite(x)) continue;
+                if (!seen[k]) { r.vmin[k] = r.vmax[k] = x; seen[k] = true; }
+                else { r.vmin[k] = std::min(r.vmin[k], x); r.vmax[k] = std::max(r.vmax[k], x); }
+            }
+        });
+        if (r.data.size() != rows * dim) throw std::runtime_error("Truncated Network result");
+        r.ok = true;
+    } catch (const std::exception& e) {
+        r.cancelled = cancel->load();
+        r.error = e.what();
+    }
+    return r;
+}
+
 } // namespace
 
 NetworkMonolithic net_monolithic_snapshot(const NetworkState& s, const NetworkConfig& c) {
@@ -556,6 +687,28 @@ bool NetworkSession::run_async(ParametricEngine& engine, int config_idx) {
     c.last_error.clear();
     last_run_label.clear();
 
+    if (!sys.is_map && scheme_is_multistep(c.scheme)) {
+        c.last_error = "Network coupling requires a one-step scheme.";
+        return false;
+    }
+    if (c.numeric_precision != "double" || ucuda::full_precision::large_system(sys)) {
+        try {
+            auto fields = network_fields(*this, c);
+            cancel_token = std::make_shared<std::atomic<bool>>(false);
+            progress_token = std::make_shared<std::atomic<float>>(0.0f);
+            run_future = std::async(std::launch::async, run_precision_network, std::move(fields),
+                                    (int)vars.size(), cancel_token, progress_token);
+            in_flight = true;
+            running_config_index = config_idx;
+            compute_start_time = std::chrono::steady_clock::now();
+            return true;
+        } catch (const std::exception& e) {
+            cancel_token.reset(); progress_token.reset();
+            c.last_error = e.what();
+            return false;
+        }
+    }
+
     NetworkRequest req;
     try {
         req = build_network_request(*this, c);
@@ -607,6 +760,7 @@ bool NetworkSession::poll() {
 
     NetworkResult r = run_future.get();
     const bool cancelled = r.cancelled;
+    last_run_succeeded = !cancelled && r.ok && idx >= 0 && idx < (int)configs.size();
     if (!cancelled && idx >= 0 && idx < (int)configs.size()) {
         NetworkConfig& c = configs[(size_t)idx];
         c.last_run_ok = r.ok;
@@ -618,7 +772,6 @@ bool NetworkSession::poll() {
     last_run_completed_at = std::chrono::steady_clock::now();
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label;
-    last_run_succeeded = !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
 
     in_flight = false;

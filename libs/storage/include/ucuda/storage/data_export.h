@@ -38,6 +38,9 @@ struct AnalysisResult;
 
 namespace data_export {
 
+// Preserve the worker's decimal fields verbatim. Missing originals are an export error.
+bool export_precision(const std::string& source, const std::string& path);
+
 // Engine-side writers. Engine calls these in chunked-streaming loops; the GUI
 // calls them as part of export_*. Keeping them in this module means the row
 // format only exists in one place.

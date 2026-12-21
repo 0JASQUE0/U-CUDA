@@ -1468,6 +1468,45 @@ std::string wrap_extrapolation_complex(const std::string& core_body, int N,
 }
  // namespace
 
+AdaptiveCode codegen_adaptive_custom(const System& s, const std::string& body, int order) {
+    if (s.is_map || s.dae_nx >= 0) throw std::runtime_error("Adaptive custom steps require an ODE");
+    if (order < 1) throw std::runtime_error("Adaptive custom steps require a positive method order");
+    if (body.find_first_not_of(" \t\r\n") == std::string::npos)
+        throw std::runtime_error("Custom step is empty");
+    if (!s.zb_g.empty() && s.vars.size() > s.rhs.size()) {
+        AdaptiveCode c = codegen_adaptive_custom(sys_augmented_b(s), body, order);
+        zb_adaptive_finish(c, s);
+        return c;
+    }
+    if (!s.out_exprs.empty()) {
+        AdaptiveCode c = codegen_adaptive_custom(sys_augmented(s), body, order);
+        adaptive_outputs_tail(c, s);
+        return c;
+    }
+    if (s.vars.empty() || s.vars.size() != s.rhs.size())
+        throw std::runtime_error("Adaptive custom steps need one equation per state variable");
+
+    // Error of the accepted two half steps by Richardson, with the same cubic
+    // Hermite interpolant and endpoint derivative as adaptive extrapolation.
+    const int n = (int)s.vars.size();
+    std::ostringstream o;
+    o << "    numb coarse[" << n << "], fine[" << n << "], estimate[" << n << "];\n"
+      << "    for (int i = 0; i < " << n << "; ++i) coarse[i] = fine[i] = X[i];\n"
+      << "    auto step = [&](numb* X, const numb h, const numb ucuda_t) {\n";
+    emit_indented(o, body, "        ");
+    o << "    };\n"
+      << "    const numb half = h / (numb)2;\n"
+      << "    step(coarse, h, ucuda_t);\n"
+      << "    step(fine, half, ucuda_t);\n"
+      << "    step(fine, half, ucuda_t + half);\n"
+      << "    const numb divisor = pow((numb)2, (numb)" << order << ") - (numb)1;\n"
+      << "    for (int i = 0; i < " << n << "; ++i) estimate[i] = (fine[i] - coarse[i]) / divisor;\n";
+    extr_ad_finish(o, s, "fine", "estimate");
+    AdaptiveCode c = extr_ad_code(s, order, order, 1);
+    c.emb = o.str();
+    return c;
+}
+
 AdaptiveCode codegen_adaptive_extrapolation(const System& s, const std::string& base_body,
                                             const std::vector<int>& n, int p, bool symmetric,
                                             const std::string& base_name, double base_rhs) {

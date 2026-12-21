@@ -1,6 +1,11 @@
 ﻿#include "ucuda/analysis/neural_session.h"
 #include "ucuda/analysis/network_session.h"   // net_coupling_body
 #include "ucuda/domain/num_parse.h"
+#include "precision_session.h"
+#include "vector_codegen.h"
+#include "ucuda/numerics/multistep_bdf.h"
+#include <filesystem>
+#include <charconv>
 #include "ucuda/cuda/parametric_engine.h"
 #include <algorithm>
 #include <cmath>
@@ -2526,6 +2531,144 @@ void NeuralSession::remove_config(int i) {
     if (active_config_index >= (int)configs.size()) active_config_index = (int)configs.size() - 1;
 }
 
+// The standard graph builder supplies the same topology, weights and random
+// streams as the native engine. The worker receives unrounded state literals.
+static NeuralResult precise_neural(const NeuralConfig& c,const System& sys,
+        const std::vector<CustomScheme>& custom,const NeuralRequest& r) {
+    using namespace ucuda::full_precision;
+    using std::to_string;
+    if (r.schedule==NeuralSchedule::Spike || r.devices.states || !r.instance_start.empty() ||
+        !r.reset_at.empty() || r.input.channels || r.lyapunov.enabled || c.task.enabled ||
+        r.resume || r.keep_checkpoint || c.protocol!=NeuralProtocol::Continuous)
+        throw std::runtime_error("Neural precision requires a single continuous network without devices, "
+                                 "trials, input, readout, Lyapunov analysis or saved neural state.");
+    const auto start=std::chrono::steady_clock::now();
+    const int d=r.amountOfX, n=r.n_nodes;
+    const auto& obs=r.observe;
+    const int pops=int(obs.pop_start.size())-1;
+    const bool stage=r.schedule==NeuralSchedule::Stage;
+    if (pops!=int(c.populations.size()) || pops<=0 || n<1 || d<1 || (!stage && scheme_is_multistep(c.scheme)))
+        throw std::runtime_error("Check Neural populations and select a one-step node scheme.");
+    VectorFields p{{"native","1"},{"vector","1"},{"backend","cuda"},{"method","network"},{"model","custom"},
+        {"mode",c.numeric_precision},{"dims",to_string(d)},{"nparams",to_string(sys.params.size())},
+        {"n",to_string(n)},{"scheme",stage?"RK4":c.scheme},{"neural_schedule",to_string(int(r.schedule))},
+        {"h",c.h_text},{"duration",c.t_max_text},{"discard",c.transient_text},{"maximum",c.max_value_text},
+        {"stride",to_string(r.pre_scaller)},{"coupling","1"},{"normalize","0"},{"symmetry",c.symmetry_s},
+        {"cd_fp_iters",c.cd_fp_iters},{"newton_tol",c.newton.tol},{"newton_max_iters",c.newton.max_iters},
+        {"newton_full",to_string(c.newton.full)},{"order_var",to_string(obs.order_var)},
+        {"order_threshold",c.order_threshold_text},{"output_bytes",to_string(r.max_output_bytes)}};
+    add_vector_scheme(p,sys,custom,p.at("scheme"),{});
+    if (stage) {
+        ExactCodegenLiterals exact;
+        p["body"]="numb F[AMOUNTOFX];\n"+codegen_rhs_body(sys)+"\nfor(int k=0;k<AMOUNTOFX;++k) X[k]=F[k];";
+    }
+    auto number=[](double x) {
+        char buf[64]; auto end=std::to_chars(buf,buf+sizeof buf,x);
+        if (end.ec!=std::errc{}) throw std::runtime_error("Invalid Neural coefficient");
+        return std::string(buf,end.ptr);
+    };
+    auto field=[](const auto& map,const std::string& k) {
+        auto it=map.find(k);
+        if (it==map.end() || it->second.empty()) return std::string("0");
+        if (it->second.find_first_of(";|")!=std::string::npos) throw std::runtime_error("Invalid Neural value");
+        return it->second;
+    };
+    VectorFields names{{"K","K"},{"w","K"}};
+    for (size_t i=0;i<sys.vars.size()+sys.params.size();++i) {
+        const auto& key=i<sys.vars.size()?sys.vars[i]:sys.params[i-sys.vars.size()];
+        names[key]=names[key+"_i"]="v"+to_string(i);
+        names[key+"_j"]="u"+to_string(i);
+    }
+    for (const auto& law:c.laws) {
+        if (!p["laws"].empty()) p["laws"]+='|';
+        for (int k=0;k<d;++k) {
+            if (k) p["laws"]+=';';
+            p["laws"]+=size_t(k)<law.expr.size() && !law.expr[k].empty()
+                ? precision_expression(law.expr[k],false,names) : "0";
+        }
+    }
+    for (int i:obs.pop_start) {
+        if (!p["pop_start"].empty()) p["pop_start"]+=',';
+        p["pop_start"]+=to_string(i);
+    }
+    const auto seed=uint64_t(int_or(c.seed_text,1));
+    auto& nodes=p["nodes"]; auto& edges=p["edges"];
+    for (int pop=0;pop<pops;++pop) {
+        const auto& group=c.populations[pop];
+        for (int i=obs.pop_start[pop];i<obs.pop_start[pop+1];++i) {
+            if (r.cancel->load()) throw std::runtime_error("Cancelled");
+            nodes+=i?"|0":"0";
+            auto append=[&](const auto& keys,const auto& values,const auto& spread,uint64_t stream) {
+                Stream rng(seed^stream,pop,i-obs.pop_start[pop]);
+                for (const auto& k:keys) {
+                    const auto dx=field(spread,k);
+                    nodes+=";("+field(values,k)+")";
+                    if (num_or(dx,0)!=0) nodes+="+("+dx+")*("+number(2*rng.uni()-1)+")";
+                }
+            };
+            append(sys.vars,group.initial_conditions,group.ic_spread,0x49435331ULL);
+            append(sys.params,group.param_values,group.param_spread,0x50415241ULL);
+            for (int e=r.edge_start[i];e<r.edge_start[i+1];++e) {
+                if (!edges.empty()) edges+='|';
+                edges+=to_string(r.edge_src[e])+";"+to_string(i)+";0;"+
+                       to_string(r.edge_law.empty()?0:r.edge_law[e])+";"+number(r.edge_w[e]);
+            }
+            if (edges.size()+nodes.size()>31*1024*1024) throw std::runtime_error("Neural graph exceeds the worker input limit");
+        }
+    }
+    PrecisionOutput output;
+    const auto file=run_network_worker(p,r.cancel,r.progress,output);
+    const auto dir=std::filesystem::u8path(file).parent_path();
+    NeuralResult out;
+    out.precision_csv=file; out.precision_mode=output.mode;
+    out.observed=obs.nodes; out.observed_vars=obs.vars;
+    out.n_nodes=n; out.n_vars=d; out.h=r.h;
+    out.dt=r.h*r.pre_scaller;
+    out.status.resize(n);
+    std::vector<int> selected(n,-1);
+    for (int k=0;k<int(obs.nodes.size());++k) selected.at(obs.nodes[k])=k;
+    size_t rows=0;
+    read_vector_table(file,d+4,r.cancel,[&](const auto& v,size_t j) {
+        if (std::stoull(v[0])!=j/n || std::stoull(v[1])!=j%n)
+            throw std::runtime_error("Invalid Neural state table");
+        if (!j) out.t0=display(v[2]);
+        if (j%n==0) out.traces.resize((j/n+1)*obs.nodes.size()*obs.vars.size());
+        const int node=selected[j%n];
+        if (node>=0) for (size_t k=0;k<obs.vars.size();++k)
+            out.traces[(j/n*obs.nodes.size()+node)*obs.vars.size()+k]=display(v.at(4+obs.vars[k]));
+        ++rows;
+    });
+    if (rows%n) throw std::runtime_error("Truncated Neural state table");
+    out.n_points=int(rows/n);
+    out.steps_done=std::llround(out.t0/r.h)+static_cast<long long>(out.n_points-1)*r.pre_scaller;
+    const size_t expected=size_t(pops)*out.n_points;
+    size_t loaded=0;
+    read_vector_table((dir/"populations.csv").u8string(),2+2*d,r.cancel,[&](const auto& v,size_t j) {
+        if (j>=expected || std::stoull(v[0])!=j/pops || std::stoull(v[1])!=j%pops)
+            throw std::runtime_error("Invalid Neural population index");
+        for (int k:obs.vars) {
+            out.means.push_back(display(v.at(2+k)));
+            out.spread.push_back(display(v.at(2+d+k)));
+        }
+        ++loaded;
+    });
+    if (loaded!=expected) throw std::runtime_error("Incomplete Neural population statistics");
+    if (obs.order_var>=0) {
+        out.order.resize(expected);
+        loaded=0;
+        read_vector_table((dir/"synchrony.csv").u8string(),3,r.cancel,[&](const auto& v,size_t j) {
+            if (j>=expected || std::stoull(v[0])!=j/out.n_points || std::stoull(v[1])!=j%out.n_points)
+                throw std::runtime_error("Invalid Neural synchrony index");
+            out.order[(j%out.n_points)*pops+j/out.n_points]=display(v[2]);
+            ++loaded;
+        });
+        if (loaded!=expected) throw std::runtime_error("Incomplete Neural synchrony table");
+    }
+    out.wall_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    out.ok=true;
+    return out;
+}
+
 bool NeuralSession::run_async(ParametricEngine& engine, int config_idx, bool resume, std::string settings_key) {
     if (in_flight || config_idx < 0 || config_idx >= (int)configs.size()) return false;
     NeuralConfig& c = configs[(size_t)config_idx];
@@ -2595,7 +2738,8 @@ bool NeuralSession::run_async(ParametricEngine& engine, int config_idx, bool res
             const bool keep = plan.request.keep_checkpoint;
             if (forecast) plan.request.keep_checkpoint = true;
             stage(NeuralRunPhase::Simulating);
-            out.result = engine.run_neural(plan.request);
+            out.result = job.numeric_precision=="double" ? engine.run_neural(plan.request)
+                      : precise_neural(job,sys_copy,cs,plan.request);
             stage(NeuralRunPhase::Finalizing);
             if (forecast && out.result.ok) {
                 stage(NeuralRunPhase::Training);
@@ -2717,7 +2861,7 @@ bool NeuralSession::run_async(ParametricEngine& engine, int config_idx, bool res
             // Обучение выхода идёт после удачного расчёта, его отказ не должен выглядеть успехом.
             out.result.ok = false;
             out.result.error = e.what();
-            if (snap.task.kind == NeuralTaskKind::Classification && cancel->load(std::memory_order_relaxed))
+            if (cancel->load(std::memory_order_relaxed))
                 out.result.cancelled = true;
         }
         return out;
@@ -2743,6 +2887,7 @@ bool NeuralSession::poll() {
                             ? configs[(size_t)idx].label : std::string("network");
     NeuralOutcome out = run_future.get();
     const bool cancelled = out.result.cancelled;
+    last_run_succeeded = !cancelled && out.result.ok && idx >= 0 && idx < (int)configs.size();
     if (!cancelled && idx >= 0 && idx < (int)configs.size()) {
         NeuralConfig& c = configs[(size_t)idx];
         c.last_run_ok = out.result.ok;
@@ -2789,7 +2934,6 @@ bool NeuralSession::poll() {
     last_run_completed_at = std::chrono::steady_clock::now();
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label;
-    last_run_succeeded = !cancelled;
     log_neural_run(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_config_index = -1;

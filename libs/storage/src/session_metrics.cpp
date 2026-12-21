@@ -5,6 +5,7 @@ void write_metrics_config(std::ostringstream& o, const SignalMetricsConfig& c) {
     o << "\"label\":";            jstr(o, c.label);
     o << ",\"label_is_manual\":"  << (c.label_is_manual ? "true" : "false");
     o << ",\"scheme\":";          jstr(o, c.scheme);
+    write_numeric_precision(o, c.numeric_precision, ",", "");
     o << ",\"symmetry_s\":";      jstr(o, c.symmetry_s);
     o << ",\"cd_fp_iters\":";      jstr(o, c.cd_fp_iters);
     o << ",\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false");
@@ -52,6 +53,7 @@ bool read_metrics_config_field(JP& p, SignalMetricsConfig& c, const std::string&
     if      (key == "label")              c.label             = p.str();
     else if (key == "label_is_manual")    c.label_is_manual   = p.boolean();
     else if (key == "scheme")             c.scheme            = p.str();
+    else if (key == "numeric_precision")  c.numeric_precision = p.str();
     else if (key == "symmetry_s")         c.symmetry_s        = p.str();
     else if (key == "cd_fp_iters")         c.cd_fp_iters        = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();

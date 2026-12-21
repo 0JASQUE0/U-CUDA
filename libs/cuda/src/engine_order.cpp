@@ -156,7 +156,9 @@ OrderResult ParametricEngine::Impl::run_order(const OrderRequest& req) {
 
         double ticksDone = 0.0;
         const size_t nLaunches = (total_cells + cellsPerLaunch - 1) / cellsPerLaunch;
+        BatchControl control(req,"Order");
         for (size_t L = 0; L < nLaunches; ++L) {
+            control.boundary(double(L)/nLaunches,L+1<nLaunches);
             const size_t offset = L * cellsPerLaunch;
             const size_t count  = (offset + cellsPerLaunch > total_cells) ? (total_cells - offset) : cellsPerLaunch;
 
@@ -331,7 +333,9 @@ StabilityResult ParametricEngine::Impl::run_stability(const StabilityRequest& re
 
         const size_t cellsPerLaunch = 1u << 16;
         const size_t nLaunches = (total_cells + cellsPerLaunch - 1) / cellsPerLaunch;
+        BatchControl control(req,"Stability");
         for (size_t L = 0; L < nLaunches; ++L) {
+            control.boundary(double(L)/nLaunches,L+1<nLaunches);
             const size_t offset = L * cellsPerLaunch;
             const size_t count  = (offset + cellsPerLaunch > total_cells) ? (total_cells - offset) : cellsPerLaunch;
 

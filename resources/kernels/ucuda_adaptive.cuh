@@ -1374,6 +1374,12 @@ UCUDA_HD inline bool ucuda_lyap_renorm(const numb* x, const numb eps, numb* y, n
 // и норма ошибки возмущения, на принятии — клоны становятся новыми.
 template <int NC>
 struct UcudaLyapClones {
+#ifdef UCUDA_LYAP_SLICE
+    // Persistent only for batched NVRTC launches. The workspace is zeroed
+    // once before the first launch, never between accepted or rejected steps.
+    numb sum[NC], warmSum[NC], accStart, boundary, stepLimit;
+    int block, checkCounter;
+#endif
     numb y[NC * AMOUNTOFX], F[NC * AMOUNTOFX];     // клоны и f(клонов)
     numb Yc[NC * AMOUNTOFX], Fc[NC * AMOUNTOFX];   // попытка
     numb Ec[UCUDA_AD_MAXLOW * AMOUNTOFX];
@@ -1449,20 +1455,37 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
     constexpr int n = AMOUNTOFX;
     cl.rtol = P.rtol > 0 ? P.rtol : P.atol[0];   // чисто абсолютный допуск — как относительный для delta
     cl.nlo  = P.nlo;
+#ifdef UCUDA_LYAP_SLICE
+    int budget = UCUDA_LYAP_SLICE;
+    numb z[NC * n], *acc = cl.sum, *accWarm = cl.warmSum;
+#else
     if (!carried) cl.active = false;
     numb z[NC * n], acc[NC], accWarm[NC];
     for (int c = 0; c < NC; ++c) { acc[c] = 0; accWarm[c] = 0; }
+#endif
     const numb t0  = carried ? S.t : tTr;          // начало блоков с клонами
     int nW = nWarm;
     if (carried) { const int ns = (int)(tTr / NT); if (ns > nW) nW = ns; }
     const int  nAll = nBlocks + nW;
+#ifdef UCUDA_LYAP_SLICE
+    numb& tAcc0 = cl.accStart;
+    numb& tb = cl.boundary;
+    numb& limit = cl.stepLimit;
+    int& k = cl.block;
+    int& cnt = cl.checkCounter;
+    if (k == 0) tAcc0 = tb = limit = t0;
+#else
     numb tAcc0 = t0;                               // начало учётных блоков
-    const numb tEnd = t0 + (numb)nAll * NT;
-    const numb tWarm = t0 + (numb)nW * NT;
     numb tb = t0, limit = t0;
     int  k = 0;                                    // 0 — до прикрепления клонов, дальше — номер блока
     int  cnt = 0;
+#endif
+    const numb tEnd = t0 + (numb)nAll * NT;
+    const numb tWarm = t0 + (numb)nW * NT;
     for (;;) {
+#ifdef UCUDA_LYAP_SLICE
+        if (!budget--) return -6;
+#endif
         if (!(S.t < tb)) {
             const bool clipped = (k == 0) || (renorm == 0) || (k <= nW && S.t >= tWarm);
             if (k == 0) { if (!carried) ucuda_lyap_init_clones<NC>(S.X, eps, seq, cl.y, z); }

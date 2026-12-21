@@ -44,6 +44,8 @@ namespace ucuda::equations_detail {
     // Парсер
     struct Parser {
         std::string s; size_t i = 0; bool latex;
+        bool preserve_literals = false;
+        PN number(const std::string& text) const;
         const std::vector<std::string>* extra_funcs = nullptr;   // только превью LaTeX: вызовы функций пользователя
         Parser(std::string src, bool lx = false) :s(std::move(src)), latex(lx) {}
         void ws() { while (i < s.size() && std::isspace((unsigned char)s[i])) ++i; }
@@ -132,7 +134,6 @@ namespace ucuda::equations_detail {
             ws();
             char c = i < s.size() ? s[i] : '\0';
             if (std::isdigit((unsigned char)c) || c == '.') {
-                auto n = mk(Node::Num);
                 size_t j = i;
                 while (j < s.size() && (std::isdigit((unsigned char)s[j]) || s[j] == '.')) ++j;
                 if (j < s.size() && (s[j] == 'e' || s[j] == 'E')) {
@@ -140,9 +141,7 @@ namespace ucuda::equations_detail {
                     while (j < s.size() && std::isdigit((unsigned char)s[j])) ++j;
                 }
                 std::string numstr = s.substr(i, j - i);
-                try { n->num = std::stod(numstr); }
-                catch (...) { throw std::runtime_error("bad number: '" + numstr + "'"); }
-                i = j; return n;
+                i = j; return number(numstr);
             }
             if (latex && c == '\\') {
                 ++i; std::string cmd = latex_command();
@@ -209,10 +208,7 @@ namespace ucuda::equations_detail {
                     while (j < s.size() && std::isdigit((unsigned char)s[j]))++j;
                 }
                 std::string numstr = s.substr(i, j - i);
-                auto n = mk(Node::Num);
-                try { n->num = std::stod(numstr); }
-                catch (...) { throw std::runtime_error("bad number: '" + numstr + "'"); }
-                i = j; return n;
+                i = j; return number(numstr);
             }
             if (std::isalpha((unsigned char)c) || c == '_') {
                 size_t j = i; while (j < s.size() && (std::isalnum((unsigned char)s[j]) || s[j] == '_'))++j;

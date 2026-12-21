@@ -155,7 +155,9 @@ NetworkResult ParametricEngine::Impl::run_network(const NetworkRequest& req) {
         const double ticksTotal     = (double)totalSteps / (double)progressStride;
         double ticksDone = 0.0;
 
+        BatchControl control(req,"Network");
         for (long long base = 0; base < totalSteps; base += stepsPerLaunch) {
+            control.boundary(double(base)/totalSteps,base+stepsPerLaunch<totalSteps);
             const long long left  = totalSteps - base;
             const long long count = (stepsPerLaunch < left) ? stepsPerLaunch : left;
 

@@ -233,6 +233,7 @@ void draw_ls_curve_controls(AppModel& model, LyapunovSpectrumAnalysisSession& s,
 
     draw_scheme_combo("Scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
                       &model, model.is_map, &s.wrapper_schemes);
+    if (draw_numeric_precision(c.numeric_precision, c.mode_2d ? c.result_2d.precision_output : c.result.precision_output) && c.numeric_precision != "double") c.use_gpu = true;
     ImGui::Separator();
 
     // Sweep target: параметры + разделитель + переменные (IC) + dt (h). См. BD.
@@ -623,6 +624,7 @@ void draw_lle_curve_controls(AppModel& model, LLEAnalysisSession& s, int idx) {
 
     draw_scheme_combo("Scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
                       &model, model.is_map, &s.wrapper_schemes);
+    if (draw_numeric_precision(c.numeric_precision, c.mode_2d ? c.result_2d.precision_output : c.result.precision_output) && c.numeric_precision != "double") c.use_gpu = true;
     ImGui::Separator();
 
     // Sweep target: параметры + разделитель + переменные (IC) + dt (h). См. BD.

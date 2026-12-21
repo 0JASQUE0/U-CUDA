@@ -12,6 +12,8 @@ ucuda_library(analysis
     src/order_session.cpp
     src/tree_session.cpp
     src/phase_session.cpp
+    src/precision_session.cpp
+    src/vector_codegen.cpp
     src/session_helpers.cpp
 )
-target_link_libraries(ucuda_analysis PUBLIC ucuda::equations PRIVATE ucuda::cuda ucuda::numerics Threads::Threads)
+target_link_libraries(ucuda_analysis PUBLIC ucuda::equations PRIVATE ucuda::platform ucuda::cuda ucuda::numerics Threads::Threads)

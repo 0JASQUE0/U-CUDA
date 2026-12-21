@@ -31,6 +31,8 @@ FeaturePoints find_peaks_host_nodes(const std::vector<double>& x, const std::vec
 double parse_val(const std::string& s, double fallback) ;
 
 struct PhaseRunInputs {
+    std::string numeric_precision;
+    bool continuation = false;
     std::vector<std::string> vars;
     std::vector<std::string> params;
     std::string step_h, sim_time, skip_time;
@@ -55,6 +57,7 @@ struct PhaseRunInputs {
     // precedence over parsing ic_sets, and skip_transient=false zeroes the
     // in-kernel transient loop so the resumed chunk starts recording immediately.
     bool                              skip_transient = true;
+    std::vector<std::vector<std::string>> exact_override;
     std::vector<std::vector<double>>  ic_override;   // [ic][coord]; empty → use ic_sets text
     // Номер шага, с которого стартует траектория (явное t = n * h): у continuation-куска —
     // final_step прошлого куска, иначе 0. Автономным системам безразличен.
@@ -66,6 +69,7 @@ struct PhaseRunInputs {
     bool        circuit_ideal_opamp = true;
     std::string circuit_target_volt, circuit_gbw_mhz, circuit_vsat, circuit_substeps;
 };
+AnalysisResult compute_precise_phase(const PhaseRunInputs& in);
 void append_circuit_trajectory(const PhaseRunInputs& in,
                                       const std::vector<double>& a,
                                       double h, double tsim, int dec,

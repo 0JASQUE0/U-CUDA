@@ -103,6 +103,8 @@ void draw_shared_config(AppModel& model, CustomSession& cs,
             if (scheme_needs_compiled_body(nm, custom_schemes)) phase.use_gpu = true;
         },
         &cs.enabled_builtin_schemes, &model, model.is_map, &cs.wrapper_schemes);
+    if (draw_numeric_precision(c.numeric_precision, {}))
+        phase.numeric_precision = c.numeric_precision;
 
     // Integration group — mirrors the "Integration##bd_int" collapsing header in
     // draw_diagram_controls (per-line InputNumStr with comma→dot + ↑/↓). Each edited field is

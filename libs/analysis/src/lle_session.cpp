@@ -1,4 +1,5 @@
-﻿#include "session_internal.h"
+﻿#include "precision_session.h"
+#include "session_internal.h"
 using namespace ucuda::analysis_detail;
 
 
@@ -230,6 +231,7 @@ bool LLEAnalysisSession::run_async(ParametricEngine& engine, int curve_idx) {
     // apply_*_result swaps in fresh data.
     c.last_error.clear();
     last_run_label.clear();
+    if (ucuda::full_precision::needs_worker(c, *this)) return ucuda::full_precision::start(*this, curve_idx);
     cancel_token   = std::make_shared<std::atomic<bool>>(false);
     progress_token = std::make_shared<std::atomic<float>>(0.0f);
 

@@ -24,7 +24,8 @@ bool custom_state_from_json(const std::string& json, CustomState& s, CustomSubSt
     try {
         JP p(json);
         p.expect('{');
-        if (p.opt('}')) return true;
+        if (p.opt('}')) { s.shared.numeric_precision = "double"; return true; }
+        std::string precision = "double";
         while (true) {
             std::string key = p.str();
             p.expect(':');
@@ -44,6 +45,7 @@ bool custom_state_from_json(const std::string& json, CustomState& s, CustomSubSt
                         else if (k == "level_1d_enabled")        c.level_1d_enabled = q.boolean();
                         else if (k == "level_phase_enabled")     c.level_phase_enabled = q.boolean();
                         else if (k == "scheme")                  c.scheme = q.str();
+                        else if (k == "numeric_precision")       precision = q.str();
                         else if (k == "symmetry_s")              c.symmetry_s = q.str();
                         else if (k == "cd_fp_iters")              c.cd_fp_iters = q.str();
                         else if (k == "newton_tol")               c.newton.tol = q.str();
@@ -173,6 +175,7 @@ bool custom_state_from_json(const std::string& json, CustomState& s, CustomSubSt
             if (p.opt(',')) continue;
             p.expect('}'); break;
         }
+        s.shared.numeric_precision = std::move(precision);
         return true;
     }
     catch (...) {

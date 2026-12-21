@@ -7,6 +7,22 @@
 
 #include "ucuda/domain/system.h"
 
+// Serialize the equation AST without rounding numeric literals to binary64.
+std::string precision_expression(const std::string& rhs, bool latex,
+                                 const std::map<std::string,std::string>& names);
+
+// Keep decimal tokens intact for a subsequent compiler targeting a wider scalar.
+// The scope applies only to the current thread. Ordinary CPU and NVRTC codegen
+// retain their existing literal formatting and constant folding.
+class ExactCodegenLiterals {
+    bool previous_;
+public:
+    ExactCodegenLiterals();
+    ~ExactCodegenLiterals();
+    ExactCodegenLiterals(const ExactCodegenLiterals&) = delete;
+    ExactCodegenLiterals& operator=(const ExactCodegenLiterals&) = delete;
+};
+
 // Конечно-разностные схемы интегрирования.
 // DOPRI78 — Dormand-Prince 8(7), 13-стадийный embedded метод (см. scheme_dopri78
 // в codegen.cpp). Сейчас используется только 8-й порядок (b[0]); 7-й порядок (z)
@@ -224,6 +240,7 @@ constexpr int kAdaptMaxLow    = 2;
 bool scheme_supports_adaptive(Scheme sch);
 // Бросает std::runtime_error для схемы без встроенной оценки.
 AdaptiveCode codegen_adaptive(const System& s, Scheme sch);
+AdaptiveCode codegen_adaptive_custom(const System& s, const std::string& body, int order);
 // Тело F[i] = f_i(X) без шага: связь внутри стадий в движке больших сетей.
 std::string codegen_rhs_body(const System& s);
 // Тело J[i*N + j] = df_i/dx_j (X, a) — символьный якобиан правых частей (TRS_Riccati,

@@ -1,4 +1,5 @@
-﻿#include "session_internal.h"
+﻿#include "precision_session.h"
+#include "session_internal.h"
 #include "ucuda/equations/codegen.hpp"   // codegen_rhs_jacobian
 using namespace ucuda::analysis_detail;
 
@@ -239,6 +240,7 @@ void apply_fastsync_result(FastSyncConfig& c, FastSyncResult&& r) {
     c.trace = FastSyncTrace{};
     c.trace_generation++;
     c.trace_pending = c.trace_mode && c.result.ok && c.result.mode == 0
+                   && c.run_method != 1
                    && c.trace_point >= 0 && c.trace_point < c.result.n_pts_traj;
 }
 
@@ -269,6 +271,12 @@ bool FastSyncAnalysisSession::run_async(ParametricEngine& engine, int config_idx
     FastSyncConfig& c = configs[config_idx];
     c.last_error.clear();
     last_run_label.clear();
+    if (scheme_is_multistep(c.scheme)) {
+        c.last_error = "FastSync requires a one-step scheme for its backward pass.";
+        return false;
+    }
+    if (c.numeric_precision != "double" || ucuda::full_precision::large_system(sys))
+        return ucuda::full_precision::start(*this, config_idx);
     cancel_token   = std::make_shared<std::atomic<bool>>(false);
     progress_token = std::make_shared<std::atomic<float>>(0.0f);
 
@@ -300,6 +308,8 @@ bool FastSyncAnalysisSession::run_trace_async(ParametricEngine& engine, int conf
     const FastSyncResult& R = c.result;
     if (!c.trace_mode || c.run_method == 1 || !c.last_run_ok || R.mode != 0) return false;
     if (c.trace_point < 0 || c.trace_point >= R.n_pts_traj || R.amountOfX_traj != (int)vars.size()) return false;
+    if (!R.precision_output.csv.empty()) return ucuda::full_precision::start_trace(*this,config_idx);
+    if (c.numeric_precision != "double") return false;
 
     FastSyncRequest req = build_fastsync_request(*this, c);
     if (req.krs_body.empty()) {
@@ -374,13 +384,13 @@ bool FastSyncAnalysisSession::poll() {
     }
     std::string label = (idx >= 0 && idx < (int)configs.size() && !configs[idx].label.empty())
                             ? configs[idx].label : std::string("fastsync");
+    last_run_succeeded = !cancelled && r.ok && idx >= 0 && idx < (int)configs.size();
     if (!cancelled && idx >= 0 && idx < (int)configs.size()) {
         apply_fastsync_result(configs[idx], std::move(r));
     }
     last_run_completed_at = std::chrono::steady_clock::now();
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label;
-    last_run_succeeded = !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_config_index = -1;

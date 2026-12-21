@@ -6,6 +6,7 @@
 #include "ucuda/numerics/circuit_netlist.h"
 #include "ucuda/numerics/kicad_import.h"
 #include "ucuda/numerics/krs_cpu.h"
+#include "ucuda/storage/data_export.h"
 #include <fstream>
 
 bool cpu_compiler_available(std::string* why_not) {
@@ -31,6 +32,11 @@ void apply_nvrtc_rdc(bool enabled)           { set_nvrtc_rdc(enabled); }
 void apply_gpu_block_size(int threads)       { set_gpu_block_size(threads); }
 
 bool write_signal_metrics_csv(const SignalMetricsResult& r, const std::string& path, std::string& err) {
+    if (!r.precision_output.csv.empty()) {
+        if (data_export::export_precision(r.precision_output.csv, path)) return true;
+        err = "Cannot export the original metrics CSV";
+        return false;
+    }
     return signal_metrics_write_csv(r, path, err);
 }
 

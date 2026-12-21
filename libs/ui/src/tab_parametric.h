@@ -7,7 +7,7 @@ namespace ucuda::ui_detail {
 void draw_parametric_plot_windows(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb);
 
 
-void draw_parametric_controls(AppModel& model, SystemLibrary& lib);
+void draw_parametric_controls(AppModel& model, SystemLibrary& lib, int requested_group = -1);
 
 
 void draw_diagram_controls(AppModel& model, BifurcationAnalysisSession& s, int idx) ;

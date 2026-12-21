@@ -17,9 +17,16 @@ struct LyapClassResult {
     std::vector<std::vector<double>> blocks;
 };
 
+// Experimental GPU trajectory storage. Inputs, observations, diagnostics, and
+// transcendental functions still use double. A mode owns its own module caches.
+enum class TrajectoryPrecision { Double, Quad, Octuple, Invalid };
+TrajectoryPrecision trajectory_precision_from_env();
+
 class ParametricEngine {
 public:
     ParametricEngine();
+    explicit ParametricEngine(TrajectoryPrecision precision);
+    TrajectoryPrecision trajectory_precision() const;
     ~ParametricEngine();
     ParametricEngine(const ParametricEngine&) = delete;
     ParametricEngine& operator=(const ParametricEngine&) = delete;

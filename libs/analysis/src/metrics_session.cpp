@@ -1,10 +1,12 @@
-﻿#include "session_internal.h"
+﻿#include "precision_session.h"
+#include "session_internal.h"
 using namespace ucuda::analysis_detail;
 
 
 std::function<void(ParametricEngine&)> BifurcationAnalysisSession::prewarm_task(int diagram_idx) const {
     if (diagram_idx < 0 || diagram_idx >= (int)diagrams.size()) return {};
     const BifurcationDiagramConfig& bd = diagrams[diagram_idx];
+    if (ucuda::full_precision::needs_worker(bd, *this)) return {};
     if (bd.mode_2d) {
         Bifurcation2DRequest req = build_bif2d_request(*this, bd);
         if (req.krs_body.empty()) return {};
@@ -19,6 +21,7 @@ std::function<void(ParametricEngine&)> BifurcationAnalysisSession::prewarm_task(
 std::function<void(ParametricEngine&)> LLEAnalysisSession::prewarm_task(int curve_idx) const {
     if (curve_idx < 0 || curve_idx >= (int)curves.size()) return {};
     const LLECurveConfig& c = curves[curve_idx];
+    if (ucuda::full_precision::needs_worker(c, *this)) return {};
     if (c.mode_2d) {
         LLE2DRequest req = build_lle2d_request(*this, c);
         if (req.krs_body.empty()) return {};
@@ -33,6 +36,7 @@ std::function<void(ParametricEngine&)> LLEAnalysisSession::prewarm_task(int curv
 std::function<void(ParametricEngine&)> LyapunovSpectrumAnalysisSession::prewarm_task(int curve_idx) const {
     if (curve_idx < 0 || curve_idx >= (int)curves.size()) return {};
     const LSCurveConfig& c = curves[curve_idx];
+    if (ucuda::full_precision::needs_worker(c, *this)) return {};
     if (c.mode_2d) {
         LS2DRequest req = build_ls2d_request(*this, c);
         if (req.krs_body.empty()) return {};
@@ -183,6 +187,7 @@ void apply_metrics_result(SignalMetricsConfig& c, SignalMetricsResult&& r) {
 
 std::function<void(ParametricEngine&)> SignalMetricsAnalysisSession::prewarm_task(int config_idx) const {
     if (config_idx < 0 || config_idx >= (int)configs.size()) return {};
+    if (ucuda::full_precision::needs_worker(configs[config_idx], *this)) return {};
     SignalMetricsRequest req = build_metrics_request(*this, configs[config_idx]);
     if (req.krs_body.empty()) return {};
     return [req](ParametricEngine& e) { e.prewarm(req); };
@@ -196,6 +201,7 @@ bool SignalMetricsAnalysisSession::run_async(ParametricEngine& engine, int confi
     SignalMetricsConfig& c = configs[config_idx];
     c.last_error.clear();
     last_run_label.clear();
+    if (ucuda::full_precision::needs_worker(c, *this)) return ucuda::full_precision::start(*this, config_idx);
 
     SignalMetricsRequest req = build_metrics_request(*this, c);
     if (req.krs_body.empty()) {
@@ -234,6 +240,7 @@ bool SignalMetricsAnalysisSession::poll() {
 
     SignalMetricsResult r = run_future.get();
     const bool cancelled = r.cancelled;
+    last_run_succeeded = !cancelled && r.ok && idx >= 0 && idx < (int)configs.size();
     const std::string stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
     std::string label;
     if (idx >= 0 && idx < (int)configs.size()) {
@@ -244,7 +251,6 @@ bool SignalMetricsAnalysisSession::poll() {
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label.empty() ? std::string("Metrics") : label;
     last_run_label += stop_note;
-    last_run_succeeded = !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_config_index = -1;
@@ -299,6 +305,7 @@ double lyap_steps(double inv_h, double transient, double t_max, double vtr, doub
 TrajWork BifurcationAnalysisSession::traj_work(int idx) const {
     if (idx < 0 || idx >= (int)diagrams.size()) return {};
     const BifurcationDiagramConfig& bd = diagrams[idx];
+    if (ucuda::full_precision::needs_worker(bd,*this)) return {};
     if (bd.mode_2d) {
         const Bifurcation2DRequest r = build_bif2d_request(*this, bd);
         const double ih = work_inv_h(r.h, r.sweep_over_h, r.param_lo, r.param_hi, r.n_pts, r.log_scale,
@@ -316,6 +323,7 @@ TrajWork BifurcationAnalysisSession::traj_work(int idx) const {
 TrajWork LLEAnalysisSession::traj_work(int idx) const {
     if (idx < 0 || idx >= (int)curves.size()) return {};
     const LLECurveConfig& c = curves[idx];
+    if (ucuda::full_precision::needs_worker(c,*this)) return {};
     if (c.mode_2d) {
         const LLE2DRequest r = build_lle2d_request(*this, c);
         const double ih = work_inv_h(r.h, r.sweep_over_h, r.param_lo, r.param_hi, r.n_pts, r.log_scale,
@@ -334,6 +342,7 @@ TrajWork LLEAnalysisSession::traj_work(int idx) const {
 TrajWork LyapunovSpectrumAnalysisSession::traj_work(int idx) const {
     if (idx < 0 || idx >= (int)curves.size()) return {};
     const LSCurveConfig& c = curves[idx];
+    if (ucuda::full_precision::needs_worker(c,*this)) return {};
     if (c.mode_2d) {
         const LS2DRequest r = build_ls2d_request(*this, c);
         const double ih = work_inv_h(r.h, r.sweep_over_h, r.param_lo, r.param_hi, r.n_pts, r.log_scale,
@@ -352,6 +361,7 @@ TrajWork LyapunovSpectrumAnalysisSession::traj_work(int idx) const {
 
 TrajWork SignalMetricsAnalysisSession::traj_work(int idx) const {
     if (idx < 0 || idx >= (int)configs.size()) return {};
+    if (ucuda::full_precision::needs_worker(configs[idx],*this)) return {};
     const SignalMetricsRequest r = build_metrics_request(*this, configs[idx]);
     const double ih = work_inv_h(r.h, r.sweep_over_h, r.param_lo, r.param_hi, r.n_pts, r.log_scale,
                                  r.dimension == 2 && r.sweep_over_h_2, r.param_lo_2, r.param_hi_2, r.log_scale_2);
@@ -363,6 +373,8 @@ TrajWork SignalMetricsAnalysisSession::traj_work(int idx) const {
 
 TrajWork Dft1DAnalysisSession::traj_work(int idx) const {
     if (idx < 0 || idx >= (int)configs.size()) return {};
+    if (configs[idx].numeric_precision!="double" || ucuda::full_precision::large_system(sys) ||
+        (!sys.is_map && scheme_is_multistep(configs[idx].scheme))) return {};
     const Dft1DRequest r = build_dft1d_request(*this, configs[idx]);
     const double ih = work_inv_h(r.h, r.sweep_over_h, r.param_lo, r.param_hi, r.n_pts, r.log_scale);
     return make_traj_work(r.krs_body, r.amountOfX, false, r.use_cpu, r.continuation,
@@ -372,6 +384,7 @@ TrajWork Dft1DAnalysisSession::traj_work(int idx) const {
 
 TrajWork BasinsAnalysisSession::traj_work(int idx) const {
     if (idx < 0 || idx >= (int)configs.size()) return {};
+    if (configs[idx].resumable || ucuda::full_precision::needs_worker(configs[idx],*this)) return {};
     const BasinsRequest r = build_basins_request(*this, configs[idx]);
     return make_traj_work(r.krs_body, r.amountOfX, r.adaptive.enabled, false, false,
                           (double)r.n_pts * r.n_pts,

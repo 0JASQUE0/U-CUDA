@@ -226,6 +226,7 @@ struct AnalysisResult {
     // Final integrator state per IC (pre-decimation), so continuation mode can
     // seed the next chunk from the true X[] rather than a decimated sample.
     std::vector<std::vector<double>> final_states;
+    std::vector<std::vector<std::string>> exact_states; // absolute t, then unrounded state per IC
     // Где лежит final_states: время от первой записанной точки, с (длительность куска для
     // оси continuation), и номер шага от старта траектории (явное t = n * h следующего куска).
     double    final_t    = 0.0;
@@ -269,6 +270,7 @@ struct AnalysisResult {
     // right-click "Export data..." in the GUI to write the same scheme/IC
     // metadata into <path>_config.csv that drove the compute.
     data_export::PhaseSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // Сессия анализа фазовых портретов: общие параметры системы +
@@ -300,6 +302,7 @@ struct PhaseAnalysisState {
     std::string sim_time = "250";       // время моделирования (с)
     std::string skip_time = "100";      // transient (с)
     std::string scheme = "Euler";      // выбор метода (Euler/EulerCromer/Midpoint/RK4)
+    std::string numeric_precision = "double";
     std::string symmetry_s = "0.5";    // коэф. симметрии s для CD (a[0])
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -427,6 +430,7 @@ struct BifurcationDiagramConfig {
     // Схема интегрирования: built-in имя или имя custom-схемы (resolve через
     // session.custom_schemes на момент Run).
     std::string scheme         = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s     = "0.5";    // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -630,6 +634,7 @@ struct LLECurveConfig {
     bool        label_is_manual = true;   // см. BifurcationDiagramConfig::label_is_manual
 
     std::string scheme         = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s     = "0.5";    // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -755,6 +760,7 @@ struct Dft1DConfig {
     bool        label_is_manual = true;   // см. BifurcationDiagramConfig::label_is_manual
 
     std::string scheme     = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s = "0.5";       // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -933,8 +939,10 @@ static_assert(basin_feature_names_are_ascii(),
 const char* basin_feature_name(int feature_code);
 
 struct BasinsConfig {
+    bool resumable = false;
     std::string label = "Basins";
     std::string scheme = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s = "0.5";    // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -1074,6 +1082,7 @@ struct BasinsAnalysisState {
 struct FastSyncConfig {
     std::string label  = "FastSync 1";
     std::string scheme = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s = "0.5"; // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -1255,6 +1264,7 @@ struct LSCurveConfig {
     bool        label_is_manual = true;   // см. BifurcationDiagramConfig::label_is_manual
 
     std::string scheme         = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s     = "0.5";    // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)
@@ -1383,6 +1393,7 @@ struct SignalMetricsConfig {
     bool        label_is_manual = true;   // см. BifurcationDiagramConfig::label_is_manual
 
     std::string scheme         = "Euler";
+    std::string numeric_precision = "double";
     std::string symmetry_s     = "0.5";    // a[0] для CD
     std::string cd_fp_iters = "4";   // CD FP: число простых итераций, a[M+1]
     NewtonSettings newton;          // Ньютон неявных схем: a[M+2..M+4] (см. codegen.hpp)

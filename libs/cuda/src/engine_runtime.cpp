@@ -429,6 +429,20 @@ bool EngineSources::load_sources(std::string& err) {
         }
         std::string root = exe_dir() + "\\kernels\\";
         std::string e;
+        if (trajectory_precision != TrajectoryPrecision::Double) {
+            if (trajectory_precision != TrajectoryPrecision::Quad && trajectory_precision != TrajectoryPrecision::Octuple) {
+                err = "UCUDA_TRAJECTORY_PRECISION must be double, quad or octuple";
+                return false;
+            }
+            const std::string bits = trajectory_precision == TrajectoryPrecision::Quad ? "128" : "256";
+            root += "tl" + bits + "\\";
+            trajectory_ptx = read_text_file(root + "tl.ptx", e);
+            if (!e.empty() || trajectory_ptx.find("// UCUDA_TL_V1 " + bits + "\n") != 0) {
+                err = "Missing or incompatible TLFloat package in " + root + ". Install TL" + bits
+                    + " or restart with UCUDA_TRAJECTORY_PRECISION=double.";
+                return false;
+            }
+        }
         src_template          = read_text_file(root + "bifurcation1d.template.cu",      e); if (!e.empty()) { err = e; return false; }
         src_template_cont     = read_text_file(root + "bifurcation1d_cont.template.cu", e); if (!e.empty()) { err = e; return false; }
         src_template_lle_cont = read_text_file(root + "lle1d_cont.template.cu",         e); if (!e.empty()) { err = e; return false; }
@@ -638,7 +652,16 @@ bool EngineModuleBuilder::build_module(const SrcSnapshot& snap_in,
         // bifurcation2d + implicit midpoint: смена КРС 0.25 с против ~15 с одной единицей
         // трансляции. Цена — вызов вместо инлайна: на RTX 2060 SUPER от -1% до +7% времени счёта,
         // результаты побитово те же (FP64 идёт 1/32 скорости, накладные прячутся в её тени).
-        if (get_nvrtc_rdc()) {
+        const bool tl = trajectory_precision != TrajectoryPrecision::Double;
+        if (tl) {
+            const char* marker = trajectory_precision == TrajectoryPrecision::Quad
+                ? "#define TL_BITS 128\n" : "#define TL_BITS 256\n";
+            if (snap.tmpl.find(marker) == std::string::npos || has_prep || nonauto) {
+                err = std::string("TLFloat trajectory: incompatible template, explicit time or precomputed step for ") + src_name;
+                return false;
+            }
+        }
+        if (!tl && get_nvrtc_rdc()) {
             std::vector<std::pair<const KrsFn*, std::string>> krs_fns;
             std::string krs_all, amount_of_x = "3";
             std::string lib_key = src_name;
@@ -765,7 +788,8 @@ bool EngineModuleBuilder::build_module(const SrcSnapshot& snap_in,
 
         std::string std_opt = "--std=c++17";
         std::vector<const char*> opts = { arch, std_opt.c_str(), "-default-device",
-                                          cuda_include_opt.c_str(), nvrtc_fmad_opt() };
+                                          cuda_include_opt.c_str(), tl ? "--fmad=false" : nvrtc_fmad_opt() };
+        if (tl) opts.push_back("--relocatable-device-code=true");
         std::string dev_opt_storage;
         add_profiling_nvrtc_opts(opts, dev_opt_storage);
 
@@ -779,9 +803,20 @@ bool EngineModuleBuilder::build_module(const SrcSnapshot& snap_in,
             return false;
         }
 
-        size_t ptxsz = 0; nvrtcGetPTXSize(prog, &ptxsz);
+        size_t ptxsz = 0;
+        nr = nvrtcGetPTXSize(prog, &ptxsz);
+        if (nr != NVRTC_SUCCESS || ptxsz == 0) {
+            err = std::string("nvrtcGetPTXSize: ") + nvrtcGetErrorString(nr);
+            nvrtcDestroyProgram(&prog);
+            return false;
+        }
         std::string ptx(ptxsz, '\0');
-        nvrtcGetPTX(prog, &ptx[0]);
+        nr = nvrtcGetPTX(prog, &ptx[0]);
+        if (nr != NVRTC_SUCCESS) {
+            err = std::string("nvrtcGetPTX: ") + nvrtcGetErrorString(nr);
+            nvrtcDestroyProgram(&prog);
+            return false;
+        }
         dump_module_ptx(src_name, src, ptx);
 
         // Mangled-имена копируем в свои строки ДО nvrtcDestroyProgram — после
@@ -794,6 +829,7 @@ bool EngineModuleBuilder::build_module(const SrcSnapshot& snap_in,
             lowered.push_back(lo ? lo : sym);
         }
         nvrtcDestroyProgram(&prog);
+        if (tl) return link_and_load(ptx, trajectory_ptx, out_module, err);
 
         // Грузим во временную переменную: при неудаче у вызывающего слот кэша
         // остаётся нетронутым, и release_*_module() не получит мусорный handle.

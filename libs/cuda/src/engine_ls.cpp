@@ -565,7 +565,9 @@ LS1DResult ParametricEngine::Impl::run_ls_1d(const LS1DRequest& req, LyapClassRe
         const int physical = lyap_dim(req.krs_body, amountOfInitialConditions);
         if (ad) res.ad_stats.assign((size_t)nPts * 4, 0.0);
 
+        BatchControl control(req,"Lyapunov spectrum");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             LS_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
@@ -1011,7 +1013,9 @@ LS2DResult ParametricEngine::Impl::run_ls_2d(const LS2DRequest& req, LyapClassRe
             std::ofstream trunc(OUT_FILE_PATH); trunc.close();
         }
 
+        BatchControl control(req,"Lyapunov spectrum");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             LS2_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).

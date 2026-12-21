@@ -11,6 +11,7 @@ std::string session_to_json(const PhaseAnalysisState& s) {
     o << "  \"sim_time\":"; jstr(o, s.sim_time); o << ",\n";
     o << "  \"skip_time\":"; jstr(o, s.skip_time); o << ",\n";
     o << "  \"scheme\":"; jstr(o, s.scheme); o << ",\n";
+    write_numeric_precision(o, s.numeric_precision, "  ", ",\n");
     o << "  \"symmetry_s\":"; jstr(o, s.symmetry_s); o << ",\n";
     o << "  \"cd_fp_iters\":"; jstr(o, s.cd_fp_iters); o << ",\n";
     o << "  \"newton_tol\":"; jstr(o, s.newton.tol); o << ",\n";
@@ -65,7 +66,8 @@ bool session_from_json(const std::string& json, PhaseAnalysisState& s) {
     try {
         JP p(json);
         p.expect('{');
-        if (p.opt('}')) return true;
+        if (p.opt('}')) { s.numeric_precision = "double"; return true; }
+        std::string precision = "double";
         while (true) {
             std::string key = p.str();
             p.expect(':');
@@ -73,6 +75,7 @@ bool session_from_json(const std::string& json, PhaseAnalysisState& s) {
             else if (key == "sim_time")   s.sim_time = p.str();
             else if (key == "skip_time")  s.skip_time = p.str();
             else if (key == "scheme")     s.scheme = p.str();
+            else if (key == "numeric_precision") precision = p.str();
             else if (key == "symmetry_s") s.symmetry_s = p.str();
             else if (key == "cd_fp_iters") s.cd_fp_iters = p.str();
             else if (key == "newton_tol")          s.newton.tol       = p.str();
@@ -155,6 +158,7 @@ bool session_from_json(const std::string& json, PhaseAnalysisState& s) {
             if (p.opt(',')) continue;
             p.expect('}'); break;
         }
+        s.numeric_precision = std::move(precision);
         // КРС зависит от scheme: после загрузки сессии перегенерируем, иначе
         // GPU-путь считал бы по старому методу (combo показывает новый scheme,
         // а krs_code остался прежним).

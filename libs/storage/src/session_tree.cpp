@@ -15,6 +15,7 @@ void read_shared_cfg(const std::string& raw, CustomTabSharedConfig& c) {
     while (true) {
         std::string k = q.str(); q.expect(':');
         if      (k == "scheme")                  c.scheme = q.str();
+        else if (k == "numeric_precision")       c.numeric_precision = q.str();
         else if (k == "symmetry_s")              c.symmetry_s = q.str();
         else if (k == "cd_fp_iters")             c.cd_fp_iters = q.str();
         else if (k == "newton_tol")              c.newton.tol = q.str();

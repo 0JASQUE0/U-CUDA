@@ -27,6 +27,7 @@ struct OrderAnalysisSession : OrderAnalysisState {
                           const std::vector<std::string>& params_);
     void add_config();
     void remove_config(int i);
+    bool uses_precision_worker(const OrderConfig& c) const;
     bool run_async(ParametricEngine& engine, int config_idx);
     void request_cancel();
     bool poll();

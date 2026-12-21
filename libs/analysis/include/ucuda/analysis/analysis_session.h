@@ -11,6 +11,14 @@
 
 class ParametricEngine;   // ucuda/cuda/parametric_engine.h — только в .cpp analysis
 
+// The live adapter must leave the GPU mutex to the worker in exactly the
+// same cases as the analysis sessions. DFT also has a multistep-only route.
+namespace ucuda::full_precision {
+bool large_system(const System& sys);
+bool needs_worker(const System& sys, const std::string& precision, const std::string& scheme,
+                  const std::vector<CustomScheme>& custom, bool adaptive);
+}
+
 // Тело calculateDiscreteModel для выбранной схемы: сперва ищется среди
 // пользовательских КРС по имени, затем имя пробуется как экстраполяционная
 // обёртка "Extr(<база>|n...)", иначе генерируется кодогеном. Пустая строка =

@@ -33,6 +33,14 @@ namespace ucuda::storage_detail {
 
     void jstr(std::ostringstream& o, const std::string& v) { o << '"' << esc(v) << '"'; }
 
+    void write_numeric_precision(std::ostringstream& o, const std::string& precision,
+                                 const char* prefix, const char* suffix) {
+        if (precision == "double") return;
+        o << prefix << "\"numeric_precision\":";
+        jstr(o, precision);
+        o << suffix;
+    }
+
 
     void jmap(std::ostringstream& o, const std::map<std::string, std::string>& m) {
         o << "{"; bool first = true;
@@ -344,6 +352,7 @@ void write_diagram(std::ostringstream& o, const BifurcationDiagramConfig& bd) {
     o << "\"label\":";            jstr(o, bd.label);
     o << ",\"label_is_manual\":"  << (bd.label_is_manual ? "true" : "false");
     o << ",\"scheme\":";          jstr(o, bd.scheme);
+    write_numeric_precision(o, bd.numeric_precision, ",", "");
     o << ",\"symmetry_s\":";      jstr(o, bd.symmetry_s);
     o << ",\"cd_fp_iters\":";      jstr(o, bd.cd_fp_iters);
     o << ",\"newton_tol\":"; jstr(o, bd.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, bd.newton.max_iters); o << ",\"newton_full\":" << (bd.newton.full ? "true" : "false");
@@ -407,6 +416,7 @@ bool read_diagram_field(JP& p, BifurcationDiagramConfig& bd, const std::string& 
     if      (key == "label")              bd.label             = p.str();
     else if (key == "label_is_manual")    bd.label_is_manual   = p.boolean();
     else if (key == "scheme")             bd.scheme            = p.str();
+    else if (key == "numeric_precision")  bd.numeric_precision = p.str();
     else if (key == "symmetry_s")         bd.symmetry_s        = p.str();
     else if (key == "cd_fp_iters")         bd.cd_fp_iters        = p.str();
     else if (key == "newton_tol")          bd.newton.tol       = p.str();
@@ -484,6 +494,7 @@ void write_lle_curve(std::ostringstream& o, const LLECurveConfig& c) {
     o << ",\"use_gpu\":"              << (c.use_gpu ? "true" : "false");
     o << ",\"label_is_manual\":"  << (c.label_is_manual ? "true" : "false");
     o << ",\"scheme\":";          jstr(o, c.scheme);
+    write_numeric_precision(o, c.numeric_precision, ",", "");
     o << ",\"symmetry_s\":";      jstr(o, c.symmetry_s);
     o << ",\"cd_fp_iters\":";      jstr(o, c.cd_fp_iters);
     o << ",\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false");
@@ -532,6 +543,7 @@ bool read_lle_curve_field(JP& p, LLECurveConfig& c, const std::string& key) {
     else if (key == "use_gpu")            c.use_gpu           = p.boolean();
     else if (key == "label_is_manual")    c.label_is_manual   = p.boolean();
     else if (key == "scheme")             c.scheme            = p.str();
+    else if (key == "numeric_precision")  c.numeric_precision = p.str();
     else if (key == "symmetry_s")         c.symmetry_s        = p.str();
     else if (key == "cd_fp_iters")         c.cd_fp_iters        = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();
@@ -591,6 +603,7 @@ void write_ls_curve(std::ostringstream& o, const LSCurveConfig& c) {
     o << ",\"use_gpu\":"              << (c.use_gpu ? "true" : "false");
     o << ",\"label_is_manual\":"  << (c.label_is_manual ? "true" : "false");
     o << ",\"scheme\":";          jstr(o, c.scheme);
+    write_numeric_precision(o, c.numeric_precision, ",", "");
     o << ",\"symmetry_s\":";      jstr(o, c.symmetry_s);
     o << ",\"cd_fp_iters\":";      jstr(o, c.cd_fp_iters);
     o << ",\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false");
@@ -660,6 +673,7 @@ bool read_ls_curve_field(JP& p, LSCurveConfig& c, const std::string& key) {
     else if (key == "use_gpu")            c.use_gpu           = p.boolean();
     else if (key == "label_is_manual")    c.label_is_manual   = p.boolean();
     else if (key == "scheme")             c.scheme            = p.str();
+    else if (key == "numeric_precision")  c.numeric_precision = p.str();
     else if (key == "symmetry_s")         c.symmetry_s        = p.str();
     else if (key == "cd_fp_iters")         c.cd_fp_iters        = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();
@@ -716,6 +730,7 @@ void write_dft1d_config(std::ostringstream& o, const Dft1DConfig& c) {
     o << "\"label\":";              jstr(o, c.label);              o << ",";
     o << "\"label_is_manual\":"     << (c.label_is_manual ? "true" : "false") << ",";
     o << "\"scheme\":";             jstr(o, c.scheme);             o << ",";
+    write_numeric_precision(o, c.numeric_precision, "", ",");
     o << "\"symmetry_s\":";         jstr(o, c.symmetry_s);         o << ",";
     o << "\"cd_fp_iters\":";         jstr(o, c.cd_fp_iters);         o << ",";
     o << "\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false") << ",";
@@ -758,6 +773,7 @@ bool read_dft1d_field(JP& p, Dft1DConfig& c, const std::string& key) {
     if      (key == "label")               c.label               = p.str();
     else if (key == "label_is_manual")     c.label_is_manual     = p.boolean();
     else if (key == "scheme")              c.scheme              = p.str();
+    else if (key == "numeric_precision")   c.numeric_precision   = p.str();
     else if (key == "symmetry_s")          c.symmetry_s          = p.str();
     else if (key == "cd_fp_iters")          c.cd_fp_iters          = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();
@@ -885,9 +901,11 @@ void write_basins_config(std::ostringstream& o, const BasinsConfig& c,
     o << "{";
     o << "\"label\":";            jstr(o, c.label);            o << ",";
     o << "\"scheme\":";           jstr(o, c.scheme);           o << ",";
+    write_numeric_precision(o, c.numeric_precision, "", ",");
     o << "\"symmetry_s\":";       jstr(o, c.symmetry_s);       o << ",";
     o << "\"cd_fp_iters\":";       jstr(o, c.cd_fp_iters);       o << ",";
     o << "\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false") << ",";
+    if (c.resumable) o << "\"resumable\":true,";
     o << "\"axis_x_var\":"        << c.axis_x_var            << ",";
     o << "\"axis_y_var\":"        << c.axis_y_var            << ",";
     o << "\"axis_x_lo_text\":";   jstr(o, c.axis_x_lo_text);   o << ",";
@@ -948,11 +966,13 @@ void write_basins_config(std::ostringstream& o, const BasinsConfig& c,
 bool read_basins_field(JP& p, BasinsConfig& c, const std::string& key) {
     if      (key == "label")              c.label             = p.str();
     else if (key == "scheme")             c.scheme            = p.str();
+    else if (key == "numeric_precision")  c.numeric_precision = p.str();
     else if (key == "symmetry_s")         c.symmetry_s        = p.str();
     else if (key == "cd_fp_iters")         c.cd_fp_iters        = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();
     else if (key == "newton_max_iters")    c.newton.max_iters = p.str();
     else if (key == "newton_full")         c.newton.full      = p.boolean();
+    else if (key == "resumable")          c.resumable         = p.boolean();
     else if (key == "axis_x_var")         c.axis_x_var        = std::stoi(p.str_or_num());
     else if (key == "axis_y_var")         c.axis_y_var        = std::stoi(p.str_or_num());
     else if (key == "axis_x_lo_text")     c.axis_x_lo_text    = p.str();
@@ -1005,6 +1025,7 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
     o << "{";
     o << "\"label\":";            jstr(o, c.label);            o << ",";
     o << "\"scheme\":";           jstr(o, c.scheme);           o << ",";
+    write_numeric_precision(o, c.numeric_precision, "", ",");
     o << "\"symmetry_s\":";       jstr(o, c.symmetry_s);       o << ",";
     o << "\"cd_fp_iters\":";       jstr(o, c.cd_fp_iters);       o << ",";
     o << "\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false") << ",";
@@ -1084,6 +1105,7 @@ void write_fastsync_config(std::ostringstream& o, const FastSyncConfig& c) {
 bool read_fastsync_field(JP& p, FastSyncConfig& c, const std::string& key) {
     if      (key == "label")               c.label               = p.str();
     else if (key == "scheme")              c.scheme              = p.str();
+    else if (key == "numeric_precision")   c.numeric_precision   = p.str();
     else if (key == "symmetry_s")          c.symmetry_s          = p.str();
     else if (key == "cd_fp_iters")          c.cd_fp_iters          = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();
@@ -1195,6 +1217,7 @@ void write_shared_config(std::ostringstream& o, const CustomTabSharedConfig& c) 
     B("level_1d_enabled",    c.level_1d_enabled);
     B("level_phase_enabled", c.level_phase_enabled);
     S("scheme",              c.scheme);
+    if (c.numeric_precision!="double") S("numeric_precision",c.numeric_precision);
     S("symmetry_s",          c.symmetry_s);
     S("cd_fp_iters",         c.cd_fp_iters);
     S("newton_tol",          c.newton.tol);

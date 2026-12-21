@@ -252,7 +252,7 @@ void draw_parametric_plot_windows(AppModel& model, SystemLibrary& lib, const Gui
 
 
 namespace ucuda::ui_detail {
-void draw_parametric_controls(AppModel& model, SystemLibrary& lib) {
+void draw_parametric_controls(AppModel& model, SystemLibrary& lib, int requested_group) {
     ImGui::Text("Parametric analysis");
     ImGui::TextDisabled("Per-thread parameter sweep via NVRTC + NonLinAnal kernels.");
 
@@ -333,22 +333,25 @@ void draw_parametric_controls(AppModel& model, SystemLibrary& lib) {
     ImGui::Separator();
 
     if (ImGui::BeginTabBar("##parm_top")) {
-        if (ImGui::BeginTabItem("Bifurcation")) {
+        const auto focus = [requested_group](int i) {
+            return requested_group == i ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        };
+        if (ImGui::BeginTabItem("Bifurcation", nullptr, focus(0))) {
             model.parametric_active_analysis = 0;
             draw_bifurcation_controls(model, lib);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("LLE")) {
+        if (ImGui::BeginTabItem("LLE", nullptr, focus(1))) {
             model.parametric_active_analysis = 1;
             draw_lle_controls(model, lib);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("LS")) {
+        if (ImGui::BeginTabItem("LS", nullptr, focus(2))) {
             model.parametric_active_analysis = 2;
             draw_ls_controls(model, lib);
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem("Metrics")) {
+        if (ImGui::BeginTabItem("Metrics", nullptr, focus(3))) {
             model.parametric_active_analysis = 3;
             draw_metrics_controls(model, lib);
             ImGui::EndTabItem();

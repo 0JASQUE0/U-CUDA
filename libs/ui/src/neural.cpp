@@ -865,6 +865,10 @@ static void draw_neural_network(NeuralSession& s, NeuralConfig& c) {
                           nullptr, s.sys.is_map, &s.wrapper_schemes);
     else
         ImGui::TextDisabled("Node step: RK4 (the only scheme with coupling in stages so far).");
+    draw_numeric_precision(c.numeric_precision, {c.result.precision_mode, c.result.precision_csv, true, true}, true);
+    if (c.numeric_precision!="double")
+        ImGui::TextWrapped("Single continuous network. CUDA advances nodes. MPFR evaluates coupling and statistics. "
+                           "Generated graph weights use double. Start with a small network.");
 
     IntegrationFields f;
     f.h = &c.h_text; f.symmetry_s = &c.symmetry_s; f.cd_fp_iters = &c.cd_fp_iters; f.newton = &c.newton;

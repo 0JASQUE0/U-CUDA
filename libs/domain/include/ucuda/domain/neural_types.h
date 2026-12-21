@@ -230,6 +230,7 @@ struct NeuralResult {
     std::shared_ptr<NeuralCheckpoint> checkpoint;
     std::vector<double>    feedback_rows;  // [строка - from_row][K], поданный вход; после остановки строки не считались
 
+    std::string precision_csv, precision_mode;
     long long launches = 0, syncs = 0, steps_done = 0;
     int block_size = 0;
     long long steps_per_sync = 0;

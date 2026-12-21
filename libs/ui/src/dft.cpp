@@ -319,6 +319,7 @@ void draw_dft1d_diagram_controls(AppModel& model, Dft1DAnalysisSession& s, int i
     // Scheme (built-in + custom)
     draw_scheme_combo("Scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
                       &model, model.is_map, &s.wrapper_schemes);
+    if (draw_numeric_precision(c.numeric_precision, c.result.precision_output) && c.numeric_precision != "double") c.use_gpu = true;
     ImGui::Separator();
 
     // Sweep target (parameter ИЛИ initial condition), см. draw_diagram_controls
