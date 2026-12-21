@@ -1,0 +1,2 @@
+gmpy2==2.3.2
+pyinstaller==6.16.0
