@@ -98,7 +98,42 @@ struct KrsLimits {{
 """
 
 
-def _sources(bits,dim,body,extra):
+def _basin_source(pb,lit):
+    job=pb.job
+    metrics=pb.method in ("metrics","metrics_2d")
+    all_samples=pb.method.startswith("bifurcation") and job.get("peaks","0" if pb.method=="bifurcation_1d" else "1")!="1"
+    enabled=not all_samples and (not metrics or job.get("peaks","1")=="1")
+    if not enabled: job={}
+    delta=g.mpfr(job.get("peak_delta","1e-14"))
+    threshold=g.mpfr(job.get("peak_threshold","-1e25"))
+    interval=g.mpfr(job.get("peak_interval","0"))
+    limit=int(job.get("peak_limit","2500"))
+    mode=int(pb.job.get("ad_peak_interp","2")) if pb.raw_nodes and not all_samples else 0
+    require(all(map(g.is_finite,(delta,threshold,interval))) and min(delta,interval)>=0
+            and limit>=int(not pb.raw_nodes) and mode in (0,1,2),"Invalid peak settings")
+    def const(x):
+        return f"ucuda_lit[{lit.setdefault(str(x),len(lit))}]"
+    return f"""
+#define BASIN_DIMS {pb.dims}
+#define BASIN_COLUMN {pb.column}
+#define BASIN_PEAK_DELTA {const(delta)}
+#define BASIN_THRESHOLD {const(threshold)}
+#define BASIN_INTERVAL {const(interval)}
+#define BASIN_LIMIT {min(MAX_ROWS,limit) if enabled else 0}
+#define BASIN_PROBES {0 if pb.method=="bifurcation_1d" or all_samples else 2}
+#define SIGNAL_METRICS {int(metrics)}
+#define SIGNAL_BIF {int(pb.method.startswith("bifurcation"))}
+#define SIGNAL_ALL {int(all_samples)}
+#define SIGNAL_EXTREMA {int(metrics and (pb.adaptive or pb.job.get("minmax_interp_fixed")=="1"))}
+#define SIGNAL_RAW {int(pb.raw_nodes)}
+#define BASIN_INTERP {int(job.get("peak_interp","1")=="1")}
+#define BASIN_AD_INTERP {mode}
+#define BASIN_DEN_EPS {const("1e-12")}
+#define BASIN_VERTEX_EPS {const("1e-14")}
+""" + _read("cuda_basin.cuh")
+
+
+def _sources(bits,dim,body,extra,basins=None):
     _,config,adaptive,bdf,*_=cpu._inputs()
     lit={}
     def text_literals(value):
@@ -138,6 +173,8 @@ def _sources(bits,dim,body,extra):
         step+=adapt(_user_code(body,lit))+"\n}\n"+_read("cuda_fixed.cuh")
     if "KrsLimits" in step:
         math+=text_literals(_limits(bits))
+    if basins is not None:
+        step=_basin_source(basins,lit)+"\n"+step
     source=(f"#define AMOUNTOFX {dim}\n"+scalar+"\n"+_constants(bits,lit)+math+
             '\n#include "configCUDA.h"\n#line 1 "krs"\n'+step)
     return source,headers
@@ -146,22 +183,25 @@ def _sources(bits,dim,body,extra):
 
 class CudaStep:
     """One numerical scheme, dimension and binary format, per worker."""
-    def __init__(self,bits,dim,body,extra_source="",*,optimize=False):
+    def __init__(self,bits,dim,body,extra_source="",*,optimize=False,basins=None):
         require(bits in (32,64,128,256) and 0<dim<=MAX_ROWS,"Invalid KRS precision or dimension")
         self.bits,self.dim,self.size=bits,dim,bits//8
+        self.basins=basins is not None
         self.ms,self.hash=[],hashlib.sha256()
-        self.module=Module(bits,*_sources(bits,dim,body,extra_source),bool(extra_source),optimize)
+        self.module=Module(bits,*_sources(bits,dim,body,extra_source,basins),bool(extra_source),optimize,
+                           basins=basins is not None)
         self.progress=None
         self.chunk=2048 if bits<=64 else max(4,min(256,64000//max(len(body),1)))
 
-    def _launch(self,rows,args,capacity,adaptive,base=0,scale=1):
+    def _launch(self,rows,args,capacity,adaptive,base=0,scale=1,*,basins=False,layout=(7,0)):
         n=len(rows)
         require(0<n<=MAX_ROWS and 0<=capacity<=MAX_ROWS,"Invalid CUDA grid")
         width=self.dim+int(adaptive)
-        pitch=self.size*width*capacity
-        require(bool(self.module.workspace)==adaptive,"Incorrect kernel type")
+        pitch=self.size*(args[-1].value if basins else width*capacity)
+        require(self.module.adaptive==adaptive and self.basins==basins,"Incorrect kernel type")
         with g.ieee(self.bits) as ctx:
-            data=b"".join(encoded(g.mpfr(x,ctx.precision),self.bits) for row in rows for x in row)
+            data=(b"".join(rows) if basins else
+                  b"".join(encoded(g.mpfr(x,ctx.precision),self.bits) for row in rows for x in row))
             def pulse(ms,fraction):
                 self.ms.append(ms)
                 if self.progress: self.progress(base+scale*fraction)
@@ -174,10 +214,28 @@ class CudaStep:
             for lane,count in enumerate(sizes):
                 if count==-4:
                     raise ValueError("Check adaptive tolerances and step bounds in this precision")
+                if count==-8:
+                    raise ValueError("Adaptive sample times must be increasing")
                 if count==-5:
+                    if basins:
+                        raise ValueError("Too many adaptive nodes. Increase decimation or the output limit.")
                     return None
                 if count==-2:
                     result.append(None)
+                    continue
+                if basins:
+                    require(count==-7 or 0<count<=capacity,"Invalid CUDA basin result count")
+                    raw=out[lane*pitch:(lane+1)*pitch] if count!=-7 else None
+                    header,record=layout
+                    if raw and record:
+                        used=header+record*int(decoded(raw[2*self.size:3*self.size],self.bits))
+                        if used*self.size>pitch:
+                            result.append(used)
+                            continue
+                        raw=raw[:used*self.size]
+                    if raw: self.hash.update(raw)
+                    counters=unpack(stats[lane*7*self.size:(lane+1)*7*self.size]) if adaptive else None
+                    result.append((raw,counters))
                     continue
                 require(0<=count<=capacity,"Invalid CUDA result count")
                 start=lane*pitch
@@ -189,6 +247,41 @@ class CudaStep:
                 else:
                     result.append(trajectory)
             return result
+
+    def basin_batch(self,rows,npar,samples,stride,skip,*,raw_limit=0,axis0=0,axis1=0,layout=(7,0)):
+        adaptive=self.module.adaptive
+        width=self.dim+npar+(7 if adaptive else 3)
+        require(all(len(row)==width*self.size for row in rows),"Wrong basin input width")
+        if adaptive:
+            args=(npar,int(bool(raw_limit)),samples,stride,1,axis0,axis1,0,0,0,0,raw_limit or samples)
+            args=list(map(C.c_int,args))
+        else:
+            args=[C.c_int(npar),C.c_longlong(skip),C.c_int(samples),C.c_int(stride)]
+        def run(seeds,fields):
+            return self._launch(seeds,args+[C.c_int(fields)],raw_limit or samples,adaptive,
+                                basins=True,layout=layout)
+        header,record=layout
+        # A small first pass keeps many trajectories resident even for a large
+        # peak limit. Retry only overflowed lanes, using their exact peak count.
+        fields=header+record*min(32,raw_limit or samples)
+        result=run(rows,fields)
+        retry=[i for i,r in enumerate(result) if isinstance(r,int)]
+        if not retry:
+            yield from result
+            return
+
+        # Do not put enlarged records back into the first-pass list. Keep
+        # only one retry batch alive and merge it into the original order.
+        def overflow():
+            fields=max(result[i] for i in retry)
+            batch=max(1,(64*1024*1024)//(self.size*fields))
+            for start in range(0,len(retry),batch):
+                ids=retry[start:start+batch]
+                yield from run([rows[i] for i in ids],fields)
+
+        enlarged=overflow()
+        for r in result:
+            yield next(enlarged) if isinstance(r,int) else r
 
     @staticmethod
     def _one(result):

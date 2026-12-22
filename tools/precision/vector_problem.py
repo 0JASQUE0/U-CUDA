@@ -174,8 +174,9 @@ class VectorProblem:
         return (self.symmetry if symmetry is None else symmetry,*params,
                 *(self.a[x] for x in ("cd_fp_iters","newton_tol","newton_max_iters","newton_full")))
 
-    def _kernel(self, reference=False):
-        if reference not in self._kernels:
+    def _kernel(self, reference=False, *, basins=False):
+        key="basins" if basins else reference
+        if key not in self._kernels:
             if self.cuda:
                 from cuda_step import CudaStep as Step
             else:
@@ -194,7 +195,14 @@ class VectorProblem:
                     extra += (Path(__file__).parent/"vector_driver.hpp").read_text(encoding="utf-8")
             self._report(0,"compiling")
             options = {}
-            if self.cuda and not extra and len(body)<16384 and (self.steps+self.transient)*self.count>=50000:
+            if basins:
+                options["basins"] = self
+            workload=(self.steps+self.transient)*self.count
+            if self.method=="performance":
+                workload*=int(self.job.get("replicas","1"))
+            if self.cuda and not extra and len(body)<16384 and (
+                    workload>=50000 or (self.bits>=128 and len(body)<4096
+                                        and (workload>=128 or self.method=="error_time"))):
                 options["optimize"] = True
             kernel = Step(self.bits,self.dims+int(self.job.get(prefix+"extra_x",0)),body,extra_source=extra,**options)
             if self.cuda:
@@ -203,9 +211,9 @@ class VectorProblem:
                 # Do not keep the CUDA module alive until driver shutdown.
                 owner = weakref.proxy(self)
                 kernel.check = lambda: owner._check()
-            self._kernels[reference] = kernel
+            self._kernels[key] = kernel
             self._report(0,"integrating")
-        return self._kernels[reference]
+        return self._kernels[key]
 
     def _report(self, percent, stage):
         report = getattr(self.progress,"report",None)
@@ -241,13 +249,15 @@ class VectorProblem:
             if not g.is_finite(time) or not all(map(g.is_finite,row)):
                 raise ArithmeticError("Nonfinite state")
             rows.append((time,row))
-        if kind!=2:
-            require(len(stats)==7, "Missing adaptive step statistics")
-            # Keep the same decimal integer fields as the CPU callback.
-            self.last_stats = (*map(int,stats[:4]),*stats[4:])
-            if self._stats: self._stats.writerow(self.last_stats)
-            if self.checkpoint: self.checkpoint.stats.append(list(map(str,self.last_stats)))
+        if kind!=2: self._record_stats(stats)
         return rows
+
+    def _record_stats(self,stats):
+        require(len(stats)==7, "Missing adaptive step statistics")
+        # Keep the same decimal integer fields as the CPU callback.
+        self.last_stats = (*map(int,stats[:4]),*stats[4:])
+        if self._stats: self._stats.writerow(self.last_stats)
+        if self.checkpoint: self.checkpoint.stats.append(list(map(str,self.last_stats)))
 
     def _adaptive(self, state, params, t, duration, discard, h, stride, count, *,
                   raw=False, initial=False, kind=0, index=0, reference=False):
@@ -346,6 +356,10 @@ class VectorProblem:
         result = []
         # A bounded DLL call allows cancellation even on long sweeps.
         chunk_size = max(1,min(2048,65536//self.dims))*stride
+        if self.cuda and self.bits>=128:
+            # CUDA already polls cancellation between launches. Keep a longer
+            # series resident and bound the downloaded data to 16 MiB per call.
+            chunk_size = max(1,(16<<20)//(self.dims*(self.bits//8)))*stride
         for offset in range(0,steps,chunk_size):
             self._check()
             if self.method=="trajectory":
@@ -414,6 +428,69 @@ class VectorProblem:
 
     def _grid_scale(self):
         return (90 if self.method=="basins" else 95 if self.method=="dft" else 99)/self.count
+
+    def basin_batches(self,duration,discard,layout=(7,0)):
+        """Return one compact signal summary per trajectory, in grid order."""
+        h=self.a["h"]
+        steps=self.ratio(duration,h)
+        skip=self.ratio(discard,h)
+        count=(steps+int(self.adaptive)*(self.stride-1))//self.stride
+        if self.raw_nodes:
+            count=0
+        else:
+            require(2*int(self.fixed_probe or self.method=="basins")<count<=MAX_ROWS,"Invalid sweep sample count")
+            require(self.adaptive or max(count*self.stride,skip)<=MAX_STEPS,"Invalid integration step count")
+        kernel=self._kernel(basins=True)
+        # Bound both host-side seed packing and large BDF workspaces independently
+        # of the integration length. A long discard needs no separate output.
+        batch=max(1,min(4096 if self.checkpoint else 32768,1048576//(self.dims+self.extra+self.nparams+16),
+                        (64*1024*1024)//max(kernel.module.workspace,kernel.size*(layout[0]+32*layout[1]))))
+        raw_limit=min(MAX_ROWS,self.max_points) if self.raw_nodes else 0
+        t0=self.start_time if self.raw_nodes else F(0)
+        t_after=h*skip
+        def seed_row(index):
+            state,params,_=self.seed(index)
+            if self.adaptive:
+                return self._adaptive_inputs(state,params,t0,duration,discard,h)
+            values=self._values(params)
+            return (*state,*values,h,t_after,self.a["maximum"]),len(values),0,0
+
+        def pack(row):
+            return b"".join(runner.encoded(F(v),self.bits) for v in row)
+
+        # A Cartesian IC grid only has 2*n distinct coordinates. Round and
+        # encode each once, keeping the original MPFR spacing and signed zero.
+        template,npar,axis0,axis1=seed_row(self.recovered)
+        if len(self.axes)==2 and all(axis.startswith("x") for axis in self.axes):
+            offsets=[int(axis[1:]) * kernel.size for axis in self.axes]
+            grid=[tuple(runner.encoded(v,self.bits) for v in self.coords(i*(self.n+1)))
+                  for i in range(self.n)]
+            seed=bytearray(pack(template))
+            def packed(index):
+                j,i=divmod(index,self.n)
+                seed[offsets[0]:offsets[0]+kernel.size]=grid[i][0]
+                seed[offsets[1]:offsets[1]+kernel.size]=grid[j][1]
+                return bytes(seed)
+        else:
+            def packed(index):
+                return pack(seed_row(index)[0])
+
+        for first in range(self.recovered,self.count,batch):
+            stop=min(first+batch,self.count)
+            rows=[]
+            for i in range(first,stop):
+                if i%512==0: self._check()
+                rows.append(packed(i))
+            self._interval(kernel,self._grid_scale()*first,self._grid_scale()*stop)
+            results=kernel.basin_batch(rows,npar,count,self.stride,skip,raw_limit=raw_limit,
+                                         axis0=axis0,axis1=axis1,layout=layout)
+            for result in results:
+                if result is None:
+                    yield None
+                else:
+                    raw,stats=result
+                    if stats is not None: self._record_stats(stats)
+                    yield raw
 
     def _batch_size(self, count):
         # Bound host MPFR objects, including time stamps, scratch coordinates

@@ -124,13 +124,16 @@ def encoded(x,bits):
     require(0<=raw<((2*bias+1)<<f),"Out-of-range binary value")
     return (raw|sign).to_bytes(bits//8,"little")
 
-def decoded(data,bits):
+def decoded(data,bits,*,allow_nonfinite=False):
     x=int.from_bytes(data,"little")
     f=FRAC[bits]
     bias=(1<<(bits-f-2))-1
     exponent=(x>>f)&(2*bias+1)
-    if exponent==2*bias+1: raise ArithmeticError("Nonfinite GPU value. Check step, range and perturbation.")
     mant=x&((1<<f)-1)
+    if exponent==2*bias+1:
+        if not allow_nonfinite: raise ArithmeticError("Nonfinite GPU value. Check step, range and perturbation.")
+        if mant: return F("nan")
+        return F("-inf" if x>>(bits-1) else "inf")
     if exponent: mant|=1<<f
     value=g.mul_2exp(F(mant),max(exponent,1)-bias-f)
     return -value if x>>(bits-1) else value

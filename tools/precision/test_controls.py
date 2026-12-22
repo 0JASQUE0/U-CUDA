@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import time
 import unittest
+from unittest.mock import patch
 import gmpy2 as g
 
 import runner
@@ -60,6 +61,7 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual(BasinCheckpoint(pb).restore(),[])
                 checkpoint.finish()
 
+    @patch("vector_analysis._compact_basins", lambda pb: False)
     def test_raw_basin_restart_restores_adaptive_counters(self):
         for mode in MODES:
             with self.subTest(mode=mode),TemporaryDirectory() as root,g.ieee(runner.MODES[mode]):

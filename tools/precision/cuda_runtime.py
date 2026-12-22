@@ -127,23 +127,26 @@ def _cuda(fn,*args):
 
 
 class Module:
-    def __init__(self,bits,source,headers,adaptive,optimize=False):
+    def __init__(self,bits,source,headers,adaptive,optimize=False,*,basins=False,entry=None):
         code=_compile(bits,source,headers,optimize)
         self.driver=d=_libraries()[-1]
         module, self.fn = P(),P()
         _cuda(d.cuModuleLoadData,ref(module),code)
         self.close=weakref.finalize(self,d.cuModuleUnload,module)
         self.close.atexit=False  # The primary context may already be gone at process exit.
-        _cuda(d.cuModuleGetFunction,ref(self.fn),module,b"adaptive_run" if adaptive else b"fixed_run")
+        _cuda(d.cuModuleGetFunction,ref(self.fn),module,entry or (b"adaptive_run" if adaptive else b"fixed_run"))
+        self.adaptive=adaptive
         self.workspace=0
-        if adaptive:
+        if adaptive or basins:
             ptr,size,n=P(),Size(),Size()
-            _cuda(d.cuModuleGetGlobal_v2,ref(ptr),ref(size),module,b"adaptive_bytes")
+            symbol=b"adaptive_bytes" if adaptive else b"basin_bytes"
+            _cuda(d.cuModuleGetGlobal_v2,ref(ptr),ref(size),module,symbol)
             runner.require(size.value==8,"Unexpected CUDA workspace layout")
             _cuda(d.cuMemcpyDtoH_v2,ref(n),ptr,size)
             self.workspace=n.value
 
-    def run(self,inputs,args,lanes,out_bytes,stats_bytes,check=None,*,budget=0,pulse=None):
+    def run(self,inputs,args,lanes,out_bytes,stats_bytes,check=None,*,budget=0,pulse=None,
+            steps=None,scratch_bytes=0,early_exit=False):
         d=self.driver
         with ExitStack() as stack:
             def alloc(n):
@@ -158,19 +161,25 @@ class Module:
                 stack.callback(d.cuEventDestroy_v2,handle)
                 return handle
 
-            nstatus=lanes*(2 if self.workspace else 1)
+            nstatus=lanes*(2 if self.adaptive else 1)
             seeds,output,status=alloc(len(inputs)),alloc(out_bytes),alloc(4*nstatus)
             _cuda(d.cuMemcpyHtoD_v2,seeds,inputs,Size(len(inputs)))
             params=[seeds,*args,output]
-            if self.workspace:
+            if self.adaptive:
                 stats=alloc(stats_bytes)
-                work=alloc(lanes*self.workspace)
-                _cuda(d.cuMemsetD8_v2,work,0,Size(lanes*self.workspace))
-                params.extend((stats,status,work))
+                params.extend((stats,status))
             else:
-                steps=args[2].value*args[3].value
+                if steps is None:
+                    steps=args[2].value*args[3].value
+                    if self.workspace: steps+=args[1].value  # fused basin transient
                 begin,stop=I(0),I(min(budget or steps,steps))
                 params[-1:]=[begin,stop,output,status]
+            if self.workspace:
+                work=alloc(lanes*self.workspace)
+                _cuda(d.cuMemsetD8_v2,work,0,Size(lanes*self.workspace))
+                params.append(work)
+            if scratch_bytes:
+                params.append(alloc(scratch_bytes))
             params.append(I(lanes))
             pointers=(P*len(params))(*(C.addressof(arg) for arg in params))
             start,end=event(),event()
@@ -185,15 +194,15 @@ class Module:
                 ms=C.c_float()
                 _cuda(d.cuEventElapsedTime,ref(ms),start,end)
                 total+=ms.value
-                if self.workspace:
+                if self.adaptive:
                     _cuda(d.cuMemcpyDtoH_v2,counts,status,Size(4*nstatus))
                     if pulse: pulse(ms.value,sum(counts[lanes:])/(1000000*lanes))
                     if -6 not in counts[:lanes]: break
                 else:
                     if pulse: pulse(ms.value,stop.value/steps)
-                    if stop.value==steps:
+                    if stop.value==steps or (early_exit and begin.value%(8*budget)==0):
                         _cuda(d.cuMemcpyDtoH_v2,counts,status,Size(4*lanes))
-                        break
+                        if stop.value==steps or 0 not in counts: break
                     begin.value=stop.value
                     stop.value=min(steps,begin.value+budget)
 

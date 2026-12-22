@@ -45,6 +45,7 @@ def _formula(text, width, scalar, link=False):
                     return (lambda v, u, w: v[i]) if name[0] == "v" else (lambda v, u, w: u[i])
         elif isinstance(node, ast.Constant) and type(node.value) in (int, float):
             value = scalar(ast.get_source_segment(text, node))
+            node.scalar = value
             return lambda v, u, w: value
         elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
             fn = bind(node.operand)
@@ -62,7 +63,11 @@ def _formula(text, width, scalar, link=False):
                 return lambda v, u, w: a(v, u, w) ** b(v, u, w)
         raise ValueError("Unsupported Network expression (autonomous equations only): " + text[:128])
 
-    return bind(ast.parse(text, mode="eval").body)
+    tree = ast.parse(text, mode="eval").body
+    fn = bind(tree)
+    if link:
+        fn.tree = tree
+    return fn
 
 
 def _nodes(pb, scalar):
@@ -132,6 +137,7 @@ def rows(pb, progress, scalar, vectors=None):
     nodes = _nodes(pb, scalar)
     width = len(nodes[0])
     incoming = _incoming(pb, width, scalar)
+    symmetry = None
     if vectors is None:
         equations = [_formula(pb.job["rhs_"+axis], width, scalar) for axis in "xyz"[:pb.dims]]
         step = make_step(pb)
@@ -189,27 +195,36 @@ def rows(pb, progress, scalar, vectors=None):
             yield index, i, time, zero, x, y, status[i], z
 
     recorded = 0
-    for done in range(total+1):
-        if done % interval == 0 and not progress(done*100//total):
-            raise RuntimeError("Cancelled")
-        if done:
-            batch = None
-            if vectors is not None and pb.cuda and not pb.adaptive:
-                # The input graph stays immutable until every coupling has read
-                # its old endpoints. Advance all local KRS states in parallel.
-                batch = []
-                chunk = pb._batch_size(1)
-                for first in range(0,pb.n,chunk):
-                    seeds = [(nodes[i][:pb.dims],pb._values(nodes[i][pb.dims:],
-                              symmetry[i] if "node_s" in pb.job else None),h,(done-1)*h,maximum)
-                             for i in range(first,min(first+chunk,pb.n))]
-                    batch.extend(pb._kernel().series_batch(seeds,1))
-            nodes = [advance(i,batch) for i in range(pb.n)]
-            if any(status):
-                break
-        if done >= pb.transient and (done-pb.transient) % stride == 0:
+    gpu = None
+    if vectors is not None and pb.cuda:
+        import cuda_network
+        gpu = cuda_network.samples(pb,progress,nodes,incoming,stride,status,symmetry)
+    if gpu is not None:
+        for _,nodes in gpu:
             yield from sample(recorded, False)
             recorded += 1
+    else:
+        for done in range(total+1):
+            if done % interval == 0 and not progress(done*100//total):
+                raise RuntimeError("Cancelled")
+            if done:
+                batch = None
+                if vectors is not None and pb.cuda and not pb.adaptive:
+                    # The input graph stays immutable until every coupling has read
+                    # its old endpoints. Advance all local KRS states in parallel.
+                    batch = []
+                    chunk = pb._batch_size(1)
+                    for first in range(0,pb.n,chunk):
+                        seeds = [(nodes[i][:pb.dims],pb._values(nodes[i][pb.dims:],
+                                  symmetry[i] if symmetry is not None else None),h,(done-1)*h,maximum)
+                                 for i in range(first,min(first+chunk,pb.n))]
+                        batch.extend(pb._kernel().series_batch(seeds,1))
+                nodes = [advance(i,batch) for i in range(pb.n)]
+                if any(status):
+                    break
+            if done >= pb.transient and (done-pb.transient) % stride == 0:
+                yield from sample(recorded, False)
+                recorded += 1
     # A single diverged node halts the entire network. Match the shape of the
     # native graph buffer, including missing points after the last valid state.
     for index in range(recorded, points):

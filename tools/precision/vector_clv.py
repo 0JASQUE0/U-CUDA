@@ -105,10 +105,11 @@ class Classification:
         self.step = 0
         self.failed = False
 
-    def push(self,state,params,t,h,basis,differences,lengths,eps):
+    def push(self,state,params,t,h,basis,differences,lengths,eps,future=None):
         self.step += 1
         if not self.is_map and self.step<=self.blocks-self.burn:
-            future = self.pb.step(state,params,h,t)
+            if future is None:
+                future = self.pb.step(state,params,h,t)
             delta = [y-x for x,y in zip(state,future)]
             speed = g.sqrt(dot(delta,delta))/h
             self.total_speed += speed

@@ -384,6 +384,8 @@ class CudaBatches(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,"Cancelled"):
                     kernel.check()
 
+    @patch.object(va, "_compact_basins", lambda pb: False)
+    @patch.object(va, "_compact_signals", lambda pb: False)
     def test_batch_matches_single_path_after_transient(self):
         def step(x, a, h, t):
             return x[:-1]+(x[-1]+h*(a[0]+a[1]+t),)
@@ -426,6 +428,7 @@ class CudaBatches(unittest.TestCase):
             self.assertEqual([r[-1][1][4] if r else None for r in rows],
                              [None,None,3,None,2,3,1,None,3])
 
+    @patch.object(va, "_compact_basins", lambda pb: False)
     def test_divergence_does_not_shift_basin_labels(self):
         with TemporaryDirectory() as folder:
             pb = problem(folder,"basins",backend="cuda",n="2",axis="x4",lo="1",hi="2",
@@ -438,6 +441,7 @@ class CudaBatches(unittest.TestCase):
             self.assertEqual([r[6] for r in rows],[-1,0,-1,0])
             self.assertEqual([r[4] for r in rows],[1,999,1,999])
 
+    @patch.object(va, "_compact_signals", lambda pb: False)
     def test_adaptive_axis_and_scratch_rows(self):
         for mode in MODES:
             with self.subTest(mode=mode), TemporaryDirectory() as folder:
@@ -472,6 +476,7 @@ class CudaBatches(unittest.TestCase):
             rows, _ = run(pb)
             self.assertEqual([r[0] for r in rows],[0]*8+[1]*4)
 
+    @patch.object(va, "_compact_signals", lambda pb: False)
     def test_derivatives_are_batched_at_absolute_time(self):
         with TemporaryDirectory() as folder, g.ieee(128):
             pb = problem(folder,"metrics",backend="cuda",adaptive="1",raw_nodes="1",discard="2",
@@ -505,6 +510,7 @@ class CudaBatches(unittest.TestCase):
             self.assertEqual([r[4] for r in rows[:5]],[1,2,3,4,5])
             self.assertEqual([r[1] for r in rows],[0]*5+[1]*5)
 
+    @patch.object(va, "_compact_basins", lambda pb: False)
     def test_cancel_before_second_launch(self):
         with TemporaryDirectory() as folder:
             pb = problem(folder,"basins",backend="cuda",n="2",axis="x4",axis2="x3",discard=".25")
@@ -557,8 +563,8 @@ class CudaBatches(unittest.TestCase):
 class Compiled(unittest.TestCase):
     """Run the same four-state custom method through real MSVC-built KRS code."""
 
-    def execute(self, mode, method, **options):
-        body = "X[3] += h * (a[1]*X[3] + a[2]);"
+    def execute(self, mode, method, *, body="X[3] += h * (a[1]*X[3] + a[2]);",
+                adaptive_source=ADAPTIVE_SOURCE, **options):
         job = dict(native="1", vector="1", method=method, model="custom", mode=mode,
                    scheme="Fourth component", dims="4", nparams="2", h="1", duration="2",
                    x3="1", order="1")
@@ -569,7 +575,7 @@ class Compiled(unittest.TestCase):
             if job.get("refscheme"):
                 (path/"ref_body.cpp").write_text("X[3] *= exp(-h);", encoding="utf-8")
             if job.get("adaptive") == "1":
-                (path/"adaptive_source.cpp").write_text(ADAPTIVE_SOURCE, encoding="utf-8")
+                (path/"adaptive_source.cpp").write_text(adaptive_source, encoding="utf-8")
             (path/"job.txt").write_text("".join(f"{k}={v}\n" for k, v in job.items()), encoding="utf-8")
             meta = runner.execute(path, compiled_krs=True)
             self.assertEqual((meta["bits"], meta["io_bits"]), (runner.MODES[mode],)*2)
@@ -704,6 +710,107 @@ class Compiled(unittest.TestCase):
 class CudaGrid(unittest.TestCase):
     """Run multi-lane vector jobs through the deployed CUDA DLL and NVRTC."""
     execute = Compiled.execute
+
+    def compare_quad_basins(self, mode="quad_full", **cfg):
+        with patch.object(va, "_compact_basins", return_value=False):
+            reference = self.execute(mode, "basins", backend="cuda", **cfg)
+        # A silent fallback to copying full trajectories would also compare equal.
+        with patch.object(VectorProblem, "sample_batches", side_effect=AssertionError), \
+                patch.object(VectorProblem, "samples", side_effect=AssertionError):
+            compact = self.execute(mode, "basins", backend="cuda", **cfg)
+        self.assertEqual(compact, reference)
+        return compact
+
+    def test_octuple_basins(self):
+        cfg = dict(mode="octuple_full", n="3", axis="x0", lo="-1", hi="1", axis2="x1",
+                   lo2=".5", hi2="1", column="1", h=".125", duration="2",
+                   discard=".25", stride="2", body="X[1]=-X[1]+h*X[0];")
+        self.compare_quad_basins(**cfg)
+        self.compare_quad_basins(**cfg, adaptive="1", dims="2", raw_nodes="1")
+
+    def test_quad_basins_across_fixed_chunks(self):
+        # The three-sample plateau crosses the 256-step launch boundary.
+        # Other lanes reach equilibrium or diverge during the transient.
+        body = """
+        int k = int(ucuda_t/h)/2+1, phase = k%8;
+        if (X[0] < 0) X[2] = X[1];
+        else if (X[0] == 0) X[2] = 99;
+        else X[2] = X[1]*(phase < 3 ? 4 : phase-4) + numb(k/8)/100;
+        """
+        cfg = dict(body=body, n="3", axis="x0", lo="-1", hi="1", axis2="x1",
+                   lo2="1.0000000000000000000000001", hi2="2", maximum="10", column="-1",
+                   discard=".375", h=".125", stride="2", duration="65",
+                   peak_interval="3", peak_limit="13", mult2="1")
+        for f1, f2 in ((0,1),(2,3),(4,5),(12,6)):
+            with self.subTest(features=(f1,f2)), g.ieee(128):
+                out = self.compare_quad_basins(feature1=str(f1), feature2=str(f2), **cfg)
+                self.assertEqual([F(r["third"]) for r in out["result"]], [-1,0,1]*3)
+                if f2 == 1:
+                    self.assertEqual([F(r["aux"]) for r in out["result"][2::3]], [4]*3)
+
+    def test_quad_basins_adaptive_peaks_and_counters(self):
+        # Heun/Euler for x'=y, y'=-x, reusing the linear dense interpolant.
+        source = ADAPTIVE_SOURCE.replace("struct UcudaKrsFns", "struct LinearOutput")
+        source = source.replace("p.rtol=1e-4", "p.rtol=1e-2") + """
+        struct UcudaKrsFns : LinearOutput {
+            void rhs(const numb* x, const numb*, numb* f) const {
+                f[0] = x[1]; f[1] = -x[0];
+            }
+            void emb(const numb* x, const numb* f, const numb* a, numb h,
+                     numb* y, numb* err, numb* last, numb*) const {
+                for (int i=0; i<2; ++i) {
+                    err[i] = -h*h*x[i]/2;
+                    y[i] = x[i]+h*f[i]+err[i];
+                }
+                rhs(y,a,last);
+            }
+        };
+        """
+        cfg = dict(adaptive_source=source, adaptive="1", dims="2", n="2", axis="x0",
+                   lo="0", hi="1", axis2="x1", lo2="0", hi2=".5", column="0",
+                   discard=".25", h=".125", stride="2", duration="16", mult2="1")
+        for raw, mode in ((0,2),(1,0),(1,1),(1,2)):
+            with self.subTest(raw=raw, mode=mode), g.ieee(128):
+                out = self.compare_quad_basins(raw_nodes=str(raw), ad_peak_interp=str(mode), **cfg)
+                self.assertEqual(len(out["adaptive"]), 4)
+                self.assertEqual([F(r["third"]) for r in out["result"]], [-1,1,1,1])
+                for row in out["result"][1:]:
+                    self.assertTrue(5 < F(row["aux"]) < 7)
+        with self.assertRaisesRegex(ValueError, "Too many adaptive nodes"):
+            self.execute("quad_full", "basins", backend="cuda", raw_nodes="1", max_points="2", **cfg)
+
+    def test_quad_basin_unused_overflow(self):
+        # A finite average with a second moment beyond binary128 range.
+        with g.ieee(128):
+            out = self.compare_quad_basins(body="X[0] = -X[0];", n="2", axis="x0",
+                        axis2="x1", lo="1e3000", hi="2e3000", duration="20", mult2="1")
+            self.assertEqual([F(row["aux"]) for row in out["result"]], [2]*4)
+
+    def test_quad_basin_restart_during_grid(self):
+        from basin_checkpoint import BasinCheckpoint
+        with TemporaryDirectory() as root:
+            path = Path(root)
+            job = ("method=basins\nmode=quad_full\nbackend=cuda\nmodel=custom\nnative=1\nvector=1\n"
+                   "scheme=Test\ndims=2\nnparams=0\nn=65\naxis=x1\naxis2=x0\n"
+                   "h=0.125\nduration=1\nadaptive=1\nraw_nodes=1\n")
+            for name in ("full","partial","restart"):
+                folder = path/name
+                folder.mkdir()
+                (folder/"body.cpp").write_text("")
+                (folder/"adaptive_source.cpp").write_text(ADAPTIVE_SOURCE)
+                (folder/"job.txt").write_text(job+"checkpoint="+str(int(name!="full"))+"\n")
+            runner.execute(path/"full",compiled_krs=True)
+            save = BasinCheckpoint.save
+            def cancel_after_batch(checkpoint,features):
+                save(checkpoint,features)
+                if checkpoint.start>=4096:
+                    raise RuntimeError("Interrupted")
+            with patch.object(BasinCheckpoint,"save",cancel_after_batch), self.assertRaisesRegex(RuntimeError,"Interrupted"):
+                runner.execute(path/"partial",compiled_krs=True)
+            meta = runner.execute(path/"restart",compiled_krs=True)
+            self.assertEqual(meta["recovered_points"],4096)
+            for name in ("result.csv","adaptive.csv"):
+                self.assertEqual((path/"full"/name).read_bytes(),(path/"restart"/name).read_bytes())
 
     def test_long_stride_absolute_time_and_full_width(self):
         with TemporaryDirectory() as folder, g.ieee(128):

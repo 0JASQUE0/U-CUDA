@@ -1,7 +1,8 @@
-"""Continuous Neural schedules with batched CUDA node updates and MPFR coupling."""
+"""Continuous Neural schedules with CUDA node updates and CUDA or MPFR coupling."""
 import csv
 import gmpy2 as g
 import native_network
+import cuda_network
 
 F = g.mpfr
 
@@ -46,6 +47,46 @@ def rows(pb,progress,vectors):
         raise ValueError("Increase Neural output limit or sampling stride")
     initial = native_network._nodes(pb,pb.scalar)
     incoming = native_network._incoming(pb,d+pb.nparams,pb.scalar)
+    total = pb.transient+pb.steps
+    states = cuda_network.samples(pb,progress,initial,incoming,stride)
+    if states is None:
+        states = _host_samples(pb,initial,incoming,schedule,total)
+
+    events = [[] for _ in initial]
+    last = None
+    t0,dt = pb.transient*h,stride*h
+    groups = list(zip(starts,starts[1:]))
+    with (pb.folder/"populations.csv").open("x",newline="",encoding="ascii") as out:
+        writer = csv.writer(out,lineterminator="\n")
+        writer.writerow(["index","population",*(f"mean{k}" for k in range(d)),*(f"sd{k}" for k in range(d))])
+        for step,values in states:
+            index = (step-pb.transient)//stride
+            for i,x in enumerate(values):
+                if order>=0 and last is not None and last[i][order]<threshold<=x[order]:
+                    a = last[i][order]
+                    events[i].append(step*h-dt+dt*(threshold-a)/(x[order]-a))
+                vectors.writerow((index,i,step*h,F(0),*x))
+                a,b,c = (x+(F(0),F(0)))[:3]
+                yield index,i,step*h,F(0),a,b,0,c
+            last = values
+            for pop,(lo,hi) in enumerate(groups):
+                means = [sum(col,F(0))/(hi-lo) for col in zip(*values[lo:hi])]
+                sd = [g.sqrt(sum(((v-m)**2 for v in col),F(0))/(hi-lo))
+                      for col,m in zip(zip(*values[lo:hi]),means)]
+                writer.writerow((index,pop,*means,*sd))
+    if order>=0:
+        pb._report(96,"synchrony")
+        with (pb.folder/"synchrony.csv").open("x",newline="",encoding="ascii") as out:
+            writer = csv.writer(out,lineterminator="\n")
+            writer.writerow(("population","index","R"))
+            for k,(lo,hi) in enumerate(groups):
+                pb._check()
+                for i,value in enumerate(_order(points,events[lo:hi],t0,dt,total*h)):
+                    writer.writerow((k,i,value))
+
+
+def _host_samples(pb,initial,incoming,schedule,total):
+    h,d = pb.a["h"],pb.dims
     params = [x[d:] for x in initial]
     values = [pb._values(p) for p in params]
     states = [x[:d] for x in initial]
@@ -90,42 +131,12 @@ def rows(pb,progress,vectors):
         mean = [tuple((a+b)/2 for a,b in zip(u,v)) for u,v in zip(x,pred)]
         return local(add(mean,coupling(pred),h/2),t)
 
-    events = [[] for _ in states]
-    last = None
-    t0,dt = pb.transient*h,stride*h
-    groups = list(zip(starts,starts[1:]))
-    with (pb.folder/"populations.csv").open("x",newline="",encoding="ascii") as out:
-        writer = csv.writer(out,lineterminator="\n")
-        writer.writerow(["index","population",*(f"mean{k}" for k in range(d)),*(f"sd{k}" for k in range(d))])
-        total = pb.transient+pb.steps
-        for step in range(total+1):
-            pb._report(95*step/total,"integrating")
-            if step:
-                states = evolve(states,(step-1)*h)
-                for x in states:
-                    if any(not g.is_finite(u) or (maximum and abs(u)>maximum) for u in x):
-                        raise ArithmeticError("Neural node exceeded the divergence bound")
-            if step<pb.transient or (step-pb.transient)%stride: continue
-            index = (step-pb.transient)//stride
-            for i,x in enumerate(states):
-                if order>=0 and last is not None and last[i][order]<threshold<=x[order]:
-                    a = last[i][order]
-                    events[i].append(step*h-dt+dt*(threshold-a)/(x[order]-a))
-                vectors.writerow((index,i,step*h,F(0),*x))
-                a,b,c = (x+(F(0),F(0)))[:3]
-                yield index,i,step*h,F(0),a,b,0,c
-            last = states
-            for pop,(lo,hi) in enumerate(groups):
-                means = [sum(col,F(0))/(hi-lo) for col in zip(*states[lo:hi])]
-                sd = [g.sqrt(sum(((v-m)**2 for v in col),F(0))/(hi-lo))
-                      for col,m in zip(zip(*states[lo:hi]),means)]
-                writer.writerow((index,pop,*means,*sd))
-    if order>=0:
-        pb._report(96,"synchrony")
-        with (pb.folder/"synchrony.csv").open("x",newline="",encoding="ascii") as out:
-            writer = csv.writer(out,lineterminator="\n")
-            writer.writerow(("population","index","R"))
-            for k,(lo,hi) in enumerate(groups):
-                pb._check()
-                for i,value in enumerate(_order(points,events[lo:hi],t0,dt,total*h)):
-                    writer.writerow((k,i,value))
+    for step in range(total+1):
+        pb._report(95*step/total,"integrating")
+        if step:
+            states = evolve(states,(step-1)*h)
+            for x in states:
+                if any(not g.is_finite(u) or (maximum and abs(u)>maximum) for u in x):
+                    raise ArithmeticError("Neural node exceeded the divergence bound")
+        if step>=pb.transient and (step-pb.transient)%pb.stride==0:
+            yield step,states

@@ -53,8 +53,11 @@ def _moments(y, dt, result):
                 sdd += dd
                 sdd2 += dd*dd
             prev = d
-    n = len(y)
-    result[3] = y[0] + s1/n
+    _finish_moments(result, dt, len(y), y[0], s1, s2, sd, sd2, sdd, sdd2)
+
+
+def _finish_moments(result, dt, n, first, s1, s2, sd, sd2, sdd, sdd2):
+    result[3] = first + s1/n
     result[6] = _variance(s1, s2, n)
     v1 = _variance(sd, sd2, n-1)
     if result[6] > 0 and v1 > 0:
@@ -82,13 +85,44 @@ def intervals_into(result, intervals):
         result[9:12] = intervals[-1], intervals[0], intervals[-1]-intervals[0]
 
 
-def calculate(pb, data, h, samples=None):
-    d, j = pb.dims, pb.job
+def _settings(j):
     tolerance = F(j.get("fp_eps", "1e-6"))
     if not g.is_finite(tolerance) or tolerance < 0:
         raise ValueError("Invalid fixed-point threshold")
     if any(j.get(key, "0") not in ("0", "1") for key in ("minmax_interp_fixed", "peaks")):
         raise ValueError("Invalid extrema or peak setting")
+    return tolerance
+
+
+def from_summary(pb, field, samples, tolerance):
+    """Finish the ordered GPU sums using the same MPFR operations as calculate."""
+    result = [F("nan")] * len(HEAD)
+    delta = field(1)
+    if not pb.raw_nodes:
+        tolerance = _settings(pb.job)
+        if field(13) or not g.is_finite(delta):
+            return result, 0
+    if delta < tolerance:
+        return equilibrium(field(0)), -1
+    hi, lo = field(3), field(4)
+    result[:3] = hi, lo, hi-lo
+    if pb.raw_nodes:
+        first, s1, s2, span = map(field, range(5, 9))
+        mean = s1/span if span else F(0)
+        result[3] = first+mean
+        result[6] = max(F(0), s2/span-mean*mean) if span else F(0)
+    else:
+        _finish_moments(result, pb.a["h"]*pb.stride, samples, *map(field, range(5, 12)))
+        if pb.adaptive:
+            result[7:9] = F("nan"), F("nan")
+    result[13] = field(12)
+    intervals_into(result, [field(14+i) for i in range(int(field(2)))])
+    return result, 1
+
+
+def calculate(pb, data, h, samples=None):
+    d, j = pb.dims, pb.job
+    tolerance = _settings(j)
     if samples is None:
         samples = pb.samples
     if len(data) != (samples+2)*d or not samples or not -1 <= pb.column < d:

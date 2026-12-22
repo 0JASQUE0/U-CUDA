@@ -126,6 +126,10 @@ def _mix(history,before,after,beta,tau):
     return value if all(map(g.is_finite,value)) else after
 
 
+def _wide_sync(pb):
+    return pb.cuda and pb.bits>=128 and not pb.adaptive and not pb.extra
+
+
 def rows(pb, progress, vectors=None):
     a, job = pb.a, pb.job
     expected = g.ieee(pb.bits).precision
@@ -203,6 +207,18 @@ def rows(pb, progress, vectors=None):
         if estimator==7: warm = min(cycles-1,max(0,int(job.get("gs_warmup",0))))
     measured = range(pb.dims) if err_var == -1 else (err_var,)
     done = 0
+
+    if (vectors is not None and _wide_sync(pb)
+            and method in (0,2) and trace<0 and not depth and estimator<7
+            and (grid or stride<2**31)
+            and pb.transient+slave_skip+length+2*cycles*(length-1)<2**31
+            and (length+6)*pb.dims*(pb.bits//8)<=64<<20):
+        from cuda_sync import rows as cuda_rows
+        offset = (lambda i,j: eps*_offset(seed,i,j)) if random else None
+        yield from cuda_rows(pb,progress,vectors,count,cycles,0 if grid else stride,
+                             slave_skip,initial,forward,backward,(ki,kd) if pid else None,
+                             bidir,obs if method==2 else -1,estimator,err_var,offset)
+        return
 
     def advance(x, delta, index, ref=None, gains=None, memory=None):
         nonlocal done

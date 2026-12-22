@@ -179,6 +179,10 @@ def basin_features(a, f1, f2, peaks):
         sp2 += p * p
         si2 += interval * interval
         count += 1
+    return basin_moments(a, f1, f2, count, sp, si, sp2, si2)
+
+
+def basin_moments(a, f1, f2, count, sp, si, sp2, si2):
     if not count:
         return F(-999), F(-1), 1
     inv = F(1) / count

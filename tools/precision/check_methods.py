@@ -11,10 +11,46 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from unittest.mock import patch
 
 import runner
 
 MODES = ("float","double","quad_full","octuple_full")
+
+
+def check_basins(source):
+    """Compare every exported value and adaptive counter against the full CUDA series."""
+    import vector_analysis
+    from vector_problem import VectorProblem
+    description = (source/"info.txt").read_text(encoding="utf-8").strip()
+    result = [source.name.split("-")[-1],description,"quad_full"]
+    try:
+        job = runner.read_job(source)
+        # A large probe threshold exposes the sampled final coordinate, even
+        # on short decay problems that otherwise all have the no-peak label.
+        job.update(method="basins",backend="cuda",axis="x0",axis2="x1",n="3",
+                   lo="-0.8",hi="0.8",lo2="-0.1",hi2="0.1",fp_eps="0.5",eps="0.01")
+        def run(name):
+            folder=source/name
+            folder.mkdir()
+            for file in ("body.cpp","adaptive_source.cpp"):
+                shutil.copyfile(source/file,folder/file)
+            (folder/"job.txt").write_text("".join(f"{k}={v}\n" for k,v in job.items()),encoding="utf-8")
+            meta=runner.execute(folder,compiled_krs=True)
+            if meta["rows"]!=9 or meta["bits"]!=128 or not meta["gpu_ms"]:
+                raise ValueError("Incomplete Quad CUDA grid")
+            return meta
+        with patch.object(vector_analysis,"_compact_basins",return_value=False):
+            old=run("full")
+        with patch.object(VectorProblem,"sample_batches",side_effect=AssertionError("Unexpected fallback")):
+            new=run("compact")
+        files=["result.csv"]+(["adaptive.csv"] if job["adaptive"]=="1" else [])
+        for file in files:
+            if (source/"full"/file).read_bytes()!=(source/"compact"/file).read_bytes():
+                raise ValueError("Output differs in "+file)
+        return result+["pass","","cuda",old["gpu_ms"],new["gpu_ms"],old["wall_ms"],new["wall_ms"]]
+    except Exception as exc:
+        return result+["failed",str(exc)[:1800].replace("\n"," "),"cuda","","","",""]
 
 
 def check(source, mode, backend="cpu", refine=False):
@@ -83,6 +119,7 @@ def main():
     parser.add_argument("--workers",type=int,default=4)
     parser.add_argument("--only",type=int,nargs="+")
     parser.add_argument("--modes",choices=MODES,nargs="+",default=MODES)
+    parser.add_argument("--quad-basins",action="store_true",help="Compare the two CUDA Quad basin paths")
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)/"cases"
@@ -92,8 +129,13 @@ def main():
         if not sources: raise ValueError("No method fixtures")
         with concurrent.futures.ProcessPoolExecutor(args.workers) as pool, args.report.open("x",encoding="utf-8",newline="") as csvfile:
             writer=csv.writer(csvfile)
-            writer.writerow(("case","method","mode","status","max_error","limit","reason","backend","gpu_ms","wall_ms"))
-            pending=[pool.submit(check,source,mode,args.backend) for mode in args.modes for source in sources]
+            if args.quad_basins:
+                writer.writerow(("case","method","mode","status","reason","backend",
+                                 "full_gpu_ms","compact_gpu_ms","full_wall_ms","compact_wall_ms"))
+                pending=[pool.submit(check_basins,source) for source in sources]
+            else:
+                writer.writerow(("case","method","mode","status","max_error","limit","reason","backend","gpu_ms","wall_ms"))
+                pending=[pool.submit(check,source,mode,args.backend) for mode in args.modes for source in sources]
             failed=0
             for i,job in enumerate(concurrent.futures.as_completed(pending),1):
                 row=job.result()

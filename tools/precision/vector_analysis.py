@@ -176,6 +176,29 @@ def _sample_data(pb, samples, params, probe):
     return times, data, derivatives
 
 
+def _compact_basins(pb):
+    return (pb.cuda and pb.bits in (128,256) and pb.count>1 and not pb.carry and "h" not in pb.axes)
+
+
+def _moment(raw,i,bits):
+    from runner import decoded
+    width=bits//8
+    data=raw[i*width:(i+1)*width]
+    # Accumulated squares and the stationarity norm can overflow even
+    # when all samples and both selected features are finite.
+    return decoded(data,bits,allow_nonfinite=True)
+
+
+def _basin_result(pb, raw, f1, f2, tolerance):
+    if raw is None:
+        return F(999), F(999), 0
+    def field(i):
+        return _moment(raw,i,pb.bits)
+    if field(1)<tolerance:
+        return field(0), F(-1), -1
+    return math.basin_moments(pb.a,f1,f2,int(field(2)),field(3),field(4),field(5),field(6))
+
+
 def _grid_batch(pb, probe):
     # A variable step axis or raw adaptive nodes change the trajectory length.
     # These grids use the individual CUDA entry point for each trajectory.
@@ -276,6 +299,30 @@ def _bifurcation(pb, index, times, values, stream, fixed, enabled):
     yield i, j, u, v, F(count), values[-1], count, zero
 
 
+def _compact_signals(pb):
+    # On a partial warp the extra wide reductions can outweigh the saved
+    # transfer. Raw nodes otherwise need a separate solve and RHS per point.
+    if pb.adaptive and not pb.raw_nodes and pb.count*(pb.steps//pb.stride)<4096:
+        return False
+    return _compact_basins(pb) and (pb.raw_nodes or pb.count >= 32)
+
+
+def _signal_bifurcation(pb, index, field, samples, fixed, enabled):
+    def time(i):
+        return (i+1-int(pb.adaptive))*pb.stride*pb.a["h"]
+    n = int(field(2))
+    if enabled:
+        stream = ((field(k),field(k+1),field(k+2)) for k in range(4,4+3*n,3))
+        times = [field(3) if pb.raw_nodes else time(samples-1)]
+        values = [field(0)]
+    else:
+        stream = ()
+        width = 2 if pb.raw_nodes else 1
+        values = [field(4+i*width) for i in range(n)]
+        times = (field(5+2*i) if pb.raw_nodes else time(i) for i in range(n))
+    yield from _bifurcation(pb, index, times, values, stream, fixed, enabled)
+
+
 def _sweep(pb, progress, table=None, full=None):
     job = pb.job
     basins = pb.method == "basins"
@@ -296,14 +343,40 @@ def _sweep(pb, progress, table=None, full=None):
         f1, f2 = int(job.get("feature1", 0)), int(job.get("feature2", 1))
         if not (0 <= f1 <= 12 and 0 <= f2 <= 12):
             raise ValueError("Invalid basin feature")
-    batch = _grid_batch(pb, probe)
+    compact = basins and _compact_basins(pb)
+    signal = not basins and _compact_signals(pb)
+    if signal:
+        duration, discard = _sample_window(pb,pb.a["h"],probe)
+        steps = pb.ratio(duration,pb.a["h"])
+        samples = (steps+int(pb.adaptive)*(pb.stride-1))//pb.stride-2*int(probe)
+        # (fixed header, words per record). Dense unfiltered output has a
+        # known length, so reserve the selected column in the first pass.
+        if table is not None:
+            layout = (14,int(enabled))
+        elif enabled:
+            layout = (4,3)
+        else:
+            layout = (4,2) if pb.raw_nodes else (4+samples,0)
+        batch = pb.basin_batches(duration, discard, layout)
+    else:
+        batch = (pb.basin_batches(*_sample_window(pb,pb.a["h"],True)) if compact else _grid_batch(pb, probe))
     for index in range(pb.recovered,pb.count):
         if pb.checkpoint: pb.checkpoint.save(features)
         math._check(progress, index*(90 if basins else 100)//pb.count)
+        if compact:
+            features.append(_basin_result(pb,next(batch),f1,f2,tolerance))
+            continue
         i, j = index % pb.n, index // pb.n
         u, v = pb.coords(index)
         try:
-            h, (times, data, derivatives) = _grid_sample(pb, index, probe, batch)
+            if signal:
+                raw = next(batch)
+                if raw is None:
+                    raise ArithmeticError("Divergent trajectory")
+                def field(k):
+                    return _moment(raw,k,pb.bits)
+            else:
+                h, (times, data, derivatives) = _grid_sample(pb, index, probe, batch)
         except ArithmeticError:
             if basins:
                 features.append((F(999), F(999), 0))
@@ -315,11 +388,17 @@ def _sweep(pb, progress, table=None, full=None):
         else:
             d = pb.dims
             fixed = False
-            if probe:
-                delta = (sum(map(abs, derivatives[-d:]), F(0)) if pb.raw_nodes else
+            if probe and (not signal or table is None):
+                delta = (field(1) if signal else
+                         sum(map(abs, derivatives[-d:]), F(0)) if pb.raw_nodes else
                          sum((abs(data[k]-data[k-d]) for k in range(-d, 0)), F(0)))
                 fixed = delta < tolerance
-            if table is not None:
+            if signal:
+                if table is None:
+                    yield from _signal_bifurcation(pb,index,field,samples,fixed,enabled)
+                    continue
+                result, flag = metrics.from_summary(pb,field,samples,tolerance)
+            elif table is not None:
                 if pb.raw_nodes:
                     result, flag = _node_metrics(pb, times, data, derivatives, fixed)
                 else:
@@ -368,13 +447,14 @@ def _windowed(y, mode):
     return [v*(w/mean) for v, w in zip(y, weights)]
 
 
-def _dft(pb, progress):
-    matrix = []
-    batch = _grid_batch(pb, False)
-    for i in range(pb.n):
-        math._check(progress, i*95//pb.n)
-        h, (times, data, _) = _grid_sample(pb, i, False, batch)
-        values = _windowed(pb.selected(data), pb.window)
+def _wide_dft(pb):
+    return (pb.cuda and pb.bits>=128 and not pb.raw_nodes and "h" not in pb.axes
+            and pb.n*pb.nfreq>=64 and pb.n*pb.nfreq*(pb.steps//pb.stride)>=65536
+            and (pb.steps//pb.stride//1000+1)*2*pb.nfreq*(pb.bits//8)<=32<<20)
+
+
+def _dft_mpfr(pb, progress, signals):
+    for i,(h,times,values) in enumerate(signals):
         spectrum = []
         for j, freq in enumerate(pb.frequencies):
             ds, dc = g.sin_cos(2*g.const_pi()*(h*pb.stride)*freq)
@@ -391,7 +471,21 @@ def _dft(pb, progress):
                 imag += y*s
                 c, s = c*dc-s*ds, s*dc+c*ds
             spectrum.append((real/len(values), imag/len(values)))
-        matrix.append(spectrum)
+        yield spectrum
+
+
+def _dft(pb, progress):
+    batch = _grid_batch(pb, False)
+    def signals():
+        for i in range(pb.n):
+            math._check(progress, i*95//pb.n)
+            h, (times, data, _) = _grid_sample(pb, i, False, batch)
+            yield h,times,_windowed(pb.selected(data), pb.window)
+    if _wide_dft(pb):
+        from cuda_dft import spectra
+        matrix = spectra(pb,(values for _,_,values in signals()))
+    else:
+        matrix = list(_dft_mpfr(pb,progress,signals()))
     # The desktop consumes one complete parameter row per frequency.
     for j, f in enumerate(pb.frequencies):
         math._check(progress, 95+5*j//len(pb.frequencies))
@@ -420,7 +514,20 @@ def _directions(vectors):
     return basis, lengths
 
 
-def _fixed_lyapunov(pb, progress, index, state, params, h):
+def _wide_cuda(pb):
+    return pb.cuda and pb.bits in (128, 256) and not pb.carry
+
+
+def _fixed_spectra(pb, progress, index, size, batch):
+    # One row per grid point. Keep the centre and all its perturbations
+    # adjacent so the local MPFR orthogonalization sees the original order.
+    states, params, values = [], [], []
+    for i in range(index, index+size):
+        state, p, h = pb.seed(i)
+        states.append(state)
+        params.append(p)
+        if batch:
+            values.append(pb._values(p))
     a = pb.a
     period, eps = a["period"], a["eps"]
     interval = int(g.floor(period/h+F(".5")))
@@ -431,44 +538,107 @@ def _fixed_lyapunov(pb, progress, index, state, params, h):
         raise ValueError("Check Lyapunov block count and renormalization interval")
     d = pb.lyap_dim
     count = 1 if pb.method.startswith("lle") else d
+
+    def advance(rows, step, t, steps):
+        if not batch:
+            return [[pb.series(x, params[0], step, steps, stride=steps, t=t)[-1]
+                     if step else pb.step(x, params[0], step, t=t) for x in rows[0]]]
+        seeds = [(x, v, step, t, a["maximum"]) for row, v in zip(rows, values) for x in row]
+        results = pb._kernel().series_batch(seeds, steps, stride=steps)
+        if len(results) != len(seeds) or any(row is None for row in results):
+            raise ArithmeticError("Integration diverged or the step cannot advance in this precision")
+        width = len(rows[0])
+        return [[row[-1] for row in results[i:i+width]] for i in range(0, len(results), width)]
+
+    def centres(step, t, steps):
+        return [row[0] for row in advance([[x] for x in states], step, t, steps)]
+
     if transient:
-        state = pb.series(state, params, h, transient, stride=transient)[-1]
+        states = centres(h, F(0), transient)
     time = transient*h
     if pb.dae_nx >= 0:
-        state = pb.step(state, params, F(0), t=time)
+        states = centres(F(0), time, 1)
     # Seed locally so the answer is independent of CPU scheduling. Generate
     # the initial perturbations in the same precision as the subsequent QR.
-    rng = g.random_state(1234567891+index)
-    basis, _ = _directions([tuple(g.mpfr_random(rng)-F(".5") for _ in range(d))
-                            for _ in range(count)])
-    sums = [F(0)]*count
-    clv = None
+    bases = []
+    for i in range(index, index+size):
+        rng = g.random_state(1234567891+i)
+        bases.append(_directions([tuple(g.mpfr_random(rng)-F(".5") for _ in range(d))
+                                  for _ in range(count)])[0])
+    sums = [[F(0)]*count for _ in states]
+    clv = []
     if pb.job.get("classify")=="1":
         from vector_clv import Classification
-        clv = Classification(pb,blocks,interval*h)
+        clv = [Classification(pb,blocks,interval*h) for _ in states]
     for block in range(warm+blocks):
         if not block % 16:
-            math._check(progress, (index*100+100*block//(warm+blocks))//pb.count)
-        def evolve(x):
-            return pb.series(x, params, h, interval, stride=interval, t=time)[-1]
-        end = evolve(state)
-        differences = []
-        for direction in basis:
-            perturbed = tuple(x+eps*u for x, u in zip(state, direction)) + tuple(state[d:])
-            if pb.dae_nx >= 0:
-                perturbed = pb.step(perturbed, params, F(0), t=time)
-            other = evolve(perturbed)
-            differences.append(tuple(other[k]-end[k] for k in range(d)))
-        basis, lengths = _directions(differences)
-        if block >= warm:
-            if clv: clv.push(end,params,time+interval*h,h,basis,differences,lengths,eps)
-            for k, norm in enumerate(lengths):
-                sums[k] += g.log(norm/eps)
-        state, time = end, (transient+(block+1)*interval)*h
-    if pb.carry: pb.initial = state
-    spectrum = tuple(value/(blocks*interval*h) for value in sums)
-    if clv: pb.classification.writerow(clv.finish(spectrum))
-    return spectrum
+            math._check(progress, (index*100+100*size*block//(warm+blocks))//pb.count)
+        perturbed = [[tuple(x+eps*u for x, u in zip(state, direction)) + tuple(state[d:])
+                      for direction in basis] for state, basis in zip(states, bases)]
+        if pb.dae_nx >= 0:
+            perturbed = advance(perturbed, F(0), time, 1)
+        ends = advance([[x, *row] for x, row in zip(states, perturbed)], h, time, interval)
+        states = [row[0] for row in ends]
+        future = None
+        if batch and clv and not clv[0].is_map and warm <= block < warm+blocks-clv[0].burn:
+            future = centres(h, time+interval*h, 1)
+        for i, (end, *others) in enumerate(ends):
+            differences = [tuple(other[k]-end[k] for k in range(d)) for other in others]
+            bases[i], lengths = _directions(differences)
+            if block >= warm:
+                if clv:
+                    clv[i].push(end, params[i], time+interval*h, h, bases[i], differences,
+                                lengths, eps, future[i] if future else None)
+                for k, norm in enumerate(lengths):
+                    sums[i][k] += g.log(norm/eps)
+        time = (transient+(block+1)*interval)*h
+    if pb.carry: pb.initial = states[0]
+    for i, total in enumerate(sums):
+        spectrum = tuple(value/(blocks*interval*h) for value in total)
+        if clv: pb.classification.writerow(clv[i].finish(spectrum))
+        yield spectrum
+
+
+def _spectra(pb, progress):
+    batch = _wide_cuda(pb)
+    if pb.adaptive and (not batch or pb.count == 1):
+        for i in range(pb.count):
+            math._check(progress, i*100//pb.count)
+            yield pb.lyapunov(*pb.seed(i), i)
+        return
+    size = pb._batch_size(1) if batch else 1
+    a = pb.a
+    if pb.adaptive:
+        period = a["period"]
+        blocks, warm = pb.ratio(a["duration"], period), pb.ratio(a["vtr"], period)
+        if blocks < 1 or blocks+warm > 16777216:
+            raise ValueError("Invalid Lyapunov interval")
+    else:
+        count = 1 if pb.method.startswith("lle") else pb.lyap_dim
+        size = max(1, size//(count+1)) if "h" not in pb.axes else 1
+        if batch and pb.job.get("classify") == "1":
+            # Each CLV window retains a triangular MPFR matrix per block.
+            window = int(pb.job["lc_back"])+int(pb.job["lc_window"])
+            size = min(size, max(1, 262144//max(1, window*count*count)))
+    for start in range(0, pb.count, size):
+        math._check(progress, start*100//pb.count)
+        stop = min(start+size, pb.count)
+        if not pb.adaptive:
+            yield from _fixed_spectra(pb, progress, start, stop-start, batch)
+            continue
+        rows = []
+        for i in range(start, stop):
+            state, params, h = pb.seed(i)
+            row, npar, axis0, axis1 = pb._adaptive_inputs(state, params, 0, a["duration"], a["discard"], h)
+            rows.append(row+(period, a["eps"], a["maximum"]))
+        results = pb._kernel().adaptive_batch(rows, npar, 3, 1, 1, 0, axis0, axis1, start,
+                                               blocks, warm, int(pb.job.get("lyap_renorm", 0)), 1)
+        if len(results) != len(rows):
+            raise ValueError("Incomplete CUDA Lyapunov batch")
+        for result in results:
+            if result is None:
+                raise ArithmeticError("Integration diverged or the step cannot advance in this precision")
+            yield pb._cuda_adaptive_output(result, 3, 1, 1)[0][1]
 
 
 def _lyapunov(pb, progress, vectors):
@@ -477,13 +647,9 @@ def _lyapunov(pb, progress, vectors):
         raise ValueError("Check Lyapunov renormalization interval, warmup and perturbation")
     if abs(vtr-pb.ratio(vtr, period)*period) > g.mul_2exp(vtr, 3-g.get_context().precision):
         raise ValueError("Vector warmup must be a multiple of the renormalization period")
-    for index in range(pb.count):
-        math._check(progress, index*100//pb.count)
-        seed = pb.seed(index)
+    for index, spectrum in enumerate(_spectra(pb, progress)):
         i, j = index % pb.n, index // pb.n
         u, v = pb.coords(index)
-        spectrum = (pb.lyapunov(*seed, index) if pb.adaptive
-                    else _fixed_lyapunov(pb, progress, index, *seed))
         if len(spectrum) != (pb.lyap_dim if vectors else 1):
             raise ValueError("Incomplete Lyapunov spectrum")
         if vectors:
@@ -498,22 +664,43 @@ def _stability(pb, progress):
     if (k == -1 or r >= 0 or pb.dims != 2 or len(set(slots)) != 4
             or min(slots) < 0 or max(slots) >= len(pb.params)):
         raise ValueError("Check the two-dimensional Dahlquist system and four matrix parameters")
-    for i in range(pb.count):
-        math._check(progress, i*100//pb.count)
+
+    def matrix(i):
         sigma, omega = pb.coords(i)
         d = 2*sigma/(k+1)
         c = -g.sqrt(-(F(1)/r)*(sigma*sigma*(k-1)*(k-1)/((k+1)*(k+1))+omega*omega))
         params = list(pb.params)
         for slot, value in zip(slots, (k*d, r*c, c, d)):
             params[slot] = value
-        try:
-            first = pb.step((F(1), F(0)), tuple(params), h)
-            second = pb.step((F(0), F(1)), tuple(params), h)
-            rho, err = math.stability_error(k, r, h, sigma, omega, d, c, *first, *second)
-        except ArithmeticError:
-            yield i % pb.n, i // pb.n, sigma, omega, F(0), F(0), 1, F(0)
-            continue
-        yield i % pb.n, i // pb.n, sigma, omega, rho, err, 0, F(int(rho <= 1))
+        return sigma, omega, d, c, tuple(params)
+
+    batch = _wide_cuda(pb) and not pb.adaptive
+    size = max(1, pb._batch_size(1)//2) if batch else 1
+    columns = ((F(1), F(0)), (F(0), F(1)))
+    for start in range(0, pb.count, size):
+        math._check(progress, start*100//pb.count)
+        matrices = [matrix(i) for i in range(start, min(start+size, pb.count))]
+        if batch:
+            seeds = [(x, pb._values(p), h, F(0), pb.a["maximum"])
+                     for *_, p in matrices for x in columns]
+            results = pb._kernel().series_batch(seeds, 1)
+            if len(results) != len(seeds):
+                raise ValueError("Incomplete CUDA stability batch")
+        for lane, (sigma, omega, d, c, params) in enumerate(matrices):
+            i = start+lane
+            try:
+                if batch:
+                    pair = results[2*lane:2*lane+2]
+                    if None in pair:
+                        raise ArithmeticError
+                    first, second = (row[0] for row in pair)
+                else:
+                    first, second = (pb.step(x, params, h) for x in columns)
+                rho, err = math.stability_error(k, r, h, sigma, omega, d, c, *first, *second)
+            except ArithmeticError:
+                yield i % pb.n, i // pb.n, sigma, omega, F(0), F(0), 1, F(0)
+                continue
+            yield i % pb.n, i // pb.n, sigma, omega, rho, err, 0, F(int(rho <= 1))
 
 
 def _solve(pb, state, params, h, n, factor=1, reference=False, endpoint=False):
@@ -585,20 +772,77 @@ def _adaptive_performance(pb, progress, steps, counters):
         yield i, 0, pb.coords(i)[0], tmin, tavg, F(0), status, eref
 
 
+def _order_batches(pb, progress, endpoint, ref):
+    # Group equal step counts even when h is the horizontal grid axis.
+    # Bound the three (or four) full series retained for each estimate.
+    factors = [1, 2, 4]+([ref] if ref else [])
+    capacity = pb._batch_size(1)
+    sample_limit = 262144//(pb.dims*len(factors))
+    start = 0
+    while start < pb.count:
+        groups, series = {}, []
+        samples = 0
+        while start+len(series) < pb.count:
+            i = start+len(series)
+            state, params, h = pb.seed(i)
+            n, h = math._step(pb.a["duration"], h, pb.job.get("snap", "1") == "1")
+            count = 1 if endpoint else n
+            if len(series) >= capacity or samples+count > sample_limit:
+                # A single oversized series still uses the scalar solver's
+                # bounded chunks and early exit on divergence.
+                if not series:
+                    series.append(NotImplemented)
+                break
+            groups.setdefault(n, []).append((len(series), state, pb._values(params), h))
+            samples += count
+            series.append([])
+        for n, lanes in groups.items():
+            math._check(progress, start*100//pb.count)
+            for level, factor in enumerate(factors):
+                if level:
+                    lanes = [lane for lane in lanes if series[lane[0]] is not None]
+                    if not lanes:
+                        break
+                if factor < 1 or n*factor > 16777216 or any(not h/factor for _, _, _, h in lanes):
+                    raise ValueError("Check integration step and refinement count")
+                seeds = [(x, values, h/factor, F(0), pb.a["maximum"]) for _, x, values, h in lanes]
+                result = pb._kernel(level == 3).series_batch(seeds, n*factor, n*factor if endpoint else factor)
+                if len(result) != len(lanes):
+                    raise ValueError("Incomplete CUDA order batch")
+                for (i, *_), row in zip(lanes, result):
+                    if row is None:
+                        series[i] = None
+                    elif len(row) != (1 if endpoint else n):
+                        raise ValueError("Solver missed a requested output point")
+                    else:
+                        series[i].append(_flat(row))
+                del result, row
+        yield from series
+        start += len(series)
+
+
 def _order(pb, progress, steps):
     performance = pb.method == "performance"
     endpoint = pb.job.get("endpoint", "0") == "1"
     ref = _reference(pb) if performance else None
+    batches = None
+    if _wide_cuda(pb) and pb.count > 1 and not pb.adaptive and pb.job.get("ref_adaptive") != "1":
+        batches = _order_batches(pb, progress, endpoint, ref)
     for index in range(pb.count):
         percent = index*100//pb.count
         math._check(progress, percent)
+        # Restore this point's symmetry before the individually timed repeats.
+        series = next(batches) if batches else NotImplemented
         state, params, h = pb.seed(index)
         n, h = math._step(pb.a["duration"], h, pb.job.get("snap", "1") == "1")
         tmin = tavg = tmax = F(0)
         try:
-            series = [_solve(pb, state, params, h, n, factor, endpoint=endpoint) for factor in (1, 2, 4)]
-            if ref:
-                series.append(_solve(pb, state, params, h, n, ref, True, endpoint))
+            if series is NotImplemented:
+                series = [_solve(pb, state, params, h, n, factor, endpoint=endpoint) for factor in (1, 2, 4)]
+                if ref:
+                    series.append(_solve(pb, state, params, h, n, ref, True, endpoint))
+            if series is None:
+                raise ArithmeticError
             order, e1, e2, eref, status = math._estimate(series, n)
             if performance:
                 tmin, tavg, tmax = _timing(pb, state, params, h, n, progress, percent)
