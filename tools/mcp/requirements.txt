@@ -1,2 +1,4 @@
 mcp==1.30.0
 pywin32==312
+matplotlib==3.10.8
+numpy==2.5.5

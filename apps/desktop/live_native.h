@@ -423,6 +423,30 @@ class Native {
         return c.last_run_ok && c.data_generation == run.generation;
     }
 
+    template<class C>
+    std::string export_result(AppModel& m, const C& c, int index, const std::string& method,
+                              bool grid, const fs::path& directory) {
+        if constexpr (std::is_same_v<C, NeuralConfig>) {
+            if (!c.sweep_values.empty() && c.result_context.settings_key != m.neural_result_settings_key(index))
+                return error("Neural sweep settings changed after the run");
+        }
+        if constexpr (std::is_same_v<C, FastSyncConfig>) grid = c.result.mode != 0;
+        if constexpr (std::is_same_v<C, BasinsConfig> || std::is_same_v<C, Dft1DConfig>) grid = true;
+        const auto path = directory / ("export-" + std::to_string(++serial_));
+        if (!fs::create_directory(path)) return error("Export directory exists");
+        const auto result = path / (method == "dft" ? "result" : "result.csv");
+        if (!export_config(c, grid, result.string())) return error("CSV export failed");
+        std::vector<std::string> files;
+        for (const auto& entry : fs::directory_iterator(path)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".csv" && entry.file_size())
+                files.push_back(entry.path().u8string());
+        }
+        if (files.empty()) return error("CSV export was empty");
+        std::sort(files.begin(), files.end());
+        return "{\"directory\":" + quote(path.u8string()) + ",\"files\":" + list_json(files)
+            + ",\"method\":" + quote(method) + ",\"grid\":" + (grid ? "true" : "false") + "}";
+    }
+
 public:
     ~Native() { unlock(); }
     void tick(AppModel& m) {
@@ -491,24 +515,7 @@ public:
             if (r.state != "done") return error("Job is not complete");
             return visit(m, r.method, [&](auto& s, auto list, auto&, auto, auto, auto) -> std::string {
                 if (!locate(m, r, s.*list)) return error("Result was replaced, closed or changed");
-                if constexpr (std::is_same_v<std::decay_t<decltype(s)>, NeuralSession>) {
-                    const auto& c = s.configs[r.index];
-                    if (!c.sweep_values.empty() && c.result_context.settings_key != m.neural_result_settings_key(r.index))
-                        return error("Neural sweep settings changed after the run");
-                }
-                auto path = r.directory / ("export-" + std::to_string(++serial_));
-                if (!fs::create_directory(path)) return error("Export directory exists");
-                auto result = path / (r.method == "dft" ? "result" : "result.csv");
-                if (!export_config((s.*list)[r.index], r.grid, result.string()))
-                    return error("CSV export failed");
-                std::vector<std::string> files;
-                for (const auto& entry : fs::directory_iterator(path)) {
-                    if (entry.is_regular_file() && entry.path().extension() == ".csv" && entry.file_size())
-                        files.push_back(entry.path().u8string());
-                }
-                if (files.empty()) return error("CSV export was empty");
-                std::sort(files.begin(), files.end());
-                return "{\"directory\":" + quote(path.u8string()) + ",\"files\":" + list_json(files) + "}";
+                return export_result(m, (s.*list)[r.index], r.index, r.method, r.grid, r.directory);
             });
         }
         const float progress = r.state == "done" ? 1.f : r.progress ? r.progress->load() : 0.f;
@@ -539,8 +546,17 @@ public:
             auto& items = s.*list;
             if (s.loaded_system_name != m.name || s.vars.empty() || active < 0 || active >= (int)items.size())
                 return error("Open a system and select a configuration first");
-            const auto before = save(s);
             using C = std::decay_t<decltype(items[active])>;
+            if (action == "native_export_active") {
+                if (s.in_flight) return error("Wait for the calculation to finish");
+                const auto& c = items[active];
+                const bool grid = is_2d(c);
+                bool ready = c.last_run_ok;
+                if constexpr (can_be_2d<C>) if (grid) ready = c.last_run_2d_ok;
+                if (!ready) return error("No completed result for the active configuration");
+                return export_result(m, c, active, name, grid, output);
+            }
+            const auto before = save(s);
             auto signature = name + '\n' + m.name + '\n' + std::to_string(m.session_epoch[(int)tab]) + '\n' + before;
             if constexpr (std::is_same_v<C, NeuralConfig>)
                 signature += '\n' + std::to_string(items[active].task.dataset_revision);

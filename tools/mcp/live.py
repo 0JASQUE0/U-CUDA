@@ -19,6 +19,9 @@ import win32file
 import win32pipe
 import win32process
 
+# Load NumPy before the Windows stdio reader starts blocking on stdin.
+from result_image import render
+
 PREFIX = "UCudaLive-"
 INSTANCE = re.compile(r"[1-9][0-9]{0,9}-[0-9]{1,20}")
 ROOT = Path(os.environ["LOCALAPPDATA"]) / "U-CUDA" / "Research"
@@ -179,6 +182,52 @@ class Client:
             if path.resolve(strict=True) != folder / name or not path.is_file():
                 raise ValueError("Unexpected research job file")
         return folder
+
+    def result_image(self, instance, id, method, view):
+        if not INSTANCE.fullmatch(instance) or (id is None) == (method is None):
+            raise ValueError("Provide a valid instance and exactly one of id or method")
+        if id is not None and not id.startswith("native-"):
+            if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", id):
+                raise ValueError("Invalid job ID")
+            status = self.request(instance, "tl_status", id=id)
+            if status["id"] != id or status["state"] != "done":
+                raise ValueError("Select a completed TL job")
+            folder = self._artifacts(instance, id)
+            if folder != Path(status["directory"]):
+                raise ValueError("Job directory mismatch")
+            return render({"result.csv": folder / "result.csv"}, status["method"],
+                          mode=status["mode"], view=view, rows=status["rows"])
+
+        root = ROOT / instance / "exports"
+        if id is None:
+            export = self.request(instance, "native_export_active", method=method)
+        else:
+            if not re.fullmatch(rf"native-{instance}-[0-9]+", id):
+                raise ValueError("Invalid native job ID for this window")
+            root /= id
+            export = self.request(instance, "native_export", id=id)
+        folder = Path(export["directory"])
+        if folder.parent != root or not re.fullmatch(r"export-[0-9]+", folder.name):
+            raise ValueError("Unexpected native export directory")
+        files = {}
+        for path in map(Path, export["files"]):
+            if (path.parent != folder or path.suffix != ".csv" or not path.is_file()
+                    or path.resolve(strict=True) != path):
+                raise ValueError("Unexpected native export file")
+            files[path.name] = path
+        if id is not None and "method" not in export:
+            # Windows already open before the server update only report directory/files.
+            snapshot = root / "run.json"
+            if snapshot.resolve(strict=True) != snapshot or snapshot.stat().st_size > 16 * 1024**2:
+                raise ValueError("Unexpected native job snapshot")
+            run = json.loads(snapshot.read_text(encoding="utf-8"))
+            method = run["method"]
+            key = {"bifurcation": "diagrams", "lle": "curves", "ls": "curves"}.get(method, "configs")
+            config, = run["settings"][key]
+            grid = (method in ("basins", "dft") or config.get("mode_2d", False)
+                    or (method == "fastsync" and config.get("mode") == 1))
+            return render(files, method, grid=grid, view=view)
+        return render(files, export["method"], grid=export["grid"], view=view)
 
     def inspect(self, instance, id):
         status = self.request(instance, "tl_status", id=id)

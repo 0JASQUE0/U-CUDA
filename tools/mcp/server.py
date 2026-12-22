@@ -3,8 +3,9 @@ import argparse
 import time
 from typing import Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
+from pydantic import StrictBool
 import pywintypes
 
 from live import Client, instances
@@ -84,16 +85,19 @@ def source_changes(reply):
 
 def build_server(client):
     server = FastMCP("U-CUDA", log_level="WARNING", instructions=(
-        "Use launch_instance for an isolated system. A user can also press Ctrl+Shift+M "
-        "in an open U-CUDA window to allow shared control. Use native_run on copies. "
+        "Use list_instances to find the user's existing U-CUDA window and reuse its instance ID. "
+        "If the target is unclear, ask which window to use. If unavailable, ask the user to "
+        "enable MCP in the intended window with Ctrl+Shift+M. Never open a new window unless "
+        "the user explicitly requests one. Use native_run on copies. "
         "Use ui_open, ui_inspect and ui_action to operate any tab directly. UI actions affect the "
         "current session. Use native_edit only for approved edits. Keep decimal parameters as strings. "
-        "Poll by job ID, export before closing the window. Never retry a timed-out run blindly."
+        "Poll by job ID. Use result_image for calculated plots and maps without screenshots. "
+        "Export before closing the window. Never retry a timed-out run blindly."
     ))
 
     @server.tool(annotations=READ)
     def list_instances() -> dict[str, Any]:
-        """List local MCP-enabled windows of the configured executable."""
+        """Find existing MCP-enabled windows of the configured executable. Start here to choose a window."""
         windows = []
         for instance in instances():
             try:
@@ -104,10 +108,16 @@ def build_server(client):
 
     @server.tool(annotations=CREATE)
     def launch_instance(system: str | None = None,
-                        native_precision: Literal["double", "quad", "octuple"] = "double") -> dict[str, Any]:
-        """Open an independent U-CUDA with fresh templates (e.g. Lorenz, Rossler).
+                        native_precision: Literal["double", "quad", "octuple"] = "double",
+                        user_requested_new_window: StrictBool = False) -> dict[str, Any]:
+        """Open a separate U-CUDA window with fresh templates (e.g. Lorenz, Rossler).
+        Set user_requested_new_window=true only if the user explicitly requested a new window.
+        Never use this as a fallback for an empty list_instances, a busy window or an error.
         Experimental quad/octuple affect supported stock GPU trajectories only.
         They retain double input and statistics. For full precision use native_run with precision or tl_run."""
+        if not user_requested_new_window:
+            raise ValueError("A separate window requires an explicit user request. Use list_instances "
+                             "or ask the user to enable MCP with Ctrl+Shift+M in the intended window.")
         return client.launch(system, native_precision)
 
     @server.tool(annotations=READ)
@@ -140,7 +150,7 @@ def build_server(client):
     def ui_inspect(instance: str) -> dict[str, Any]:
         """Read windows, visible widget labels and indices, active input and single-use UI revision.
         Rectangles are [left,top,right,bottom] in ImGui pixels. Match item.window to windows[].id.
-        Use screenshot for values, plots and unlabeled canvas controls. If item_support=false
+        Use result_image for calculated plots, screenshot for unlabeled canvas controls. If item_support=false
         use screenshot coordinates. Reinspect after each action."""
         return client.request(instance, "ui_inspect")
 
@@ -189,8 +199,18 @@ def build_server(client):
 
     @server.tool(annotations=CREATE)
     def screenshot(instance: str) -> dict[str, Any]:
-        """Save the U-CUDA window, including native charts, as a PNG. Background TL jobs have no window."""
+        """Save the entire U-CUDA window as PNG. For results alone use result_image."""
         return client.screenshot(instance)
+
+    @server.tool(annotations=CREATE)
+    def result_image(instance: str, id: str | None = None, method: Native | None = None,
+                     view: Literal["auto", "value", "classes", "aux", "third"] = "auto") -> Image:
+        """Return a PNG plot or map directly from computed data, without screenshots or reruns.
+        Supply either a completed native_run, tl_run or tl_compare id, OR a native method
+        for the last result in the active configuration on the open tab (including manual runs).
+        Native results create a fresh CSV export. TL view selects a column, e.g. classes for
+        basin labels or value for the final coordinate. No need to call tl_view first."""
+        return Image(data=client.result_image(instance, id, method, view), format="png")
 
     @server.tool(annotations=CREATE)
     def native_open(instance: str, method: Native) -> dict[str, Any]:
@@ -298,7 +318,8 @@ def build_server(client):
                 bounds: dict[str, str] | None = None) -> dict[str, Any]:
         """Select background TL data. When view_ready, csv gives the full result path.
         Poll tl_status by ID while loading. This opens no window and leaves screenshots unchanged.
-        Legacy view and bounds are validated only. Bounds require xmin,xmax,ymin,ymax."""
+        Legacy view and bounds are validated only. Bounds require xmin,xmax,ymin,ymax.
+        Use result_image(instance, id) for an inline plot or map."""
         if bounds is not None and bounds.keys() != {"xmin", "xmax", "ymin", "ymax"}:
             raise ValueError("Provide all four plot limits")
         status = client.request(instance, "tl_view", id=id, view=view, **(bounds or {}))

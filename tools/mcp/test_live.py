@@ -1,5 +1,6 @@
 """Run with U_CUDA_TEST_EXE set for the Windows GUI / stdio integration tests."""
 import asyncio
+import base64
 import csv
 import json
 import os
@@ -38,6 +39,19 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Client(exe.relative_to(Path.cwd()))
             self.assertEqual(Client(exe).exe, exe.resolve())
+
+    def test_launch_requires_explicit_new_window_request(self):
+        client = Client.__new__(Client)
+        server = build_server(client)
+        with patch.object(client, "launch", return_value={"instance": "2-3"}) as launch:
+            for args in ({}, {"system": "Lorenz"}, {"user_requested_new_window": False},
+                         {"user_requested_new_window": "yes"}):
+                with self.subTest(args=args), self.assertRaises(ToolError):
+                    asyncio.run(server.call_tool("launch_instance", args))
+            launch.assert_not_called()
+            asyncio.run(server.call_tool("launch_instance", dict(
+                user_requested_new_window=True, system="Lorenz", native_precision="quad")))
+            launch.assert_called_once_with("Lorenz", "quad")
 
     def test_native_edit_forwards_explicit_confirmation(self):
         client = Client.__new__(Client)
@@ -185,6 +199,14 @@ class WindowTests(unittest.TestCase):
         self.client = Client(EXE)
         self.addCleanup(cleanup, self.client)
 
+    def assert_result_png(self, content):
+        images = [item for item in content if item.type == "image"]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0].mimeType, "image/png")
+        png = base64.b64decode(images[0].data, validate=True)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(png[-8:-4], b"IEND")
+
     def test_stdio_and_isolation(self):
         with self.assertRaises(ValueError):
             self.client.launch("../Lorenz")
@@ -245,8 +267,14 @@ class WindowTests(unittest.TestCase):
                         await asyncio.sleep(.1)
                     self.fail("TL job timeout")
 
+                async def result_image(id):
+                    reply = await session.call_tool("result_image", {"instance": first, "id": id})
+                    self.assertFalse(reply.isError, reply.content)
+                    self.assert_result_png(reply.content)
+                    self.assertEqual((await call("state", instance=first))["tab"], native_tab)
+
                 names = {t.name for t in (await session.list_tools()).tools}
-                self.assertTrue({"native_run", "launch_instance", "tl_compare", "screenshot",
+                self.assertTrue({"native_run", "launch_instance", "tl_compare", "screenshot", "result_image",
                                  "ui_open", "ui_inspect", "ui_action", "select_system"} <= names)
                 await call("ui_open", instance=first, tab="Network")
                 ui = await call("ui_inspect", instance=first)
@@ -258,6 +286,7 @@ class WindowTests(unittest.TestCase):
                 await call("state", expect_error=True, instance="..")
                 task = {"instance": first, "method": "lle"}
                 await call("native_open", **task)
+                await call("result_image", **task, expect_error=True)
                 previous = await call("native_inspect", **task)
                 current = await call("native_inspect", **task)
                 await call("native_run", expect_error=True, **task, revision=previous["revision"])
@@ -283,6 +312,8 @@ class WindowTests(unittest.TestCase):
                     print("TL", job["method"], job["mode"], job["directory"], flush=True)
                 await call("tl_cancel", expect_error=True, instance=second, id=ids[1])
                 await call("tl_status", expect_error=True, instance=second, id=ids[1])
+                await call("result_image", expect_error=True, instance=second, id=ids[1])
+                await result_image(ids[1])
                 out = await call("tl_export", instance=first, id=ids[1])
                 for path in out.values():
                     self.assertTrue(Path(path).is_file())
@@ -295,6 +326,7 @@ class WindowTests(unittest.TestCase):
                 await call("tl_samples", expect_error=True, instance=first, id=ids[1], count=101)
                 comparison = await call("tl_compare", instance=first, left=ids[0], right=ids[1])
                 await wait(comparison["ids"][0])
+                await result_image(comparison["ids"][0])
                 await call("tl_view", instance=first, id=ids[1], view="map", expect_error=True)
                 await call("tl_view", instance=first, id=ids[1], expect_error=True,
                            bounds=dict(xmin="1", xmax="0", ymin="-1", ymax="1"))
@@ -320,6 +352,7 @@ class WindowTests(unittest.TestCase):
                                      modes=["double"], settings={"n": "17", "p": "0.2",
                                      "steps": "192", "h": "0.05", "scheme": "rk4"}))["ids"][0]
                 await wait(source)
+                await result_image(source)
                 await show(source, "classes")
                 original = await call("tl_inspect", instance=first, id=source)
                 modes = ["double", "quad_full", "octuple_full"]
@@ -360,6 +393,7 @@ class WindowTests(unittest.TestCase):
 
     def test_precision_in_native_analyses(self):
         instance = self.client.launch("Lorenz")["instance"]
+        server = build_server(self.client)
         def call(command, **args):
             return self.client.request(instance, command, **args)
         for method, precision in (("metrics", "Quad"), ("lle", "Octuple"), ("fastsync", "float")):
@@ -378,6 +412,8 @@ class WindowTests(unittest.TestCase):
                         break
                     time.sleep(.1)
                 self.assertEqual(status["state"], "done", status)
+                args = dict(instance=instance, id=run["id"])
+                self.assert_result_png(asyncio.run(server.call_tool("result_image", args)))
                 export = call("native_export", id=run["id"])
                 with Path(export["files"][0]).open(newline="") as stream:
                     row = next(csv.DictReader(stream))
@@ -523,6 +559,8 @@ class WindowTests(unittest.TestCase):
                     self.assertEqual(config["populations"][0]["size"], "64")
                     self.assertEqual(config["projections"][0]["degree"], "4")
                 path, = call("native_export", id=run["id"])["files"]
+                args = dict(instance=instance, id=run["id"])
+                self.assert_result_png(asyncio.run(server.call_tool("result_image", args)))
                 with Path(path).open(newline="", encoding="utf8") as stream:
                     rows = csv.DictReader(stream)
                     self.assertEqual(rows.fieldnames, ["time", "node", "variable", "value"])
@@ -550,6 +588,7 @@ class WindowTests(unittest.TestCase):
         parametric = ["lle", "bifurcation", "ls", "metrics"]
         methods = ["basins", *parametric, "dft", "fastsync"]
         cases = [(method, False) for method in methods] + [(method, True) for method in parametric]
+        server = build_server(self.client)
         basins_id = None
         for method, grid in cases:
             with self.subTest(method=method, grid=grid):
@@ -577,6 +616,16 @@ class WindowTests(unittest.TestCase):
                 self.assertEqual(original["status"], "unchanged", original)
                 snapshot = Path(job["directory"]) / "run.json"
                 self.assertEqual(json.loads(snapshot.read_text(encoding="utf8"))["method"], method)
+                tab = call("state")["tab"]
+                args = dict(instance=instance, id=result["id"])
+                self.assert_result_png(asyncio.run(server.call_tool("result_image", args)))
+                self.assertEqual(call("state")["tab"], tab)
+                if method == "basins":
+                    active = call("native_inspect", method=method)["active"]
+                    args = dict(instance=instance, method=method)
+                    self.assert_result_png(asyncio.run(server.call_tool("result_image", args)))
+                    self.assertEqual(call("native_inspect", method=method)["active"], active)
+                    self.assertEqual(call("state")["tab"], tab)
                 export = call("native_export", id=result["id"])
                 self.assertTrue(export["files"])
                 self.assertTrue(all(Path(path).stat().st_size for path in export["files"]))
