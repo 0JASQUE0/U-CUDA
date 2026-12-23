@@ -35,8 +35,14 @@ struct StabilityResult;
 struct ErrTimeResult;
 // AnalysisResult is defined in analysis_session.h.
 struct AnalysisResult;
+struct PrecisionOutput;
 
 namespace data_export {
+
+// Preserve the worker's decimal fields verbatim. Missing originals are an export error.
+bool export_precision(const std::string& source, const std::string& path);
+// The ImGui field is UTF-8. A failed copy is reported independently of the calculation.
+void autosave_precision(PrecisionOutput& output, const std::string& utf8_path);
 
 // Engine-side writers. Engine calls these in chunked-streaming loops; the GUI
 // calls them as part of export_*. Keeping them in this module means the row

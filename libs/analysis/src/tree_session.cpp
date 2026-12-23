@@ -732,6 +732,7 @@ std::string TreeSession::leaf_signature(int leaf_id) const {
     o.reserve(768);
     sa(o, "k", tree_kind_key(leaf->kind));
     sa(o, "sc", s.scheme); sa(o, "sym", s.symmetry_s); sa(o, "fpn", s.cd_fp_iters);
+    sa(o, "precision", s.numeric_precision);
     sa(o, "ntol", s.newton.tol); sa(o, "nit", s.newton.max_iters); sab(o, "nfull", s.newton.full);
     if (is1d) {
         if (!skip_h) sa(o, "h", s.l1d_h_text);

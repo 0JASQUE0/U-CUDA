@@ -25,6 +25,8 @@ static const char* const kCdFpItersTip =
     "order 2 needs n >= 2.";
 
 void set_scheme_masks(const AppModel* m);
+bool draw_numeric_precision(std::string& mode, const PrecisionOutput& output,
+                            bool coupled = false);
 
 struct BuiltinScheme {
     const char* name;
@@ -315,7 +317,7 @@ bool draw_scheme_combo(const char* label, std::string& scheme,
                               AppModel* bc = nullptr,
                               bool is_map = false,
                               const std::vector<std::string>* wrapper_schemes = nullptr,
-                              bool broadcast = true);
+                              bool broadcast = true, bool multistep = true);
 
 
 void draw_sweep_target_combo(const char* label,
@@ -347,7 +349,8 @@ void draw_ctrl_library_window(AppModel& m);
 
 
 bool draw_adaptive_block(const char* id, AdaptiveSettings& a, const std::string& scheme,
-                                int opts, bool is_map, AppModel* bc = nullptr);
+                                int opts, bool is_map, AppModel* bc = nullptr,
+                                const std::vector<CustomScheme>* custom = nullptr);
 
 
 bool draw_newton_fields(NewtonSettings& n, float w, const char* id = "");

@@ -604,7 +604,9 @@ NeuralResult ParametricEngine::Impl::run_neural_spike(const NeuralRequest& req) 
         } else if (skipSteps == 0 && nPoints > 0 && !record()) return fail(err);
 
         bool stopped = false;
+        BatchControl control(req,"Neural",double(done)/totalSteps);
         while (done < totalSteps && !stopped) {
+            control.boundary(double(done)/totalSteps,done+1<totalSteps);
             // Попытка с чистого листа: и отложенные спайки, и рефрактерность.
             if (nextReset < req.reset_at.size() && req.reset_at[nextReset] == done) {
                 ++nextReset;
@@ -1369,7 +1371,9 @@ NeuralResult ParametricEngine::Impl::run_neural(const NeuralRequest& req) {
         }
 
         bool stopped = false;
+        BatchControl control(req,"Neural",double(done)/totalSteps);
         while (done < totalSteps && !stopped) {
+            control.boundary(double(done)/totalSteps,done+1<totalSteps);
             if (nextReset < req.reset_at.size() && req.reset_at[nextReset] == done) {
                 ++nextReset;
                 if (cudaMemcpy(d_buf[stage ? 0 : (int)(done & 1)].p, soa.data(), stateBytes, cudaMemcpyHostToDevice) != cudaSuccess)

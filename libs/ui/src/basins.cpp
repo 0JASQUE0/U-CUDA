@@ -174,7 +174,8 @@ void draw_basins_phase_controls(AppModel& model, BasinsAnalysisSession& s, int c
         ImGui::SameLine();
         if (ImGui::Checkbox("Autorun", &c.pp_autorun)) changed = true;
         ImGui::SameLine();
-        if (ImGui::Checkbox("GPU##pp", &c.pp_use_gpu)) changed = true;
+        if (c.numeric_precision != "double") ImGui::TextDisabled("GPU (same precision as the grid)");
+        else if (ImGui::Checkbox("GPU##pp", &c.pp_use_gpu)) changed = true;
     }
     // Custom КРС на CPU требует внешнего компилятора — та же проверка, что и в
     // draw_phase_controls; без него молча возвращаем GPU.
@@ -397,6 +398,14 @@ void draw_basins_controls(AppModel& model, SystemLibrary& lib) {
     // Scheme
     draw_scheme_combo("Scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
                       &model, model.is_map, &s.wrapper_schemes);
+    draw_numeric_precision(c.numeric_precision, c.result.precision_output);
+#ifdef _WIN32
+    ImGui::Checkbox("Resumable grid", &c.resumable);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Use the precision worker with pause and disk checkpoints.\n"
+                          "Run the same settings to recover finished batches after Stop or restart.\n"
+                          "The default double engine can be faster.");
+#endif
     ImGui::Separator();
 
     // Axes (X, Y по двум IC-переменным)
@@ -486,10 +495,13 @@ void draw_basins_controls(AppModel& model, SystemLibrary& lib) {
                                !c.result.avg_intervals.empty() &&
                                !c.result.helpful_array.empty();
     if (!can_recluster) ImGui::BeginDisabled();
-    if (ImGui::Button("Clustering")) {
+    const bool full_run = c.numeric_precision != "double" || !c.result.precision_output.csv.empty();
+    if (ImGui::Button(full_run ? "Recompute and cluster" : "Clustering")) {
         model.recluster_basins(s.active_config_index);
     }
     if (!can_recluster) ImGui::EndDisabled();
+    if (full_run)
+        ImGui::TextWrapped("Recomputes the entire grid with current settings to preserve feature precision.");
     ImGui::TextDisabled("Clustering radius in (Feature 1, Feature 2) space.");
 
     draw_named_num_fields("Initial conditions", s.vars, c.initial_conditions,

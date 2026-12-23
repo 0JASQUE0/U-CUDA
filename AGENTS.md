@@ -9,6 +9,11 @@ Use [README.md](README.md) to locate the owning module. Consult [ARCHITECTURE.md
 - Ask only when requirements leave materially different behavior choices unresolved, especially numerical defaults, persisted formats, or destructive data operations.
 - Where the `codebase-memory` skill is installed (Codex, see [SETUP.md](SETUP.md)), use it for structural exploration. Check index freshness and cited-path coverage; use source reads and `rg` for stale, partial, or missing coverage.
 
+## U-CUDA windows
+
+- Use `list_instances` to find the intended open window and reuse its `instance`. If the target is ambiguous, ask which window to use. If unavailable, ask the user to open U-CUDA if necessary and enable MCP there with Ctrl+Shift+M.
+- Open a new U-CUDA window only when the user explicitly requests a separate window. Only then call `launch_instance` with `user_requested_new_window=true`. This also applies to direct launches, scripts and tests. A calculation, tab or system change, busy window or connection failure never implies permission to open another window.
+
 ## Project invariants
 
 - Use C++17 and CUDA C++17 as configured by CMake. Match local naming, formatting, includes, and error-handling conventions. Follow `.editorconfig`; keep `setup.ps1` ASCII-only.

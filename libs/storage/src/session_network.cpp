@@ -16,6 +16,7 @@ void write_network_config(std::ostringstream& o, const NetworkConfig& c) {
     o << "{";
     o << "\"label\":";            jstr(o, c.label);            o << ",";
     o << "\"scheme\":";           jstr(o, c.scheme);           o << ",";
+    write_numeric_precision(o, c.numeric_precision, "", ",");
     o << "\"symmetry_s\":";       jstr(o, c.symmetry_s);       o << ",";
     o << "\"cd_fp_iters\":";       jstr(o, c.cd_fp_iters);       o << ",";
     o << "\"newton_tol\":"; jstr(o, c.newton.tol); o << ",\"newton_max_iters\":"; jstr(o, c.newton.max_iters); o << ",\"newton_full\":" << (c.newton.full ? "true" : "false") << ",";
@@ -84,6 +85,7 @@ void write_network_config(std::ostringstream& o, const NetworkConfig& c) {
 bool read_network_field(JP& p, NetworkConfig& c, const std::string& key) {
     if      (key == "label")              c.label              = p.str();
     else if (key == "scheme")             c.scheme             = p.str();
+    else if (key == "numeric_precision")  c.numeric_precision  = p.str();
     else if (key == "symmetry_s")         c.symmetry_s         = p.str();
     else if (key == "cd_fp_iters")         c.cd_fp_iters         = p.str();
     else if (key == "newton_tol")          c.newton.tol       = p.str();

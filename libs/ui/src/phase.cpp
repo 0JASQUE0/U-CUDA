@@ -24,7 +24,7 @@ void draw_projection_windows(PhaseAnalysisSession& s, const GuiCallbacks& cb,
                                     const ProjHookFn& on_close_copy) {
     const AnalysisResult& res = s.result;
     // Lambda installed on every projection view that has data — right-click "Export data..."
-    // writes the full double-precision trajectory set (all coords for all ICs) + a _config.csv
+    // writes the original CSV for precision runs, or the double trajectory set + a _config.csv
     // sidecar. Ставится и на Phase3D: Plot3DView тоже поддерживает popup_extras, поэтому
     // экспорт доступен во всех трёх типах проекций одинаково.
     const bool phase_busy = s.in_flight;
@@ -1092,6 +1092,10 @@ void draw_phase_controls(PhaseAnalysisSession& s,
         changed |= draw_scheme_combo("##method", s.scheme, s.custom_schemes,
                                      [&s](const std::string&) { s.regenerate_krs(); },
                                      &s.enabled_builtin_schemes, bc, s.sys.is_map, &s.wrapper_schemes);
+        if (on_reset_defaults && draw_numeric_precision(s.numeric_precision, s.result.precision_output)) {
+            if (s.numeric_precision != "double") s.use_gpu = true;
+            changed = true;
+        }
         // Time, step, decimation; for a map h = 1 and "time" is the iteration index.
         if (!s.sys.is_map) {
             ImGui::Text("Step h:"); ImGui::SameLine();
@@ -1139,7 +1143,7 @@ void draw_phase_controls(PhaseAnalysisSession& s,
         // раздаются всем уровням; здесь они только показываются.
         if (on_reset_defaults) {
             if (draw_adaptive_block("phase_ad", s.adaptive, s.scheme, kAdUiRaw | kAdUiInterp | kAdUiMaxPts,
-                                    s.sys.is_map, bc)) {
+                                    s.sys.is_map, bc, &s.custom_schemes)) {
                 changed = true;
                 s.prewarm_gpu();   // включили адаптивный шаг / сменили регулятор — ядро собирается заранее
             }
@@ -1748,9 +1752,8 @@ void draw_phase_controls(PhaseAnalysisSession& s,
         ImGui::PopStyleColor(3);
     }
     else if (s.in_flight) {
-        // Отмену слушает ветка адаптивного шага; у постоянного шага число шагов известно,
-        // и расчёт доходит до конца.
-        const bool can_cancel = s.adaptive.enabled && !s.sys.is_map && s.cancel_token != nullptr;
+        const bool can_cancel = s.cancel_token && (s.numeric_precision != "double" ||
+            (s.adaptive.enabled && !s.sys.is_map) || s.vars.size()>32);
         const bool cancel_sent = can_cancel && s.cancel_token->load(std::memory_order_relaxed);
         const float bw = can_cancel ? (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f
                                     : -1.0f;

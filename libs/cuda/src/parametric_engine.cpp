@@ -2,7 +2,28 @@
 using namespace ucuda::cuda_detail;
 
 
-ParametricEngine::ParametricEngine()  : impl_(std::make_unique<Impl>()) {}
+TrajectoryPrecision trajectory_precision_from_env() {
+    static const auto precision = [] {
+        char name[16] = {};
+        const auto n = env_value("UCUDA_TRAJECTORY_PRECISION", name, sizeof name);
+        if (n >= sizeof name) return TrajectoryPrecision::Invalid;
+        if (!n || !std::strcmp(name, "double")) return TrajectoryPrecision::Double;
+        if (!std::strcmp(name, "quad")) return TrajectoryPrecision::Quad;
+        if (!std::strcmp(name, "octuple")) return TrajectoryPrecision::Octuple;
+        return TrajectoryPrecision::Invalid;
+    }();
+    return precision;
+}
+
+ParametricEngine::ParametricEngine() : ParametricEngine(TrajectoryPrecision::Double) {}
+
+ParametricEngine::ParametricEngine(TrajectoryPrecision precision) : impl_(std::make_unique<Impl>()) {
+    impl_->trajectory_precision = precision;
+}
+
+TrajectoryPrecision ParametricEngine::trajectory_precision() const {
+    return impl_->trajectory_precision;
+}
 
 
 Bifurcation1DResult ParametricEngine::run_bifurcation_1d(const Bifurcation1DRequest& req) {
@@ -111,21 +132,37 @@ FastSyncResult ParametricEngine::run_fastsync(const FastSyncRequest& req) {
 }
 
 
-void ParametricEngine::prewarm(const Bifurcation1DRequest& req) { impl_->prewarm_bif1d(req); }
+void ParametricEngine::prewarm(const Bifurcation1DRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_bif1d(req);
+}
 
-void ParametricEngine::prewarm(const Bifurcation2DRequest& req) { impl_->prewarm_bif2d(req); }
+void ParametricEngine::prewarm(const Bifurcation2DRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_bif2d(req);
+}
 
-void ParametricEngine::prewarm(const LLE1DRequest& req)         { impl_->prewarm_lle1d(req); }
+void ParametricEngine::prewarm(const LLE1DRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_lle1d(req);
+}
 
-void ParametricEngine::prewarm(const LLE2DRequest& req)         { impl_->prewarm_lle2d(req); }
+void ParametricEngine::prewarm(const LLE2DRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_lle2d(req);
+}
 
-void ParametricEngine::prewarm(const LS1DRequest& req)          { impl_->prewarm_ls1d(req); }
+void ParametricEngine::prewarm(const LS1DRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_ls1d(req);
+}
 
-void ParametricEngine::prewarm(const LS2DRequest& req)          { impl_->prewarm_ls2d(req); }
+void ParametricEngine::prewarm(const LS2DRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_ls2d(req);
+}
 
-void ParametricEngine::prewarm(const BasinsRequest& req)        { impl_->prewarm_basins(req); }
+void ParametricEngine::prewarm(const BasinsRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_basins(req);
+}
 
-void ParametricEngine::prewarm(const SignalMetricsRequest& req) { impl_->prewarm_metrics(req); }
+void ParametricEngine::prewarm(const SignalMetricsRequest& req) {
+    if (!trajectory_error(trajectory_precision(), req)) impl_->prewarm_metrics(req);
+}
 
 bool signal_metrics_write_csv(const SignalMetricsResult& r, const std::string& path, std::string& err) {
     std::ofstream out(path);

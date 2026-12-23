@@ -89,6 +89,26 @@ void default_tree_matches_custom() {
             "Bif1D X-slice config differs from Custom");
 }
 
+void legacy_precision_defaults() {
+    const auto record = make_record();
+    CustomSession session;
+    session.load_from_record(record, kVars, kParams);
+    session.workspace.ensure_default();
+    const std::string legacy = session_to_json_custom(session);
+    require(legacy.find("\"numeric_precision\"") == std::string::npos, "default Custom JSON changed");
+    session.shared.numeric_precision = "quad_full";
+    session.phase_session.numeric_precision = "octuple_full";
+    require(session_from_json_custom(legacy, session), "old Custom session rejected");
+    require(session.shared.numeric_precision == "double" && session.phase_session.numeric_precision == "double",
+            "old Custom session inherited the previous precision");
+    require(session_to_json_custom(session).find("\"numeric_precision\"") == std::string::npos,
+            "legacy Custom settings gained a precision override on round trip");
+
+    session.phase_session.numeric_precision = "quad_full";
+    session.phase_session.load_from_record(record, kVars, kParams);
+    require(session.phase_session.numeric_precision == "double", "new Phase system inherited previous precision");
+}
+
 void signatures_follow_the_cursor() {
     TreeSession ts;
     ts.load_from_record(make_record(), kVars, kParams);
@@ -196,6 +216,8 @@ void json_round_trip() {
     a.load_from_record(make_record(), kVars, kParams);
     const int reg = find_kind(a, TreeNodeKind::Region2D);
     a.tree.find(reg)->cfg.fix_x_value = 0.123456789012345;
+    const int system=find_kind(a,TreeNodeKind::System);
+    a.tree.find(system)->cfg.numeric_precision="quad_full";
     a.tree.find(reg)->name = "Wide \"map\"";
     a.add_node(find_kind(a, TreeNodeKind::Point), TreeNodeKind::Basins);
     a.leaves[find_kind(a, TreeNodeKind::LLE2D)].lle->curves[0].eps_text = "3e-5";
@@ -211,6 +233,7 @@ void json_round_trip() {
     b.load_from_record(make_record(), kVars, kParams);
     require(session_from_json_tree(j1, b), "tree JSON parses");
     require(session_to_json_tree(b) == j1, "tree JSON round trip changes the file");
+    require(b.effective_shared(bas).numeric_precision=="quad_full","Tree precision lost");
     require(b.tree.find(reg)->cfg.fix_x_value == 0.123456789012345, "cursor keeps every digit");
     require(b.leaves[find_kind(b, TreeNodeKind::LLE2D)].lle->curves[0].eps_text == "3e-5", "leaf config restored");
     require(b.leaves.size() == a.leaves.size(), "leaf runtimes restored");
@@ -427,6 +450,7 @@ void layout_copies_and_sweep_titles() {
 int main() {
     try {
         default_tree_matches_custom();
+        legacy_precision_defaults();
         signatures_follow_the_cursor();
         structure_and_queue();
         json_round_trip();

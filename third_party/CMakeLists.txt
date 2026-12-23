@@ -20,10 +20,9 @@ if(NOT TARGET glfw)
     FetchContent_MakeAvailable(glfw)
 endif()
 set(ucuda_imgui_widgets ${imgui_SOURCE_DIR}/imgui_widgets.cpp)
-if(U_CUDA_UI_TESTS)
+if(U_CUDA_UI_TESTS OR WIN32)
     # BeginCombo reports no label to the Test Engine (InputText, Checkbox and the rest do), so UI
-    # scripts could not find combos by label. The UI test build compiles a copy of imgui_widgets.cpp
-    # with that one hook added; the downloaded source and every other build stay untouched.
+    # scripts and live MCP inspection need the label. Compile a copy with this one hook added.
     file(READ ${imgui_SOURCE_DIR}/imgui_widgets.cpp ucuda_widgets_src)
     set(ucuda_combo_anchor "    bool popup_open = IsPopupOpen(popup_id, ImGuiPopupFlags_None);\n    if (pressed && !popup_open)")
     string(FIND "${ucuda_widgets_src}" "${ucuda_combo_anchor}" ucuda_combo_at)
@@ -67,6 +66,9 @@ if(U_CUDA_UI_TESTS)
     target_compile_definitions(ucuda_gui_dependencies PUBLIC
         "IMGUI_USER_CONFIG=\"imgui_te_imconfig.h\""
         IMGUI_TEST_ENGINE_ENABLE_COROUTINE_STDTHREAD_IMPL=1)
+elseif(WIN32)
+    # Only the item callbacks, implemented in the desktop app. No test engine runtime.
+    target_compile_definitions(ucuda_gui_dependencies PUBLIC IMGUI_ENABLE_TEST_ENGINE UCUDA_LIVE_ITEMS)
 endif()
 if(MSVC)
     # MSBuild expects an actual PDB filename when copying static-library symbols.

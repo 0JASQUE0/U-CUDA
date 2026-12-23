@@ -458,7 +458,9 @@ Bifurcation1DResult ParametricEngine::Impl::run_bif1d(const Bifurcation1DRequest
         res.peak_times.assign(nPts, {});
 
         // Главный цикл (порт строк 396-630 NL)
+        BatchControl control(req,"Bifurcation");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             BIF_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
@@ -1385,7 +1387,9 @@ Bifurcation2DResult ParametricEngine::Impl::run_bif2d(const Bifurcation2DRequest
         }
 
         // Главный цикл по чанкам (порт hostLibrary.cu:1212-1692)
+        BatchControl control(req,"Bifurcation");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             BIF2D_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).

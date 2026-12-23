@@ -1,4 +1,5 @@
 ﻿#include "session_internal.h"
+#include "precision_session.h"
 #include "ucuda/cuda/rqa.h"
 using namespace ucuda::analysis_detail;
 
@@ -32,6 +33,7 @@ void PhaseAnalysisSession::load_from_record(const SystemRecord& r,
     enabled_builtin_schemes = enabled_builtins_from_record(r);
     step_h = default_h_from_record(r);
     scheme = default_scheme_from_record(r, scheme);
+    numeric_precision = "double";
     symmetry_s = r.symmetry_s.empty() ? "0.5" : r.symmetry_s;
     cd_fp_iters = r.cd_fp_iters.empty() ? std::string("4") : r.cd_fp_iters;
     newton = newton_from_record(r);
@@ -350,7 +352,16 @@ bool run_adaptive_phase(const PhaseRunInputs& in, int dim, int N,
 namespace ucuda::analysis_detail {
 
 
+template<class Phase>
+static bool phase_needs_worker(const Phase& in) {
+    // Fixed-step phase buffers are sized for the system on both CPU and GPU.
+    const bool adaptive = !in.sys.is_map && (in.adaptive.enabled || scheme_is_multistep(in.scheme));
+    if (in.numeric_precision == "double" && !adaptive) return false;
+    return ucuda::full_precision::needs_worker(in, in);
+}
+
 static AnalysisResult compute_phase_portrait_unchecked(const PhaseRunInputs& in) {
+    if (phase_needs_worker(in)) return compute_precise_phase(in);
     AnalysisResult result;
     auto _t0 = std::chrono::high_resolution_clock::now();
 
@@ -762,6 +773,7 @@ AnalysisResult compute_phase_portrait(const PhaseRunInputs& in) {
         return compute_phase_portrait_unchecked(in);
     } catch (const std::exception& e) {
         AnalysisResult r;
+        r.cancelled = in.cancel && in.cancel->load();
         r.error = e.what();
         return r;
     } catch (...) {
@@ -783,6 +795,8 @@ PhaseRunInputs snapshot_phase(PhaseAnalysisSession& s) {
     // делаем её каждый Run.
     s.regenerate_krs();
     PhaseRunInputs in;
+    in.numeric_precision = s.numeric_precision;
+    in.continuation = s.continuation_mode;
     in.vars         = s.vars;
     in.params       = s.params;
     in.step_h       = s.step_h;
@@ -827,6 +841,8 @@ PhaseRunInputs snapshot_phase(PhaseAnalysisSession& s) {
     if (s.continuation_active && !s.continuation_first_frame &&
         s.continuation_state.size() == s.ic_sets.size()) {
         in.ic_override    = s.continuation_state;
+        if (s.result.precision_output.mode==s.numeric_precision)
+            in.exact_override=s.result.exact_states;
         in.skip_transient = false;
         in.step0          = s.continuation_step;
     }
@@ -997,7 +1013,7 @@ void PhaseAnalysisSession::prewarm_gpu() {
     // прогреть, настоящий Run просто скомпилирует синхронно.
     bool prewarm_busy = prewarm_future.valid() &&
         prewarm_future.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
-    if (!use_gpu || prewarm_busy) return;
+    if (!use_gpu || prewarm_busy || phase_needs_worker(*this)) return;
     const int dim = (int)vars.size();
     if (adaptive.enabled && !sys.is_map) {
         // Тела и регулятор — как в run_adaptive_phase: ключ кэша ядра — ровно они и размерность.

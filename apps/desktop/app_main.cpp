@@ -45,6 +45,11 @@
 #include <filesystem>
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
+
+#ifdef _WIN32
+#include "live_bridge.h"
+#endif
 
 #pragma comment(lib, "opengl32.lib")
 
@@ -661,6 +666,17 @@ int main(int argc, char** argv) {
     // gitignore. Первый запуск клонирует template → library; дальше UI
     // пишет только в library\, и git-status остаётся чистым.
     std::string dir = exe_dir() + "/";
+    std::string settings_dir = dir;
+#ifdef _WIN32
+    const char* profile = std::getenv("U_CUDA_MCP_PROFILE");
+    const bool managed = profile && *profile;
+    if (managed) settings_dir = std::string(profile) + "/";
+    bool enable_mcp = false;
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--mcp") == 0) enable_mcp = true;
+#else
+    const bool managed = false;
+#endif
     //printf("Wait 10s, podnimaetsya server");
     std::string ocr_script = dir + "ocr_server.py";
     LibraryPaths lib_paths = resolve_library_paths(dir);
@@ -678,7 +694,8 @@ int main(int argc, char** argv) {
     // in the future and re-thrown by .get() on first OCR call.
     std::shared_future<std::shared_ptr<OcrClient>> ocr_future =
         std::async(std::launch::async,
-            [python_exe, ocr_script]() -> std::shared_ptr<OcrClient> {
+            [python_exe, ocr_script, managed]() -> std::shared_ptr<OcrClient> {
+                if (managed) return {};  // independent research windows don't need a second OCR server
                 return std::make_shared<OcrClient>(python_exe, ocr_script);
             }).share();
 
@@ -744,6 +761,11 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#ifdef _WIN32
+    // Automated tests render the real back buffer without stealing focus.
+    if (managed && enable_mcp && std::getenv("U_CUDA_MCP_SMOKE"))
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#endif
 
     // ИЗМЕНЕНО: GLSL версия 330 (под Core 3.3)
     const char* glsl_version = "#version 330";
@@ -751,7 +773,10 @@ int main(int argc, char** argv) {
     GLFWwindow* window = glfwCreateWindow(1100, 750,
         "U-CUDA", nullptr, nullptr);
     if (!window) { glfwTerminate(); return 1; }
-    glfwMaximizeWindow(window);
+#ifdef _WIN32
+    glfwSetWindowTitle(window, ucuda_live::title().c_str());
+#endif
+    if (!managed) glfwMaximizeWindow(window);
 #ifdef UCUDA_UI_TESTS
     if (ui_test::active()) ui_test::configure_window(window);   // fixed size: reproducible layout
 #endif
@@ -777,7 +802,7 @@ int main(int argc, char** argv) {
     // берёт imgui.ini из текущей папки, а она зависит от способа запуска (у
     // сгенерированного .sln это каталог проекта), и раскладка «терялась».
     // Строка обязана жить до DestroyContext: ImGui хранит только указатель.
-    static const std::string imgui_ini_path = dir + "imgui.ini";
+    static const std::string imgui_ini_path = settings_dir + "imgui.ini";
     ImGui::GetIO().IniFilename = imgui_ini_path.c_str();
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
     // Тема выбирается чуть ниже после load_app_config (model.dark_theme может
@@ -798,7 +823,8 @@ int main(int argc, char** argv) {
         if (model.ui_scale_auto < 0.5f) model.ui_scale_auto = 1.0f;
     }
     AppConfig app_cfg;
-    const bool have_cfg = load_app_config(dir, app_cfg);
+    const bool have_cfg = load_app_config(settings_dir, app_cfg);
+    if (managed && !have_cfg) model.hidden_tabs.clear();
     // Набор включённых карт применяем ДО чтения остального конфига: id ниже
     // могут указывать на slanCM, и пикеру список нужен готовым к первому кадру.
     // Вне ветки have_cfg — при первом запуске конфига ещё нет, а дефолтный
@@ -1114,6 +1140,10 @@ int main(int argc, char** argv) {
         apply_theme(scale);
     };
 
+#ifdef _WIN32
+    ucuda_live::Bridge live;
+    if (enable_mcp && !live.enable(window)) std::fprintf(stderr, "MCP endpoint unavailable\n");
+#endif
     double last_frame_time = glfwGetTime();
     while (!glfwWindowShouldClose(window)) {
         // Все сессии, чей счёт идёт на GPU. Custom-вкладка держит свои расчёты
@@ -1179,6 +1209,9 @@ int main(int argc, char** argv) {
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
+#ifdef _WIN32
+        live.before_frame();
+#endif
         ImGui::NewFrame();
         tree_state::apply();
         const bool hud_on = !model.dark_theme && AppSettings::is_hud_theme(model.camo_theme);
@@ -1204,6 +1237,9 @@ int main(int argc, char** argv) {
         }
 
         model.tick(library);
+#ifdef _WIN32
+        live.poll(window, model, library, cb);
+#endif
         draw_gui(model, library, cb);
 #ifdef UCUDA_UI_TESTS
         ui_test::draw_windows();
@@ -1225,6 +1261,9 @@ int main(int argc, char** argv) {
         glClearColor(0.1f, 0.1f, 0.12f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+#ifdef _WIN32
+        live.after_render(w, h, model);
+#endif
 
         // Отложенный "copy diagram to clipboard" (см. set_screenshot_request_sink
         // выше) — ждём, пока right-click popup, из которого могли вызвать
@@ -1265,6 +1304,9 @@ int main(int argc, char** argv) {
 
 #ifdef UCUDA_UI_TESTS
     const int ui_test_exit = ui_test::stop();   // engine must stop before ImGui::DestroyContext
+#endif
+#ifdef _WIN32
+    live.shutdown();
 #endif
     release_gui_resources();
     // Списки подкладки узора и текстуры камуфляжа — до DestroyContext:

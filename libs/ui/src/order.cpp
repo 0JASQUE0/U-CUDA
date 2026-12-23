@@ -2084,7 +2084,7 @@ void draw_order_controls(AppModel& model, SystemLibrary& /*lib*/) {
             "nodes t_k = k*h against a reference - the same scheme with h/2 (plus the\n"
             "Richardson estimate) or another scheme with h/m. The reference runs in\n"
             "lockstep, so the grids coincide exactly and nothing is interpolated.\n"
-            "One trajectory, computed on the CPU.");
+            "The native solver runs on CPU. The precision worker also supports GPU.");
     if (c.calc_kind != calc_kind_before) order_rehome_config(model, idx);
     const bool errt_mode = (c.calc_kind == kOrderCalcErrT);
 
@@ -2092,35 +2092,36 @@ void draw_order_controls(AppModel& model, SystemLibrary& /*lib*/) {
     // но замер времени у них меряет РАЗНОЕ: GPU — ядро с replicas нитями,
     // CPU — одну траекторию последовательно. Числа между устройствами поэтому
     // не сопоставимы, и это не баг, а два разных вопроса к схеме.
-    // Error(t) — одна траектория, только CPU: переключатель устройства гасится,
-    // настройка вкладки при этом не трогается (её читают остальные расчёты).
-    const bool gpu_eff = c.use_gpu && !errt_mode;
-    if (errt_mode) ImGui::BeginDisabled();
-    int ord_dev = gpu_eff ? 0 : 1;
+    // Только штатный Error(t) всегда работает на CPU. Сохраняем выбор для остальных режимов.
+    const bool worker = s.uses_precision_worker(c);
+    const bool cpu_only = errt_mode && !worker;
+    if (cpu_only) ImGui::BeginDisabled();
+    int ord_dev = c.use_gpu && !cpu_only ? 0 : 1;
     ImGui::RadioButton("GPU##ord_dev", &ord_dev, 0);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Kernel compiled by NVRTC (kernels/order.template.cu).");
+        ImGui::SetTooltip(worker ? "Run the precision worker on CUDA."
+                                 : "Kernel compiled by NVRTC (kernels/order.template.cu).");
     ImGui::SameLine();
     ImGui::RadioButton("CPU##ord_dev", &ord_dev, 1);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
+        ImGui::SetTooltip(worker ? "Run the precision worker on CPU with MPFR." :
             "The same KRS body, compiled to a native step by cl.exe instead of\n"
             "NVRTC, run sequentially on one core. Same formulas, same floor and\n"
             "divergence thresholds, so the order diagram is directly comparable\n"
             "with the GPU one.\n"
             "Performance means something else here: the time of ONE trajectory,\n"
             "not the throughput of a loaded GPU - replicas are ignored.");
-    if (errt_mode) ImGui::EndDisabled();
+    if (cpu_only) ImGui::EndDisabled();
     else           c.use_gpu = (ord_dev == 0);
 
-    // Точность арифметики. Есть только у CPU: на GPU ядро собирается в numb,
-    // и выбор там был бы обманом — цифры те же, смысл другой.
+    // The existing CPU DD/QD selector applies only to the native CPU solver.
     ImGui::SameLine();
     ImGui::TextDisabled("|"); ImGui::SameLine();
-    if (gpu_eff) ImGui::BeginDisabled();
+    const bool native_cpu = !worker && ord_dev == 1;
+    if (!native_cpu) ImGui::BeginDisabled();
     const char* prec_items[] = { "double", "double-double", "quad-double" };
     item_w(150.0f, combo_items_need(prec_items, IM_ARRAYSIZE(prec_items)));
-    ImGui::Combo("precision##ord_prec", &c.cpu_precision, prec_items, IM_ARRAYSIZE(prec_items));
+    ImGui::Combo("CPU precision##ord_prec", &c.cpu_precision, prec_items, IM_ARRAYSIZE(prec_items));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
             "Arithmetic of the CPU branch.\n"
@@ -2140,10 +2141,10 @@ void draw_order_controls(AppModel& model, SystemLibrary& /*lib*/) {
             "\n"
             "The same KRS body is rebuilt with numb = ucuda::dd / ucuda::qd;\n"
             "each build is cached separately, so switching does not recompile.");
-    if (gpu_eff) ImGui::EndDisabled();
-    if (!gpu_eff && c.cpu_precision > 0) order_float_build_warning();
+    if (!native_cpu) ImGui::EndDisabled();
 
-    if (!gpu_eff) {
+    if (native_cpu) {
+        if (c.cpu_precision > 0) order_float_build_warning();
         std::string why;
         if (!cpu_compiler_available(&why))
             ImGui::TextColored(readable_text(ImVec4(1.0f, 0.5f, 0.3f, 1.0f)),
@@ -2181,7 +2182,10 @@ void draw_order_controls(AppModel& model, SystemLibrary& /*lib*/) {
     // ---- Интегрирование ----
     if (ucuda::ui_detail::block_header("Integration", ImGuiTreeNodeFlags_DefaultOpen)) {
         draw_scheme_combo("scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
-                          &model, model.is_map, &s.wrapper_schemes);
+                          &model, model.is_map, &s.wrapper_schemes, true, c.calc_kind!=kOrderCalcStab);
+        if (draw_numeric_precision(c.numeric_precision, c.calc_kind==kOrderCalcPerf ? c.perf_result.precision_output :
+            c.calc_kind==kOrderCalcStab ? c.stab_result.precision_output :
+            c.calc_kind==kOrderCalcErrT ? c.errt_result.precision_output : c.result.precision_output) && c.numeric_precision != "double") c.use_gpu = true;
         // ПКМ по полю — та же рассылка по вкладкам, что у блока Integration остальных вкладок.
         auto bmenu = [&model](BroadcastField f, const char* lbl, const std::string& v) {
             return [&model, f, lbl, &v] { field_apply_all_menu(&model, f, {}, lbl, v); };
@@ -2308,7 +2312,7 @@ void draw_order_controls(AppModel& model, SystemLibrary& /*lib*/) {
         // Режим шага — первым: от него зависит, какой эталон у вкладки (ровно один).
         const bool perf_ad_on = !s.sys.is_map && c.adaptive.enabled;
         if (!s.sys.is_map) {
-            draw_adaptive_block("order_perf_ad", c.adaptive, c.scheme, 0, s.sys.is_map, &model);
+            draw_adaptive_block("order_perf_ad", c.adaptive, c.scheme, 0, s.sys.is_map, &model, &s.custom_schemes);
             if (c.adaptive.enabled) {
                 InputNumStr("tol from", c.perf_tol_lo_text, kFieldW);
                 InputNumStr("tol to", c.perf_tol_hi_text, kFieldW);
@@ -2324,7 +2328,13 @@ void draw_order_controls(AppModel& model, SystemLibrary& /*lib*/) {
             }
             ImGui::Separator();
         }
-        if (!perf_ad_on) {
+        if (s.uses_precision_worker(c)) {
+            draw_scheme_combo("reference method", c.perf_ref_scheme, s.custom_schemes, {},
+                              &s.enabled_builtin_schemes, &model, s.sys.is_map, &s.wrapper_schemes, false);
+            InputNumStr("reference substeps", c.perf_ref_substeps_text, kFieldW);
+            ImGui::TextWrapped("The reference uses the selected precision. Set substeps to 0 to disable it.");
+            if (perf_ad_on) ImGui::TextWrapped("E(T) compares endpoints. The reference takes a fixed number of substeps per accepted step.");
+        } else if (!perf_ad_on) {
             // Эталон постоянного шага: чем считаем «точный ответ» для Eref по оси X.
             draw_scheme_combo("reference method", c.perf_ref_scheme, s.custom_schemes, {},
                               &s.enabled_builtin_schemes, &model, s.sys.is_map, &s.wrapper_schemes,

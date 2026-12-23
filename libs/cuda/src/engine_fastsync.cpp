@@ -757,7 +757,10 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
             // стартовала сырой, а прогон в один поток на длинных TT ловил TDR.
 
             size_t amountOfIteration = (total_cells + nPtsLimiter - 1) / nPtsLimiter;
+            {
+            BatchControl control(req,"FastSync");
             for (size_t i = 0; i < amountOfIteration; ++i) {
+                control.boundary(double(i)/amountOfIteration,i+1<amountOfIteration);
                 size_t cur_limiter = nPtsLimiter;
                 if (i == amountOfIteration - 1) cur_limiter = total_cells - originalNPtsLimiter * i;
 
@@ -829,6 +832,7 @@ FastSyncResult ParametricEngine::Impl::run_fastsync(const FastSyncRequest& req) 
                 }
 
                 if (req.cancel && req.cancel->load()) { res.cancelled = true; goto FS1_CLEANUP; }
+            }
             }
 
             {

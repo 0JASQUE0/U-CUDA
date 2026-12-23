@@ -81,6 +81,8 @@ void session_compatibility() {
     loaded.projections[0].line_width = 3.25f;
     loaded.projections[0].alpha = 0.4f;
     loaded.adaptive.enabled = true;
+    loaded.scheme = "UserEuler";
+    loaded.numeric_precision = "octuple_full";
     loaded.adaptive.rtol = "2e-9";
     loaded.adaptive.hmax = "0.42";
     const auto original_runtime_id = loaded.projections[0].runtime_id;
@@ -93,10 +95,16 @@ void session_compatibility() {
             round_trip.projections[0].line_width == 3.25f &&
             round_trip.projections[0].alpha == 0.4f,
             "persisted display settings changed during round-trip");
+    require(round_trip.scheme==loaded.scheme && round_trip.numeric_precision==loaded.numeric_precision,
+            "custom method or precision lost in adaptive session");
     require(round_trip.adaptive == loaded.adaptive, "adaptive settings changed during round-trip");
     require(round_trip.projections[0].runtime_id != original_runtime_id,
             "runtime-only projection id leaked into persisted JSON");
 
+    BasinsAnalysisSession grid, loaded_grid;
+    grid.configs.emplace_back().resumable=true;
+    require(session_from_json_basins(session_to_json_basins(grid),loaded_grid) &&
+            loaded_grid.configs.at(0).resumable,"Resumable grid setting lost");
     BifurcationAnalysisSession bif, bif2;
     bif.diagrams.emplace_back();
     bif.diagrams[0].adaptive = loaded.adaptive;
@@ -165,7 +173,10 @@ void queue_cleanup() {
     model.enqueue_network(0);
     model.enqueue_neural(0);
     model.enqueue_custom({CustomQueueItem::Kind::Phase});
+    model.enqueue_tree({2, 3});
+    require(model.pending_job_count() == 10, "pending count must include Network and Tree");
     model.clear_all_queues();
+    require(model.pending_job_count() == 0, "pending count after clear");
     require(model.parametric_queue().empty() && model.dft1d_queue().empty() &&
             model.basins_queue().empty() && model.fastsync_queue().empty() &&
             model.order_queue().empty() && model.network_queue().empty() &&
@@ -236,6 +247,12 @@ void shutdown_and_tree_regressions() {
 
     CustomSession cs;
     cs.shared.ls1d_x_enabled = true;
+    cs.shared.numeric_precision="octuple_full";
+    CustomSession restored;
+    require(session_from_json_custom(session_to_json_custom(cs),restored) &&
+            restored.shared.numeric_precision==cs.shared.numeric_precision,"Custom precision lost");
+    apply_shared_to_phase(restored.shared,restored.phase_session,{});
+    require(restored.phase_session.numeric_precision=="octuple_full","Custom Phase precision lost");
     cs.ls_session.curves.emplace_back();
     auto one = build_l1d_signature(cs.shared, cs);
     auto two = build_l2d_signature(cs.shared, cs);
@@ -267,12 +284,42 @@ void storage_regressions() {
                 "malformed Unicode accepted");
 }
 
+void order_worker_selection() {
+    OrderAnalysisSession s;
+    OrderConfig c;
+    c.scheme = "RK4";
+    c.calc_kind = kOrderCalcErrT;
+    c.errt_ref_scheme = kBdfSchemeOde;
+    c.errt_ref = kErrTimeRefHalf;
+    require(!s.uses_precision_worker(c), "unused BDF reference changed Error(t) backend");
+    c.numeric_precision = "quad_full";
+    require(s.uses_precision_worker(c), "extended precision needs the precision worker");
+#ifdef _WIN32
+    c.numeric_precision = "double";
+    c.errt_ref = kErrTimeRefScheme;
+    require(s.uses_precision_worker(c), "BDF reference needs the precision worker");
+    c.scheme = kBdfSchemeOde;
+    c.errt_ref = kErrTimeRefHalf;
+    require(s.uses_precision_worker(c), "BDF Error(t) must expose the worker device");
+    c.scheme = "UserEuler";
+    s.custom_schemes.emplace_back().name = c.scheme;
+    c.adaptive.enabled = true;
+    require(!s.uses_precision_worker(c), "inactive Performance settings changed Error(t) backend");
+    c.calc_kind = kOrderCalcPerf;
+    c.perf_ref_scheme = "RK4";
+    require(s.uses_precision_worker(c), "adaptive custom Performance requires the worker");
+#endif
+}
+
 void headless_method_availability() {
     TempDir dir("ucuda-tick-test-");
     SystemLibrary library(dir.root.string());
     AppModel model = make_model();
     model.scheme_rk4 = true;
+    model.custom_schemes.emplace_back().name = "UserEuler";
     model.tick(library);
+    require(model.metrics_session.custom_schemes.size()==model.custom_schemes.size() &&
+            model.metrics_session.custom_schemes.back().name=="UserEuler","Metrics lost a registered scheme");
     const auto has = [](const auto& names, const std::string& name) { return std::find(names.begin(), names.end(), name) != names.end(); };
     require(has(model.phase_session.enabled_builtin_schemes, "RK4"), "headless tick lost ODE method selection");
     model.is_dae = true; model.dae_as_ode = false;
@@ -280,9 +327,15 @@ void headless_method_availability() {
     model.tick(library);
     require(!has(model.phase_session.enabled_builtin_schemes, "DAE RK4"), "disabled DAE method escaped to analysis");
     require(has(model.phase_session.enabled_builtin_schemes, kBdfSchemeDae), "headless DAE analysis lost BDF");
-    for (const auto* names : {&model.dft1d_session.enabled_builtin_schemes, &model.fastsync_session.enabled_builtin_schemes,
-        &model.order_session.enabled_builtin_schemes, &model.network_session.enabled_builtin_schemes})
-        require(!has(*names, kBdfSchemeDae), "fixed-step-only session received BDF");
+    for (const auto* names : {&model.fastsync_session.enabled_builtin_schemes,
+            &model.network_session.enabled_builtin_schemes, &model.neural_session.enabled_builtin_schemes})
+        require(!has(*names, kBdfSchemeDae), "one-step session received BDF");
+    for (const auto* names : {&model.dft1d_session.enabled_builtin_schemes, &model.order_session.enabled_builtin_schemes})
+#ifdef _WIN32
+        require(has(*names, kBdfSchemeDae), "precision session lost fixed-step BDF");
+#else
+        require(!has(*names, kBdfSchemeDae), "BDF available without the precision worker");
+#endif
 }
 
 void generated_method_selection() {
@@ -393,6 +446,7 @@ int main() {
         shutdown_and_tree_regressions();
         storage_regressions();
         headless_method_availability();
+        order_worker_selection();
         generated_method_selection();
         records();
         std::cout << "Architecture, session and queue checks passed\n";

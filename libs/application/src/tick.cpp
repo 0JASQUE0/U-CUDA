@@ -77,6 +77,7 @@ void AppModel::tick(SystemLibrary& lib) {
     model.bifurcation_session.custom_schemes = model.custom_schemes;
     model.lle_session.custom_schemes         = model.custom_schemes;
     model.ls_session.custom_schemes          = model.custom_schemes;
+    model.metrics_session.custom_schemes     = model.custom_schemes;
     model.dft1d_session.custom_schemes       = model.custom_schemes;
     model.basins_session.custom_schemes      = model.custom_schemes;
     model.fastsync_session.custom_schemes    = model.custom_schemes;
@@ -96,6 +97,7 @@ void AppModel::tick(SystemLibrary& lib) {
     model.bifurcation_session.wrapper_schemes = model.enabled_wrapper_schemes();
     model.lle_session.wrapper_schemes         = model.enabled_wrapper_schemes();
     model.ls_session.wrapper_schemes          = model.enabled_wrapper_schemes();
+    model.metrics_session.wrapper_schemes     = model.enabled_wrapper_schemes();
     model.dft1d_session.wrapper_schemes       = model.enabled_wrapper_schemes();
     model.basins_session.wrapper_schemes      = model.enabled_wrapper_schemes();
     model.fastsync_session.wrapper_schemes    = model.enabled_wrapper_schemes();
@@ -126,6 +128,10 @@ void AppModel::tick(SystemLibrary& lib) {
              &model.fastsync_session.enabled_builtin_schemes, &model.order_session.enabled_builtin_schemes,
              &model.network_session.enabled_builtin_schemes, &model.neural_session.enabled_builtin_schemes})
         *destination = fixed;
+#ifdef _WIN32
+    model.dft1d_session.enabled_builtin_schemes = enabled;
+    model.order_session.enabled_builtin_schemes = enabled;
+#endif
 
     // Auto-labels: pre-frame refresh so all label-consumers (tab-bar names,
     // plot legend, window title, Plot windows section) see the same value.

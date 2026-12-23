@@ -1,4 +1,5 @@
-﻿#include "ucuda/analysis/order_session.h"
+﻿#include "precision_session.h"
+#include "ucuda/analysis/order_session.h"
 #include "ucuda/domain/num_parse.h"
 #include "ucuda/cuda/parametric_engine.h"
 #include "ucuda/equations/codegen.hpp"   // builtin_scheme_traits — паспортный порядок для Ричардсона
@@ -10,6 +11,10 @@
 #include <cstdio>
 #include <limits>
 #include <thread>   // наблюдатель отмены адаптивного замера на CPU
+
+int order_perf_ref_substeps(const OrderConfig& c) {
+    return std::max(0, parse_num_int(c.perf_ref_substeps_text, 4));
+}
 
 namespace {
 
@@ -168,7 +173,7 @@ PerfRequest build_perf_request(const OrderAnalysisSession& s, const OrderConfig&
     req.endpoint_only      = o.endpoint_only;
     req.max_value          = o.max_value;
     req.cpu_prec           = o.cpu_prec;
-    req.ref_substeps       = std::max(0, parse_i(c.perf_ref_substeps_text, 4));
+    req.ref_substeps       = order_perf_ref_substeps(c);
     // Эталон собирается с тем же допуском Ньютона, что и испытуемая схема:
     // иначе неявный эталон упёрся бы в 1e-10 и E_ref мерил бы его решатель.
     if (req.ref_substeps > 0 && !c.perf_ref_scheme.empty())
@@ -1462,6 +1467,17 @@ static void apply_errt_result(OrderConfig& c, ErrTimeResult&& r) {
     c.errt_fit_request = true;
 }
 
+bool OrderAnalysisSession::uses_precision_worker(const OrderConfig& c) const {
+#ifdef _WIN32
+    if (scheme_is_multistep(c.scheme) ||
+        (c.calc_kind == kOrderCalcPerf && scheme_is_multistep(c.perf_ref_scheme) && order_perf_ref_substeps(c) > 0) ||
+        (c.calc_kind == kOrderCalcErrT && c.errt_ref == kErrTimeRefScheme && scheme_is_multistep(c.errt_ref_scheme)))
+        return true;
+#endif
+    return ucuda::full_precision::needs_worker(sys, c.numeric_precision, c.scheme, custom_schemes,
+                                              c.calc_kind == kOrderCalcPerf && c.adaptive.enabled);
+}
+
 bool OrderAnalysisSession::run_async(ParametricEngine& engine, int config_idx) {
     if (in_flight) return false;
     if (config_idx < 0 || config_idx >= (int)configs.size()) return false;
@@ -1469,6 +1485,22 @@ bool OrderAnalysisSession::run_async(ParametricEngine& engine, int config_idx) {
     OrderConfig& c = configs[(size_t)config_idx];
     c.last_error.clear();
     last_run_label.clear();
+#ifdef _WIN32
+    if (scheme_is_multistep(c.scheme) && c.calc_kind==kOrderCalcStab) {
+        c.last_error = "The one-step stability matrix requires a one-step scheme.";
+        return false;
+    }
+#endif
+    if (uses_precision_worker(c)) return ucuda::full_precision::start(*this, config_idx);
+    // These branches bypass ParametricEngine entirely. A TLFloat run must
+    // never become a CPU or adaptive double run without notifying the user.
+    if (engine.trajectory_precision() != TrajectoryPrecision::Double &&
+        (!c.use_gpu || c.calc_kind == kOrderCalcErrT ||
+         (c.calc_kind == kOrderCalcPerf && c.adaptive.enabled && !sys.is_map))) {
+        c.last_error = "TLFloat trajectory: choose fixed-step GPU Order, Performance or Stability. "
+                       "Error vs time uses a separate CPU solver.";
+        return false;
+    }
     cancel_token   = std::make_shared<std::atomic<bool>>(false);
     progress_token = std::make_shared<std::atomic<float>>(0.0f);
 
@@ -1589,33 +1621,18 @@ bool OrderAnalysisSession::poll() {
     std::string label = (idx >= 0 && idx < (int)configs.size() && !configs[(size_t)idx].label.empty())
                             ? configs[(size_t)idx].label : std::string("order");
     const bool slot_ok = (idx >= 0 && idx < (int)configs.size());
-    bool cancelled = false;
-    if (kind == kOrderCalcStab) {
-        StabilityResult r = stab_future.get();
-        cancelled = r.cancelled;
-        if (!cancelled && slot_ok)
-            apply_stability_result(configs[(size_t)idx], std::move(r));
-    } else if (kind == kOrderCalcErrT) {
-        ErrTimeResult r = errt_future.get();
-        cancelled = r.cancelled;
-        if (!cancelled && slot_ok)
-            apply_errt_result(configs[(size_t)idx], std::move(r));
-    } else if (kind == kOrderCalcPerf) {
-        PerfResult r = perf_future.get();
-        cancelled = r.cancelled;
-        if (!cancelled && slot_ok)
-            apply_perf_result(configs[(size_t)idx], std::move(r));
-    } else {
-        OrderResult r = run_future.get();
-        cancelled = r.cancelled;
-        if (!cancelled && slot_ok)
-            apply_order_result(configs[(size_t)idx], std::move(r));
-    }
+    const auto finish = [&](auto r, auto apply) {
+        last_run_succeeded = slot_ok && !r.cancelled && r.ok;
+        if (slot_ok && !r.cancelled) apply(configs[(size_t)idx], std::move(r));
+    };
+    if (kind == kOrderCalcStab) finish(stab_future.get(), apply_stability_result);
+    else if (kind == kOrderCalcErrT) finish(errt_future.get(), apply_errt_result);
+    else if (kind == kOrderCalcPerf) finish(perf_future.get(), apply_perf_result);
+    else finish(run_future.get(), apply_order_result);
 
     last_run_completed_at = std::chrono::steady_clock::now();
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label;
-    last_run_succeeded = !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
 
     in_flight = false;

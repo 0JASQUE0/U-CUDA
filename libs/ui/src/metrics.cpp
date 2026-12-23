@@ -63,6 +63,7 @@ void draw_metrics_config_controls(AppModel& model, SignalMetricsAnalysisSession&
 
     draw_scheme_combo("Scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
                       &model, model.is_map, &s.wrapper_schemes);
+    if (draw_numeric_precision(c.numeric_precision, c.mode_2d ? c.result_2d.precision_output : c.result.precision_output) && c.numeric_precision != "double") c.use_gpu = true;
     ImGui::Separator();
 
     draw_sweep_target_combo("Sweep", s.params, s.vars,

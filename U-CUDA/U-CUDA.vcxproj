@@ -176,6 +176,8 @@ if errorlevel 1 exit /b %errorlevel%
     <ClCompile Include="..\libs\analysis\src\neural_session.cpp" />
     <ClCompile Include="..\libs\analysis\src\order_session.cpp" />
     <ClCompile Include="..\libs\analysis\src\phase_session.cpp" />
+    <ClCompile Include="..\libs\analysis\src\precision_session.cpp" />
+    <ClCompile Include="..\libs\analysis\src\vector_codegen.cpp" />
     <ClCompile Include="..\libs\analysis\src\session_helpers.cpp" />
     <ClCompile Include="..\libs\ocr\src\ocr_client_win.cpp" />
     <ClCompile Include="..\libs\application\src\app_model.cpp" />

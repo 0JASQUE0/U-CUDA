@@ -54,6 +54,11 @@ static void fs_draw_point_marker(ImVec2 p, ImVec2 pmin, ImVec2 pmax) {
     dl->PopClipRect();
 }
 
+static bool fs_trace_available(const FastSyncConfig& c) {
+    return !c.result.ok || (c.result.precision_output.csv.empty()
+        ? c.numeric_precision == "double" : c.numeric_precision == c.result.precision_output.mode);
+}
+
 // Новая выбранная точка: история ставится в очередь (сессия может быть занята).
 static void fs_select_trace_point(FastSyncConfig& c, int point) {
     if (point < 0) return;
@@ -257,7 +262,7 @@ static void draw_fastsync_plot_cfg(AppModel& model, const GuiCallbacks& cb, cons
                       c.data_generation * 1000000 + axes_key, s3, vis, vis, fit);
             v3.popup_extras = nullptr;
 
-            if (c.trace_mode && c.run_method != 1) {
+            if (c.trace_mode && c.run_method != 1 && fs_trace_available(c)) {
                 const ImVec2 pmin = v3.last_img_pos;
                 const ImVec2 pmax(pmin.x + v3.last_img_size.x, pmin.y + v3.last_img_size.y);
                 auto proj = [&](int i, ImVec2& out) {
@@ -391,7 +396,7 @@ static void draw_fastsync_plot_cfg(AppModel& model, const GuiCallbacks& cb, cons
                  series_in, vis, vis, fit);
         v.popup_extras = nullptr; // не утечь callback в другой кадр
 
-        if (c.trace_mode && c.run_method != 1) {
+        if (c.trace_mode && c.run_method != 1 && fs_trace_available(c)) {
             auto proj = [&](int i, ImVec2& out) {
                 const double* row = &c.result.traj_full[(size_t)i * nX];
                 out = v.data_to_screen(row[vx], row[vy]);
@@ -564,7 +569,7 @@ static void draw_fastsync_trace_windows(AppModel& model, const GuiCallbacks& cb)
 
     for (int ci = 0; ci < (int)s.configs.size(); ++ci) {
         FastSyncConfig& c = s.configs[(size_t)ci];
-        if (!c.trace_mode || c.run_method == 1 || c.mode != 0) continue;
+        if (!c.trace_mode || c.run_method == 1 || c.mode != 0 || !fs_trace_available(c)) continue;
 
         const std::string title = "Error per iteration: " + c.label + "###fs_trace_" + std::to_string(ci);
         ImGui::SetNextWindowPos(ImVec2(120.0f + 30.0f * (float)(ci % 5), 120.0f + 30.0f * (float)(ci % 5)),
@@ -915,7 +920,10 @@ static void draw_trs_controls(AppModel& model, SystemLibrary& lib, const int met
 
     // Scheme
     draw_scheme_combo("Scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
-                      &model, model.is_map, &s.wrapper_schemes);
+                      &model, model.is_map, &s.wrapper_schemes, true, false);
+    draw_numeric_precision(c.numeric_precision, c.result.precision_output, true);
+    if (c.numeric_precision != "double")
+        ImGui::TextWrapped("PID_TRS supports On Attractor and On Grid. Use a one-step scheme. Start with a small grid.");
     if (scheme_uses_symmetry(c.scheme, s.custom_schemes))
         InputNumStr("symmetry s", c.symmetry_s, kFieldW);
     if (scheme_uses_cd_fp_iters(c.scheme)) {
@@ -973,7 +981,9 @@ static void draw_trs_controls(AppModel& model, SystemLibrary& lib, const int met
             ImGui::Combo("Display Z var", &c.axis_z_var, items.data(), (int)items.size());
         }
         // История ошибки по итерациям: щелчок по точке траектории — окно ошибки.
-        if (!gn) {
+        if (!gn && !fs_trace_available(c)) {
+            ImGui::TextDisabled("Recompute the trajectory in the selected precision to trace a point.");
+        } else if (!gn) {
             if (ImGui::Checkbox("Error per iteration (click a point)##fs_trace", &c.trace_mode)) {
                 if (c.trace_mode && c.trace_point >= 0 && c.trace.err.empty()) c.trace_pending = true;
             }

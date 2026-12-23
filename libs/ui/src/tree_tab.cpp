@@ -507,6 +507,7 @@ bool draw_system_panel(AppModel& model, TreeSession& ts, TreeNode& n) {
     auto& c = n.cfg;
     ch |= draw_scheme_combo("Scheme", c.scheme, ts.custom_schemes, {}, &ts.enabled_builtin_schemes,
                             nullptr, model.is_map, &ts.wrapper_schemes, false);
+    ch |= draw_numeric_precision(c.numeric_precision, {});
     if (ucuda::ui_detail::block_header("Integration##tree_int", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (!model.is_map) ch |= InputNumStr("h", c.h_text, kFieldW);
         if (scheme_uses_symmetry(c.scheme, ts.custom_schemes))

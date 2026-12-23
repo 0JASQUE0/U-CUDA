@@ -2,6 +2,7 @@
 #include "gui_inputs.h"
 #include "gui_integration.h"
 #include "gui_fields.h"
+#include <cstdlib>
 // Блок Integration: Apply to..., выбор схемы, адаптивный шаг, библиотека регуляторов, Newton; списки схем и методов ДАУ по умолчанию.
 using namespace ucuda::ui_detail;
 
@@ -48,7 +49,7 @@ bool draw_scheme_combo(const char* label, std::string& scheme,
                               AppModel* bc,
                               bool is_map,
                               const std::vector<std::string>* wrapper_schemes,
-                              bool broadcast) {
+                              bool broadcast, bool multistep) {
     // Nothing to choose for a discrete map: the step is the right-hand side.
     if (is_map) {
         scheme = kMapSchemeName;
@@ -70,6 +71,7 @@ bool draw_scheme_combo(const char* label, std::string& scheme,
             ucuda::ui_detail::block_separator("DAE");
             bool ms_header = false;
             for (const auto& nm : *enabled_builtins) {
+                if (!multistep && scheme_is_multistep(nm)) continue;
                 if (g_scheme_masks && g_scheme_masks->dae_method_hidden(nm) && scheme != nm) continue;
                 if (scheme_is_multistep(nm) && !ms_header) {
                     ucuda::ui_detail::block_separator("multistep");
@@ -114,13 +116,12 @@ bool draw_scheme_combo(const char* label, std::string& scheme,
             if (ImGui::Selectable(b.name, scheme == b.name)) choose(b.name);
         }
         // Многошаговый BDF 1-5 — свой драйвер, флага scheme_* у него нет: показывается всегда
-        // (enabled_builtins_from_record его тоже всегда добавляет), только с адаптивным шагом.
-        if (is_enabled(kBdfSchemeOde) || scheme == kBdfSchemeOde) {
-            ucuda::ui_detail::block_separator("Multistep (adaptive step only)");
+        // (enabled_builtins_from_record его тоже всегда добавляет), с фиксированным или адаптивным шагом.
+        if (multistep && (is_enabled(kBdfSchemeOde) || scheme == kBdfSchemeOde)) {
+            ucuda::ui_detail::block_separator("Multistep");
             if (ImGui::Selectable(kBdfSchemeOde, scheme == kBdfSchemeOde)) choose(kBdfSchemeOde);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("BDF orders 1-5 with variable step (DASSL form), its own driver.\n"
-                                  "Needs Integration -> Adaptive step; stiff problems.");
+                ImGui::SetTooltip("BDF orders 1-5 (DASSL), fixed or adaptive step for stiff problems.");
         }
         // Своя шапка, а не голая черта: у групп порядка и у обёрток заголовки
         // есть, и без неё кастомные читались как хвост последней Order-группы.
@@ -652,11 +653,17 @@ void draw_ctrl_library_window(AppModel& m) {
 
 namespace ucuda::ui_detail {
 bool draw_adaptive_block(const char* id, AdaptiveSettings& a, const std::string& scheme,
-                                int opts, bool is_map, AppModel* bc) {
+                                int opts, bool is_map, AppModel* bc,
+                                const std::vector<CustomScheme>* custom) {
     if (is_map) return false;   // у отображения шага нет
     ImGui::PushID(id);
     bool changed = false;
-    const bool ok = adaptive_scheme_name_ok(scheme);
+    bool ok = adaptive_scheme_name_ok(scheme);
+    int q = adaptive_scheme_q(scheme);
+#ifdef _WIN32
+    if (custom) for (const auto& entry : *custom)
+        if (entry.name == scheme) { q = entry.order; ok = q > 0; break; }
+#endif
 
     int mode = a.enabled ? 1 : 0;
     changed |= ImGui::RadioButton("Fixed step", &mode, 0);
@@ -665,18 +672,14 @@ bool draw_adaptive_block(const char* id, AdaptiveSettings& a, const std::string&
     changed |= ImGui::RadioButton("Adaptive step", &mode, 1);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Step size chosen by an error controller from the embedded\n"
-                          "error estimate of the scheme. Needs RK45, DOPRI78, DOP853,\n"
-                          "GBS 2-4 ... or an extrapolation Extr(...) with at least two stages:\n"
-                          "its first K-1 stages give the lower-order solution, and the\n"
-                          "dense output between step nodes is cubic Hermite.");
+        ImGui::SetTooltip("Adaptive methods use their error estimate. Custom KRS schemes with a positive\n"
+                          "order use step doubling on CPU. Only run trusted local C++ schemes.");
     a.enabled = (mode == 1);
 
     if (a.enabled) {
         if (!ok)
             ImGui::TextColored(readable_text(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)),
-                               "The scheme has no error estimate: choose RK45, DOPRI78, DOP853, GBS 2-4 ...\n"
-                               "or Extr(...) with at least two stages.");
+                               "Choose an adaptive method or a custom scheme with a positive order.");
         if (opts & kAdUiRaw) {
             int out = a.raw_nodes ? 1 : 0;
             changed |= ImGui::RadioButton("uniform grid", &out, 0);
@@ -740,7 +743,7 @@ bool draw_adaptive_block(const char* id, AdaptiveSettings& a, const std::string&
         }
         AdaptiveCtrlResolved cur;
         std::string cur_err;
-        if (!adaptive_resolve_ctrl(a.ctrl, adaptive_scheme_q(scheme), cur, cur_err)) {
+        if (!adaptive_resolve_ctrl(a.ctrl, q, cur, cur_err)) {
             ImGui::TextColored(readable_text(ImVec4(1.0f, 0.55f, 0.3f, 1.0f)), "%s", cur_err.c_str());
         } else {
             const int npar = (int)cur.par.size();
@@ -893,7 +896,7 @@ bool draw_integration_block(const char* header,
                                menu(BroadcastField::MaxValue, "max value", *f.max_value));
     if (f.adaptive) {
         ImGui::Separator();
-        changed |= draw_adaptive_block(header, *f.adaptive, scheme, f.adaptive_opts, is_map, bc);
+        changed |= draw_adaptive_block(header, *f.adaptive, scheme, f.adaptive_opts, is_map, bc, &custom_schemes);
     }
     return changed;
 }
@@ -1171,4 +1174,49 @@ namespace ucuda::ui_detail {
         || dae_scheme_from_name(scheme_name, nullptr)    // DAE BDF1 / Trapezoidal
         || scheme_is_multistep(scheme_name);             // BDF 1-5: корректор — тот же Ньютон
 }
+
+bool draw_numeric_precision(std::string& mode, const PrecisionOutput& output, bool coupled) {
+#ifndef _WIN32
+    if (mode=="double") return false;
+#endif
+    static const char* const values[] = {"float","double","quad_full","octuple_full"};
+    static const char* const names[] = {"float  (32 bit)","double  (64 bit)","Quad  (128 bit)","Octuple  (256 bit)"};
+    auto label=[](const std::string& value) {
+        for (int i=0;i<IM_ARRAYSIZE(values);++i) if (value==values[i]) return names[i];
+        return "Unknown precision";
+    };
+    bool changed=false;
+    item_w(kComboW);
+    if (ImGui::BeginCombo("Precision##numeric_precision",label(mode))) {
+        for (int i=0;i<IM_ARRAYSIZE(values);++i) {
+#ifndef _WIN32
+            if (i!=1) continue;
+#endif
+            const bool active=mode==values[i];
+            if (ImGui::Selectable(names[i],active) && !active) { mode=values[i]; changed=true; }
+            if (active) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Saved for this configuration. Run uses the selected format.\n"
+                          "Full precision is retained in the precision CSV. Plot coordinates use double.\n"
+                          "GPU runs compile local schemes with CUDA. CPU runs use MSVC and MPFR.");
+    if (mode!="double")
+        ImGui::TextDisabled(coupled ? "CUDA integration  |  CPU coupling" : "Full precision CSV");
+    if (mode=="double" && !coupled) {
+        const auto preset=std::getenv("UCUDA_TRAJECTORY_PRECISION");
+        if (preset && *preset && std::string(preset)!="double")
+            ImGui::TextWrapped("Experimental trajectory override: %s. Restart without UCUDA_TRAJECTORY_PRECISION for standard double.",preset);
+    }
+    if (!output.csv.empty()) {
+        ImGui::TextDisabled("Last result: %s  |  %s",label(output.mode),
+                            output.cuda ? "CUDA" : "CPU MPFR");
+        if (ImGui::SmallButton("Copy full CSV path")) ImGui::SetClipboardText(output.csv.c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",output.csv.c_str());
+        if (!output.save_error.empty())
+            ImGui::TextWrapped("CSV autosave failed. The original is available for export. %s",output.save_error.c_str());
+    }
+    return changed;
 }
+} // namespace ucuda::ui_detail

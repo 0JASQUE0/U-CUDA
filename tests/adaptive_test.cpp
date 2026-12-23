@@ -9,6 +9,7 @@
 #include "ucuda/numerics/krs_cpu.h"
 #include "ucuda/platform/platform_paths.h"
 #include "ucuda/application/session_persistence.h"
+#include "ucuda/analysis/order_session.h"
 #include "ucuda/storage/data_export.h"
 #include <cuda.h>
 #ifdef UCUDA_TEST_ARTIFACTS
@@ -198,6 +199,63 @@ static void phase_session_tests(bool gpu) {
     const std::string metadata{std::istreambuf_iterator<char>(cfg),std::istreambuf_iterator<char>()};
     require(metadata.find("adaptive")==std::string::npos && metadata.find("rtol")==std::string::npos,
             "phase config CSV includes adaptive metadata");
+}
+
+static void large_fixed_phase_tests(bool gpu) {
+    for (int n : {32,33}) {
+        PhaseAnalysisSession s;
+        s.use_gpu=gpu;
+        s.step_h="0.0078125"; s.sim_time="0.03125"; s.skip_time="0"; s.decimation="1";
+        s.ic_sets.resize(1);
+        for (int j=0;j<n;++j) {
+            const auto name="x"+std::to_string(j);
+            s.sys.vars.push_back(name);
+            s.sys.rhs.push_back("-"+name);
+            s.ic_sets[0].values[name]=std::to_string(j+1);
+        }
+        s.vars=s.sys.vars;
+        for (const char* scheme : {"RK4","RK45","RK6","DOP853","DOPRI78","DOPRI78 (legacy)"}) {
+            s.scheme=scheme;
+            s.recompute();
+            require(s.result.ok,s.result.error.c_str());
+            require(s.result.precision_output.csv.empty(),"fixed double phase used precision worker");
+            require(s.result.trajectories.size()==1 && s.result.trajectories[0].size()==4,
+                    "large phase sample count changed");
+            const auto& last=s.result.trajectories[0].back();
+            require(last.size()==size_t(n),"large phase dimension changed");
+            for (int j=0;j<n;++j)
+                require(std::abs(last[j]-(j+1)*std::exp(-3.0/128))<1e-9,"large phase decay inaccurate");
+            if (gpu) {
+                require(s.prewarm_future.valid(),"large fixed phase skipped GPU prewarm");
+                break; // The extra schemes cover the interpreted CPU stage buffers.
+            }
+        }
+    }
+}
+
+static void disabled_perf_reference_tests(bool gpu) {
+    OrderAnalysisSession s;
+    s.vars=s.sys.vars={"x"}; s.sys.rhs={"-x"};
+    auto& c=s.configs.emplace_back();
+    c.calc_kind=kOrderCalcPerf; c.scheme="RK4"; c.use_gpu=gpu;
+    c.initial_conditions["x"]="1";
+    c.axis_x_lo_text="0.01"; c.axis_x_hi_text="0.02"; c.axis_x_n_text="2";
+    c.t_max_text="0.1"; c.perf_repeats_text="1"; c.perf_warmup_text="0";
+    c.perf_ref_scheme=kBdfSchemeOde;
+#ifdef _WIN32
+    c.perf_ref_substeps_text="1+1";
+    require(s.uses_precision_worker(c),"active BDF reference lost precision worker");
+#endif
+    for (const char* zero : {"1-1","0"}) {
+        c.perf_ref_substeps_text=zero;
+        require(!s.uses_precision_worker(c),"disabled BDF reference changed Performance backend");
+    }
+    ParametricEngine engine;
+    if (!s.run_async(engine,0)) throw std::runtime_error(c.last_error);
+    s.perf_future.wait();
+    require(s.poll() && c.perf_last_run_ok && c.perf_result.ok,"Performance with disabled BDF reference failed");
+    require(c.perf_result.n_pts==2 && c.perf_result.precision_output.csv.empty(),
+            "Performance with disabled reference must use native double");
 }
 
 static void cpu_analysis_tests() {
@@ -1066,6 +1124,7 @@ int main(int argc,char** argv) {
         std::cerr<<"sessions"<<std::endl;session_tests(); upstream_session_tests();
         std::cerr<<"adaptive"<<std::endl;upstream_adaptive_tests(gpu); upstream_sweep_tests(gpu);
         std::cerr<<"fixed"<<std::endl;numerical_tests(gpu); phase_session_tests(gpu);
+        large_fixed_phase_tests(gpu); disabled_perf_reference_tests(gpu);
         review_numerics(gpu);
         cpu_analysis_tests(); sampling_sweep_tests(false);
         std::cerr<<"dense"<<std::endl;dense_cpu_tests();

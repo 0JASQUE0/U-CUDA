@@ -1,6 +1,35 @@
 ﻿#include "expression_internal.h"
 using namespace ucuda::equations_detail;
 
+static thread_local bool exact_codegen_literals = false;
+
+ExactCodegenLiterals::ExactCodegenLiterals() : previous_(exact_codegen_literals) {
+    exact_codegen_literals = true;
+}
+
+ExactCodegenLiterals::~ExactCodegenLiterals() {
+    exact_codegen_literals = previous_;
+}
+
+namespace ucuda::equations_detail {
+PN Parser::number(const std::string& text) const {
+    // An exact decimal acts like a constant parameter in the symbolic Jacobian.
+    // Keeping it out of Num also prevents the algebraic simplifier from turning
+    // 1 + a sub-double increment into 1. Small integer powers still unroll.
+    if (exact_codegen_literals && !preserve_literals &&
+        (text.size() > 15 || text.find_first_of(".eE") != std::string::npos)) {
+        auto n = mk(Node::Sym);
+        n->name = text.find_first_of(".eE") == std::string::npos ? text + ".0" : text;
+        return n;
+    }
+    auto n = mk(Node::Num);
+    if (preserve_literals) n->name = text;
+    else try { n->num = std::stod(text); }
+    catch (...) { throw std::runtime_error("bad number: '" + text + "'"); }
+    return n;
+}
+}
+
 namespace ucuda::equations_detail {
 PN mk(Node::Kind k) { auto n = std::make_shared<Node>(); n->kind = k; return n; }
 }
@@ -95,7 +124,13 @@ void emit(const PN& n, const NameMap& nm, std::ostream& o) {
             if (std::signbit(n->num)) o << "((numb)" << fmtnum(n->num) << ")";
             else                      o << "(numb)" << fmtnum(n->num);
             break;
-        case Node::Sym:o << nm.resolve(n->name); break;
+        case Node::Sym:
+            if (exact_codegen_literals && !n->name.empty() &&
+                (n->name[0] == '.' || std::isdigit((unsigned char)n->name[0])))
+                o << "(numb)" << n->name;
+            else if (exact_codegen_literals && n->name == "pi") o << "pi";
+            else o << nm.resolve(n->name);
+            break;
         case Node::Neg:
             o << "-";
             // "- -x" и "-(-x)^2" дают Neg(Neg(..)); без скобок вышло бы "--X[0]" —
@@ -419,8 +454,10 @@ PN pn_diff_call(const PN& n, const std::string& v) {
         else if (f == "tanh")  g = pn_sub(pn_num(1), pn_mul(pn_call1("tanh", u), pn_call1("tanh", u)));
         else if (f == "exp")   g = pn_call1("exp", u);
         else if (f == "log")   g = pn_div(pn_num(1), u);
-        else if (f == "log2")  g = pn_div(pn_num(1), pn_mul(u, pn_num(JD_LN2)));
-        else if (f == "log10") g = pn_div(pn_num(1), pn_mul(u, pn_num(JD_LN10)));
+        else if (f == "log2")  g = pn_div(pn_num(1), pn_mul(u, exact_codegen_literals
+                                                  ? pn_call1("log", pn_num(2)) : pn_num(JD_LN2)));
+        else if (f == "log10") g = pn_div(pn_num(1), pn_mul(u, exact_codegen_literals
+                                                  ? pn_call1("log", pn_num(10)) : pn_num(JD_LN10)));
         else if (f == "sqrt")  g = pn_div(pn_num(1), pn_mul(pn_num(2), pn_call1("sqrt", u)));
         else if (f == "cbrt")  g = pn_div(pn_num(1), pn_mul(pn_num(3), pn_mul(pn_call1("cbrt", u), pn_call1("cbrt", u))));
         // sysparse rewrites every |...| as fabs(), so the Chua-family piecewise systems
@@ -516,7 +553,9 @@ std::string md_literal(const MultiDoubleCoef& r) {
         std::string t;
         for (int m = 0; m < 4 && r.c[m] != 0.0; ++m) {
             char buf[40];
-            std::snprintf(buf, sizeof(buf), "%.17g", r.c[m]);
+            // Each limb must be exact before adding its residual. A 17-digit
+            // decimal only round-trips if parsed back into binary64 first.
+            std::snprintf(buf, sizeof(buf), exact_codegen_literals ? "%.13a" : "%.17g", r.c[m]);
             t += (m ? " + (numb)(" : "(numb)(") + std::string(buf) + ")";
         }
         return t;
@@ -543,9 +582,18 @@ void md_table(std::ostringstream& o, const char* decl, const MultiDoubleCoef* v,
 }
 
 namespace ucuda::equations_detail {
+static void stage_time_sum(std::ostringstream& o, const char* table, int row, int width) {
+    o << (row ? ", " : "") << "(numb)0";
+    for (int j = 0; j < width; ++j) o << " + " << table << "[" << row << "][" << j << "]";
+}
+
 void stage_time_table(std::ostringstream& o, const MultiDoubleCoef* A, int S, int ld) {
         o << md_table_qual() << "Cs[" << S << "] = { ";
         for (int i = 0; i < S; ++i) {
+            if (exact_codegen_literals) {
+                stage_time_sum(o, "M", i, std::min(i, ld));
+                continue;
+            }
             long double c = 0;
             for (int j = 0; j < i && j < ld; ++j)
                 for (int m = 0; m < 4; ++m) c += (long double)A[i * ld + j].c[m];
@@ -664,6 +712,10 @@ std::string dop853_dprep_body(const System& s) {
             // Узлы доп. стадий 13..15 — суммы строк AE (у стадии 13 + i — первые 13 + i).
             o << md_table_qual() << "CE[3] = { ";
             for (int i = 0; i < 3; ++i) {
+                if (exact_codegen_literals) {
+                    stage_time_sum(o, "AE", i, 13 + i);
+                    continue;
+                }
                 long double c = 0;
                 for (int j = 0; j < 13 + i; ++j)
                     for (int m = 0; m < 4; ++m) c += (long double)kDop853AExt[i][j].c[m];
@@ -994,4 +1046,36 @@ double  op_pow(double a, double b) { return std::pow(a, b); }
 
 namespace ucuda::equations_detail {
 ucmplx  op_pow(ucmplx a, ucmplx b) { return pow(a, b); }
+}
+
+std::string precision_expression(const std::string& rhs, bool latex,
+                                 const std::map<std::string,std::string>& names) {
+    Parser parser(rhs,latex);
+    parser.preserve_literals = true;
+    const auto emit = [&](auto& self, const PN& node) -> std::string {
+        switch (node->kind) {
+        case Node::Num: return node->name;
+        case Node::Sym: {
+            auto it = names.find(node->name);
+            if (it != names.end()) return it->second;
+            if (node->name == "t" || node->name == "pi") return node->name;
+            throw std::runtime_error("Unknown variable: " + node->name);
+        }
+        case Node::Neg: return "(-" + self(self,node->a) + ")";
+        case Node::Call: {
+            std::string text = (node->name=="fabs" ? "abs" : node->name) + std::string("(");
+            for (const auto& arg: node->args) {
+                if (text.back()!='(') text += ',';
+                text += self(self,arg);
+            }
+            return text + ")";
+        }
+        default: {
+            const char op = node->kind==Node::Add ? '+' : node->kind==Node::Sub ? '-' :
+                            node->kind==Node::Mul ? '*' : node->kind==Node::Div ? '/' : '^';
+            return "(" + self(self,node->a) + op + self(self,node->b) + ")";
+        }
+        }
+    };
+    return emit(emit, parser.parse());
 }

@@ -1,4 +1,5 @@
-﻿#include "session_internal.h"
+﻿#include "precision_session.h"
+#include "session_internal.h"
 using namespace ucuda::analysis_detail;
 
 
@@ -258,6 +259,8 @@ bool BasinsAnalysisSession::run_async(ParametricEngine& engine, int config_idx) 
     // apply_basins_result swaps in fresh data.
     c.last_error.clear();
     last_run_label.clear();
+    if (c.resumable || ucuda::full_precision::needs_worker(c, *this))
+        return ucuda::full_precision::start(*this, config_idx);
     cancel_token         = std::make_shared<std::atomic<bool>>(false);
     progress_token       = std::make_shared<std::atomic<float>>(0.0f);
     progress_phase_token = std::make_shared<std::atomic<int>>(0);
@@ -295,6 +298,10 @@ bool BasinsAnalysisSession::run_recluster_async(ParametricEngine& engine, int co
         c.last_error = "No feature cache - run a full Run first.";
         return false;
     }
+    // The local feature cache contains rounded display values. Recompute the grid
+    // in the selected precision when the worker produced or will produce the data.
+    if (c.numeric_precision != "double" || !c.result.precision_output.csv.empty())
+        return run_async(engine, config_idx);
 
     // Берём krs_body/amountOfX/eps_dbscan из text-полей (как build_basins_request
     // для обычного запуска). Кэш-ключ модуля совпадёт с предыдущим run_basins,
@@ -449,6 +456,8 @@ std::string build_basins_phase_run_signature(const BasinsConfig& c) {
     add(c.pp_transient_text);
     add(c.pp_prescaller_text);
     add(c.pp_use_gpu ? "1" : "0");
+    add(c.numeric_precision);
+    add(c.result.precision_output.csv);
     add(c.scheme);
     add(c.symmetry_s);
     add(c.cd_fp_iters);
@@ -599,20 +608,20 @@ bool BasinsAnalysisSession::rebuild_phase_ics(int config_idx) {
             auto it = c.initial_conditions.find(v);
             ic.values[v] = (it != c.initial_conditions.end()) ? it->second : std::string();
         }
-        // Осевые переменные перекрываем координатами узла сетки: узел ячейки берётся у ядра
-        // (axis_*_nodes) — это побитово та стартовая точка, которую оно классифицировало.
-        // %.17g переживает обратный разбор без потерь. Формула — только если ядро узлов не дало.
-        auto node = [n](const std::vector<double>& nodes, int k, double lo, double hi, bool symlog) {
-            return (int)nodes.size() == n ? nodes[(size_t)k] : basins_grid_value(k, n, lo, hi, symlog);
+        // The worker returns exact decimal coordinates for restarting the selected cell.
+        auto node = [n](const std::vector<std::string>& text, const std::vector<double>& nodes,
+                        int k, double lo, double hi, bool symlog) {
+            if ((int)text.size() == n) return text[(size_t)k];
+            return basins_fmt_num((int)nodes.size() == n ? nodes[(size_t)k] : basins_grid_value(k, n, lo, hi, symlog));
         };
         if (c.result.axis_x_var >= 0 && c.result.axis_x_var < (int)vars.size())
             ic.values[vars[(size_t)c.result.axis_x_var]] =
-                basins_fmt_num(node(c.result.axis_x_nodes, ix, c.result.axis_x_lo, c.result.axis_x_hi,
-                                    c.result.axis_x_symlog));
+                node(c.result.axis_x_text, c.result.axis_x_nodes, ix, c.result.axis_x_lo, c.result.axis_x_hi,
+                     c.result.axis_x_symlog);
         if (c.result.axis_y_var >= 0 && c.result.axis_y_var < (int)vars.size())
             ic.values[vars[(size_t)c.result.axis_y_var]] =
-                basins_fmt_num(node(c.result.axis_y_nodes, iy, c.result.axis_y_lo, c.result.axis_y_hi,
-                                    c.result.axis_y_symlog));
+                node(c.result.axis_y_text, c.result.axis_y_nodes, iy, c.result.axis_y_lo, c.result.axis_y_hi,
+                     c.result.axis_y_symlog);
 
         auto pv = prev_visible.find(cell);
         ic.visible = (pv != prev_visible.end()) ? pv->second : true;
@@ -664,6 +673,7 @@ void apply_basins_config_to_phase(const BasinsAnalysisSession& s,
     // Схема и шаг ОБЯЗАНЫ совпадать с расчётом карты — иначе траектория не
     // обязана прийти в тот же аттрактор, что и ячейка сетки.
     ph.scheme       = c.scheme;
+    ph.numeric_precision = c.numeric_precision;
     ph.symmetry_s   = c.symmetry_s;
     ph.cd_fp_iters  = c.cd_fp_iters;
     ph.newton  = c.newton;
@@ -674,7 +684,7 @@ void apply_basins_config_to_phase(const BasinsAnalysisSession& s,
     ph.sim_time   = c.pp_t_max_text;
     ph.skip_time  = c.pp_transient_text;
     ph.decimation = c.pp_prescaller_text;
-    ph.use_gpu    = c.pp_use_gpu;
+    ph.use_gpu    = c.numeric_precision != "double" || c.pp_use_gpu;
     // Автозапуском рулит слой Basins (pp_autorun + очередь), собственный
     // auto_recompute подсессии должен молчать.
     ph.auto_recompute = false;

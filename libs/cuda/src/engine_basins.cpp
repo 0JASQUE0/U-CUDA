@@ -80,19 +80,12 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
         if (amountOfPointsInBlock <= 0)
             return fail("computed amountOfPointsInBlock <= 0");
 
-        size_t total_cells = (size_t)nPts * (size_t)nPts;
-
-        // По памяти чанк ничем не ограничен: буферы, росшие вместе с ним,
-        // ушли вместе с траекторией, а выходные массивы выделяются на всю сетку.
-        size_t nPtsLimiter = total_cells;
-
-        size_t originalNPtsLimiter = nPtsLimiter;
+        const size_t total_cells = (size_t)nPts * (size_t)nPts;
 
         numb* d_ranges            = nullptr;
         int*    d_indicesOfMutVars  = nullptr;
         numb* d_initialConditions = nullptr;
         numb* d_values            = nullptr;
-        int*    d_amountOfPeaks     = nullptr;
         int*    d_helpfulArray      = nullptr;
         int*    d_dbscanResult      = nullptr;
         RunSignals sig;   // прогресс и отмена в mapped-памяти
@@ -106,7 +99,6 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
             if (d_indicesOfMutVars)  cudaFree(d_indicesOfMutVars);
             if (d_initialConditions) cudaFree(d_initialConditions);
             if (d_values)            cudaFree(d_values);
-            if (d_amountOfPeaks)     cudaFree(d_amountOfPeaks);
             if (d_helpfulArray)      cudaFree(d_helpfulArray);
             if (d_dbscanResult)      cudaFree(d_dbscanResult);
             sig.release();
@@ -140,7 +132,6 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
         BAS_CHECK(cudaMalloc((void**)&d_indicesOfMutVars,  2 * sizeof(int)),                                              "cudaMalloc d_indicesOfMutVars");
         BAS_CHECK(cudaMalloc((void**)&d_initialConditions, (size_t)amountOfInitialConditions * sizeof(numb)),           "cudaMalloc d_initialConditions");
         BAS_CHECK(cudaMalloc((void**)&d_values,            (size_t)amountOfValues * sizeof(numb)),                      "cudaMalloc d_values");
-        BAS_CHECK(cudaMalloc((void**)&d_amountOfPeaks,     nPtsLimiter * sizeof(int)),                                    "cudaMalloc d_amountOfPeaks");
         BAS_CHECK(cudaMalloc((void**)&d_helpfulArray,      total_cells * sizeof(int)),                                    "cudaMalloc d_helpfulArray");
         BAS_CHECK(cudaMalloc((void**)&d_dbscanResult,      total_cells * sizeof(int)),                                    "cudaMalloc d_dbscanResult");
         if (!sig.alloc(res.error)) { cleanup(); return res; }
@@ -163,8 +154,6 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
         BAS_CHECK(cudaMemset(d_dbscanResult, 0, total_cells * sizeof(int)),  "memset d_dbscanResult");
         BAS_CHECK(cudaMemset(d_helpfulArray, 0, total_cells * sizeof(int)),  "memset d_helpfulArray");
         BAS_CHECK(cudaDeviceSynchronize(), "sync after H2D");
-
-        size_t amountOfIteration = (size_t)std::ceil((double)total_cells / (double)nPtsLimiter);
 
         // Snapshot CSV-relevant fields for GUI right-click export.
         res.snapshot.values.assign(values, values + amountOfValues);
@@ -209,18 +198,23 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
             write_ranges(OUT_FILE_PATH + "_3.csv");
         }
 
-        // 1. Цикл по chunk'ам: traj-kernel + avg-peak-kernel
+        // 1. Интегрирование и вычисление признаков.
         // Two-phase progress: phase 1 here (sim), phase 2 (DBSCAN) below. Each
         // phase reports its own 0..1 fraction; GUI shows the phase label.
         if (req.progress_phase) req.progress_phase->store(1, std::memory_order_relaxed);
         if (req.progress)       req.progress->store(0.0f, std::memory_order_relaxed);
-        for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+        BatchControl control(req,"Basins");
+        constexpr size_t initial_batch = 32768;
+        size_t batch = req.cancel && req.progress ? initial_batch : total_cells;
+        size_t launches = 0;
+        for (size_t offset = 0; offset < total_cells; ) {
+            const size_t cur_limiter = (std::min)(batch, total_cells - offset);
+            const double fraction = double(offset) / total_cells;
+            control.boundary(fraction, offset + cur_limiter < total_cells, 90);
             BAS_CANCEL_CHECK();
-            // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
-            if (req.progress) req.progress->store((float)((double)(originalNPtsLimiter * iter) * ticksPerCell / ticksTotal), std::memory_order_relaxed);
-            size_t cur_limiter = originalNPtsLimiter;
-            if (iter == amountOfIteration - 1)
-                cur_limiter = total_cells - (originalNPtsLimiter * iter);
+            // У коротких траекторий ticksPerCell может быть нулём.
+            if (req.progress) req.progress->store((float)fraction, std::memory_order_relaxed);
+            const auto batch_start = bas_clock::now();
 
             // blockSize: ceil(48K / ((N + nValues) * sizeof(numb))), cap — настройка
             // (Settings -> GPU launch); формула остаётся вторым потолком, см. run_lle_1d.
@@ -235,7 +229,7 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
             // константами -1 / 0 — ровно тем, что сюда передавалась раздельная пара.
             int    nPts_arg                  = nPts;
             int    nPtsLimiter_int           = (int)cur_limiter;
-            size_t amountOfCalculatedPoints  = iter * originalNPtsLimiter;
+            size_t amountOfCalculatedPoints  = offset;
             size_t amountOfPointsForSkip_s   = (size_t)amountOfPointsForSkip;
             int    dimension_arg             = 2;
             numb h_arg                     = h;
@@ -252,16 +246,15 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
             int  feature2_int = req.feature2;
             numb mult1_v      = req.mult1;
             numb mult2_v      = req.mult2;
-            // Сигналы пока выключены: прогресс и Cancel у бассейнов ещё по чанкам.
             int*   d_cancel_arg              = sig.cancelArg();
             int*   d_progress_arg            = sig.progressArg();
             int    progressStride_arg        = progressStride;
             sig.resetTicks();
 
             // Offset-указатели: чанк пишет в свою часть общей сетки.
-            int*  d_helpful_chunk    = d_helpfulArray  + iter * originalNPtsLimiter;
-            numb* d_avg_peak_chunk   = d_avgPeaks      + iter * originalNPtsLimiter;
-            numb* d_avg_interv_chunk = d_avgIntervals  + iter * originalNPtsLimiter;
+            int*  d_helpful_chunk    = d_helpfulArray  + offset;
+            numb* d_avg_peak_chunk   = d_avgPeaks      + offset;
+            numb* d_avg_interv_chunk = d_avgIntervals  + offset;
 
             int logAxisMask_arg = logAxisMask;
             void* args_basins[] = {
@@ -285,7 +278,7 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
                 int    raw_arg           = req.adaptive.raw_nodes ? 1 : 0;
                 int    interp_arg        = req.adaptive.peak_interp;
                 size_t progressUnits_arg = kAdProgressUnits;
-                numb*  d_adStats_arg     = adArgs.stats + iter * originalNPtsLimiter * 4;
+                numb*  d_adStats_arg     = adArgs.stats + offset * 4;
                 void* args_ad[] = {
                     &nPts_arg, &nPtsLimiter_int, &amountOfCalculatedPoints, &dimension_arg,
                     &d_ranges, &d_indicesOfMutVars, &d_initialConditions, &amountOfIC_int,
@@ -308,10 +301,19 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
                                         shared_traj, nullptr, args_basins, nullptr),
                          "cuLaunchKernel(basins traj+features)");
             if (!wait_with_signals(0, sig, req.cancel, req.progress,
-                                   (double)(originalNPtsLimiter * iter) * ticksPerCell,
+                                   double(offset) * ticksPerCell,
                                    ticksTotal, res.error)) { cleanup(); return res; }
             BAS_CHECK(cudaDeviceSynchronize(), "sync after traj+features");
             BAS_CANCEL_CHECK();
+            offset += cur_limiter;
+            ++launches;
+            if (offset < total_cells && !ad && trajectory_precision == TrajectoryPrecision::Double) {
+                // Пауза возможна только между запусками. Для быстрых траекторий
+                // укрупняем порцию до ~0.4 с работы, не включая время на паузе.
+                const double elapsed = (std::max)(0.001, bas_secs(batch_start, bas_clock::now()));
+                const double limit = (std::min)(8.0 * cur_limiter, 1048576.0);
+                batch = size_t(std::clamp(cur_limiter * 0.4 / elapsed, double(initial_batch), limit));
+            }
         }
 
         if (ad) {
@@ -348,6 +350,7 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
 
         // 2. DBSCAN — на CPU сеткой в пространстве признаков (basins_dbscan_grid). Прогресс фазы —
         // доля обработанных ячеек сетки.
+        control.clustering();
         if (req.progress_phase) req.progress_phase->store(2, std::memory_order_relaxed);
         if (req.progress)       req.progress->store(0.0f, std::memory_order_relaxed);
         int amountOfClusters         = 0;
@@ -429,11 +432,11 @@ BasinsResult ParametricEngine::Impl::run_basins(const BasinsRequest& req) {
         cleanup();
         #undef BAS_CHECK
         #undef BAS_CHECK_CU
-        std::fprintf(stderr, "[basins] %dx%d %s: compile %.3f s, sim %.3f s, DBSCAN %.3f s, total %.3f s (clusters +%d/%d)\n",
+        std::fprintf(stderr, "[basins] %dx%d %s: compile %.3f s, sim %.3f s, DBSCAN %.3f s, total %.3f s (clusters +%d/%d, launches %zu)\n",
                      nPts, nPts, ad ? "adaptive" : "fixed",
                      bas_secs(bas_t0, bas_t_compiled), bas_secs(bas_t_compiled, bas_t_sim),
                      bas_secs(bas_t_sim, bas_t_dbscan), bas_secs(bas_t0, bas_clock::now()),
-                     amountOfClusters, amountOfNegativeClusters);
+                     amountOfClusters, amountOfNegativeClusters, launches);
         res.ok = true;
         return res;
     }

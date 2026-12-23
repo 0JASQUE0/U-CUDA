@@ -1,4 +1,5 @@
-﻿#include "session_internal.h"
+﻿#include "precision_session.h"
+#include "session_internal.h"
 using namespace ucuda::analysis_detail;
 
 
@@ -172,6 +173,11 @@ bool Dft1DAnalysisSession::run_async(ParametricEngine& engine, int config_idx) {
     Dft1DConfig& c = configs[config_idx];
     c.last_error.clear();
     last_run_label.clear();
+    if (c.numeric_precision != "double" || ucuda::full_precision::large_system(sys)
+#ifdef _WIN32
+        || (!sys.is_map && scheme_is_multistep(c.scheme))
+#endif
+    ) return ucuda::full_precision::start(*this, config_idx);
     cancel_token   = std::make_shared<std::atomic<bool>>(false);
     progress_token = std::make_shared<std::atomic<float>>(0.0f);
 
@@ -214,6 +220,7 @@ bool Dft1DAnalysisSession::poll() {
     bool cancelled = r.cancelled;
     const std::string stop_note = stop_note_for(r.cancelled, r.ok, r.flags);
     int idx = running_config_index;
+    last_run_succeeded = !cancelled && r.ok && idx >= 0 && idx < (int)configs.size();
     std::string label = (idx >= 0 && idx < (int)configs.size() && !configs[idx].label.empty())
                             ? configs[idx].label : std::string("dft1d");
     if ((!cancelled || partial_result_worth_showing(r.ok, r.flags)) && idx >= 0 && idx < (int)configs.size()) {
@@ -223,7 +230,6 @@ bool Dft1DAnalysisSession::poll() {
     last_run_seconds = std::chrono::duration<double>(last_run_completed_at - compute_start_time).count();
     last_run_label = label;
     last_run_label += stop_note;
-    last_run_succeeded = !cancelled;
     log_run_completed(last_run_label.c_str(), last_run_succeeded, last_run_seconds);
     in_flight = false;
     running_config_index = -1;

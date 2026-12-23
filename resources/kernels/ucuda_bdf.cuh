@@ -703,6 +703,12 @@ UCUDA_HD inline void ucuda_ad_advance_to(UcudaAdaptState& S, const K& k, const n
 
 template <int NC>
 struct UcudaLyapClones {
+#ifdef UCUDA_LYAP_SLICE
+    numb sum[NC], warmSum[NC], first, accStart, blockStart;
+    UcudaBdfStats counters;
+    int block, clone;
+    bool baseStarted, cloneStarted;
+#endif
     numb y[NC * AMOUNTOFX];
     bool active;
     UcudaBdfCore C;                                // клоны идут по очереди — ядро и память общие
@@ -717,38 +723,89 @@ UCUDA_HD inline int ucuda_lyap_point(UcudaAdaptState& S, const K& Kf, const numb
                                      const UcudaAdCancel* cancelFlag) {
     (void)renorm;
     constexpr int n = AMOUNTOFX;
+#ifdef UCUDA_LYAP_SLICE
+    int budget = UCUDA_LYAP_SLICE;
+    numb z[NC * n], *acc = cl.sum, *accWarm = cl.warmSum;
+    if (!cl.block) {
+#else
     numb z[NC * n], acc[NC], accWarm[NC];
     for (int c = 0; c < NC; ++c) { acc[c] = 0; accWarm[c] = 0; }
     if (!carried) {
         cl.active = false;
-        while (S.t < tTr && !S.diverged) ucuda_ad_step(S, Kf, a, P, tTr);
+#endif
+        while (S.t < tTr && !S.diverged) {
+#ifdef UCUDA_LYAP_SLICE
+            if (!budget--) return -6;
+#endif
+            ucuda_ad_step(S, Kf, a, P, tTr);
+        }
         if (S.diverged || ucuda_lyap_out(S.X, maxValue)) return 0;
         ucuda_lyap_init_clones<NC>(S.X, eps, seq, cl.y, z);
+#ifdef UCUDA_LYAP_SLICE
+        cl.block = 1;
+        cl.first = cl.accStart = S.t;
+#endif
     }
     cl.active = true;
     int nW = nWarm;
     if (carried) { const int ns = (int)(tTr / NT); if (ns > nW) nW = ns; }
     const int nAll = nBlocks + nW;
+    UcudaBdfKrs<K> fn{ Kf, a };
+#ifdef UCUDA_LYAP_SLICE
+    numb& tAcc0 = cl.accStart;
+    auto& cst = cl.counters;
+    for (int& kb = cl.block; kb <= nAll; ++kb) {
+        const numb tb = cl.first + (numb)kb * NT;
+        if (!cl.baseStarted) {
+            cl.blockStart = S.t;
+            ucuda_bdf_start(S.C, fn, n, UCUDA_BDF_NX, S.kidx, S.X, S.atol, S.BP,
+                            S.t, NT, 1, S.ws, S.bst);
+            cl.baseStarted = true;
+        }
+        const numb tStart = cl.blockStart;
+        while (!S.diverged && S.t < tb) {
+            if (!budget--) return -6;
+            ucuda_ad_step(S, Kf, a, P, tb);
+        }
+#else
     const numb t0 = S.t;
     numb tAcc0 = t0;
-    UcudaBdfKrs<K> fn{ Kf, a };
     UcudaBdfStats cst;
     for (int kb = 1; kb <= nAll; ++kb) {
         const numb tStart = S.t, tb = t0 + (numb)kb * NT;
         while (S.t < tb && !S.diverged) ucuda_ad_step(S, Kf, a, P, tb);
+#endif
         if (S.diverged || ucuda_lyap_out(S.X, maxValue)) return 0;
+#ifdef UCUDA_LYAP_SLICE
+        for (int& c = cl.clone; c < NC; ++c) {
+            numb* yc = cl.y + c * n;
+            if (!cl.cloneStarted) {
+                cl.cloneStarted = true;
+#else
         for (int c = 0; c < NC; ++c) {
             numb* yc = cl.y + c * n;
-            cst.nacc = cst.nrej = cst.nforced = cst.nrhs = cst.njac = cst.nnewton_fail = 0;
-            cst.hmin = cst.hmax = cst.hsum = 0;
-            cst.max_q = cst.diverged = cst.truncated = cst.hmin_fail = 0;
-            ucuda_bdf_start(cl.C, fn, n, UCUDA_BDF_NX, S.kidx, yc, S.atol, S.BP, tStart, NT, 1, cl.ws, cst);
-            while (cl.C.t < tb)
+            {
+#endif
+                cst = UcudaBdfStats{};
+                ucuda_bdf_start(cl.C, fn, n, UCUDA_BDF_NX, S.kidx, yc, S.atol, S.BP, tStart, NT, 1, cl.ws, cst);
+            }
+            while (cl.C.t < tb) {
+#ifdef UCUDA_LYAP_SLICE
+                if (!budget--) return -6;
+#endif
                 if (!ucuda_bdf_step(cl.C, fn, S.kidx, S.atol, S.BP, tb, cl.ws, cst)) return 0;
+            }
+#ifdef UCUDA_LYAP_SLICE
+            cl.cloneStarted = false;
+#endif
             for (int i = 0; i < n; ++i) yc[i] = UCUDA_BDF_V(cl.ws, n, 2)[i];
             if (ucuda_lyap_out(yc, maxValue)) return 0;
         }
         if (!ucuda_lyap_renorm<NC>(S.X, eps, cl.y, z, kb > nW ? acc : accWarm)) return 0;
+#ifdef UCUDA_LYAP_SLICE
+        cl.clone = 0;
+        cl.baseStarted = false;
+#endif
         if (kb == nW) tAcc0 = S.t;
         if (UCUDA_AD_CANCELLED(cancelFlag)) return -1;
     }

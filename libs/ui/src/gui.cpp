@@ -15,6 +15,7 @@
 #include "tab_phase.h"
 #include "tab_tree.h"
 #include "dock_layout.h"
+#include "ucuda/application/precision_jobs.h"
 using namespace ucuda::ui_detail;
 
 // Раскладки окон (кнопка Layout в шапке, dock_layout.h). У каждой вкладки приложения свой
@@ -237,7 +238,73 @@ template <class Session>
 [[nodiscard]] TrajWork current_tab_traj_work(const AppModel& m);
 }
 
+#ifdef _WIN32
+static std::string job_time(double seconds) {
+    if (!(seconds>=0 && seconds<1e11)) return "estimating...";
+    const auto t=static_cast<long long>(std::ceil(seconds));
+    char text[48];
+    std::snprintf(text,sizeof text,"%02lld:%02lld:%02lld",t/3600,t/60%60,t%60);
+    return text;
+}
+
+static bool draw_precision_jobs(AppModel& model) {
+    const auto jobs=ucuda::precision::active_jobs();
+    if (jobs.empty()) return false;
+    auto* viewport=ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x+16,
+                                   viewport->WorkPos.y+viewport->WorkSize.y-18),ImGuiCond_FirstUseEver,ImVec2(0,1));
+    ImGui::SetNextWindowBgAlpha(.98f);
+    if (ImGui::Begin("Calculations",nullptr,ImGuiWindowFlags_AlwaysAutoResize |
+                    ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking)) {
+        for (const auto& job:jobs) {
+            auto& action=*job.commands;
+            ImGui::PushID(&action);
+            ImGui::TextUnformatted(job.label.c_str());
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(.4f,.84f,1,1),"%s",job.stage.c_str());
+            char percent[48];
+            std::snprintf(percent,sizeof percent,"%.3f%%",job.percent);
+            ImGui::ProgressBar(float(job.percent*.01),ImVec2(330,0),percent);
+            ImGui::Text("Active %s   ETA %s",job_time(job.seconds).c_str(),job_time(job.eta).c_str());
+            ImGui::BeginDisabled(action.stop.load() || job.stage=="stopping");
+            const bool requested=action.pause.load();
+            ImGui::BeginDisabled(!requested && !job.can_pause);
+            if (ImGui::Button(requested?"Resume":"Pause",ImVec2(90,0))) action.pause.store(!requested);
+            ImGui::EndDisabled();
+            if (job.native_cancel && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Pauses between CUDA batches. The last batch cannot be paused.");
+            ImGui::SameLine();
+            if (ImGui::Button("Stop",ImVec2(70,0))) {
+                action.stop.store(true);
+                if (job.native_cancel) job.native_cancel->store(true);
+            }
+            ImGui::EndDisabled();
+            if (job.checkpoint) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("Checkpoint saved");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run the same grid again to recover completed batches.");
+            }
+            ImGui::PopID();
+            if (&job!=&jobs.back()) ImGui::Separator();
+        }
+        if (const auto queued = model.pending_job_count()) {
+            ImGui::Separator();
+            ImGui::Text("Queued: %zu",queued);
+            ImGui::SameLine();
+            if (ImGui::Button("Clear pending jobs")) model.clear_all_queues();
+        }
+    }
+    ImGui::End();
+    return true;
+}
+#endif
+
 void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
+#ifdef _WIN32
+    const bool managed=draw_precision_jobs(model);
+#else
+    constexpr bool managed=false;
+#endif
     set_field_latex(model.field_latex);
     set_field_width_store(&model);
     // Ширины полей пишем, когда перетаскивание закончено, — не на каждом кадре. Read-modify-write:
@@ -307,6 +374,9 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
         if (!t.always && t.mode == model.app_mode && model.tab_hidden(t.id))
             model.app_mode = AppModel::AppMode::Library;
     int mode = (int)model.app_mode;
+    for (const auto& t : kModeTabs)
+        if (cb.requested_mode == (int)t.mode && (t.always || !model.tab_hidden(t.id)))
+            mode = (int)t.mode;
     {
         bool first_tab = true;
         for (const auto& t : kModeTabs) {
@@ -563,6 +633,7 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
                 model.traj_running_kind  = (int)busy.kind;
                 model.traj_learn_pending = model.traj_running_work.valid;
             }
+            if (managed) model.traj_learn_pending=false;
             est = model.traj_estimator.estimate(model.traj_running_work, false);
             show_est = model.traj_running_work.valid || !model.traj_running_work.why.empty();
         } else {
@@ -575,6 +646,10 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
             show_est = model.traj_idle_work.valid || !model.traj_idle_work.why.empty();
         }
     }
+    const float after_tabs = mode_tabs_end_x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+    const bool compact_header = ImGui::GetWindowSize().x-after_tabs < 590.0f;
+    float status_width=0;
+    if (compact_header) show_est=false;
     char   est_text[64] = "";
     ImVec4 est_col(0.55f, 0.55f, 0.55f, 1.0f);
     if (show_est) {
@@ -599,13 +674,14 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
         }
     };
 
-    if (busy.kind == BusyKind::None && show_est) {
+    if (!managed && busy.kind == BusyKind::None && show_est) {
         ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetWindowSize().x - ImGui::CalcTextSize(est_text).x - 12.0f);
+        status_width=ImGui::CalcTextSize(est_text).x+12.0f;
+        ImGui::SetCursorPosX(ImGui::GetWindowSize().x-status_width);
         draw_est();
     }
 
-    if (busy.kind != BusyKind::None) {
+    if (!managed && busy.kind != BusyKind::None) {
         char text[200];
         const char* phase_suffix = "";
         const bool neural_steps = neural_phase_has_step_progress(neural_phase) && busy.progress < 1.0f;
@@ -661,7 +737,14 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
 
         const bool show_stop = (busy.kind != BusyKind::Phase) &&
                                !show_done && !busy.cancelling;
-        const bool show_bar = show_stop;
+        const bool show_bar = show_stop && !compact_header;
+        std::string full_status;
+        if (compact_header) {
+            full_status=text;
+            const double seconds=show_done ? done_seconds : std::chrono::duration<double>(
+                std::chrono::steady_clock::now()-busy.start).count();
+            std::snprintf(text,sizeof(text),"%s%.1fs",show_done?(last_ok?"Done ":"Stopped "):"",seconds);
+        }
 
         const float pad      = ImGui::GetStyle().ItemSpacing.x;
         const float bar_w    = 120.0f;
@@ -677,6 +760,7 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
         if (show_est)  total_w += ImGui::CalcTextSize(est_text).x + pad;
 
         ImGui::SameLine();
+        status_width=total_w;
         ImGui::SetCursorPosX(ImGui::GetWindowSize().x - total_w);
 
         ImVec4 col;
@@ -687,6 +771,7 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
             col = ImVec4(1.0f, 0.85f, 0.25f, 1.0f);              // yellow (running/cancelling)
         }
         ImGui::TextColored(col, "%s", text);
+        if (compact_header && ImGui::IsItemHovered()) ImGui::SetTooltip("%s",full_status.c_str());
 
         if (show_bar) {
             ImGui::SameLine();
@@ -734,13 +819,14 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
         // Тот же список, по которому главный цикл придерживает отрисовку (раньше их было два,
         // и в обоих не хватало вкладок).
         const bool any_in_flight = model.any_gpu_job_in_flight();
-        const float combo_w = 240.0f;
+        const float layout_w=ImGui::CalcTextSize("Layout").x+2*ImGui::GetStyle().FramePadding.x
+                             +2*ImGui::GetStyle().ItemSpacing.x;
+        const float combo_w = std::clamp(ImGui::GetWindowSize().x-after_tabs-status_width-layout_w,60.0f,240.0f);
         std::string preview = model.name.empty() ? std::string("(select system)") : model.name;
         // Центрируем, но не левее конца ряда вкладок: с добавлением Order ряд
         // дорос до ширины, на которой жёсткий центр наезжал на "Settings".
         // Край ряда снят выше (mode_tabs_end_x) — здесь курсор уже сдвинут
         // индикатором занятости к правому краю окна и мерить по нему нельзя.
-        const float after_tabs = mode_tabs_end_x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
         float cx = (ImGui::GetWindowSize().x - combo_w) * 0.5f;
         if (cx < after_tabs) cx = after_tabs;
         ImGui::SameLine();
@@ -774,6 +860,8 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
             ImGui::EndCombo();
         }
         if (any_in_flight) ImGui::EndDisabled();
+        if (compact_header && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s",preview.c_str());
 
         // Пресеты раскладки окон текущей вкладки. В Custom — окна активной вкладки рабочей
         // области (панель Controls там своя, вне dockspace).
@@ -1012,6 +1100,8 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
     const int tree_tab = model.tree_session.tree.active_tab().id;
     const std::string tree_controls = tree_mode ? tree_controls_title(model.loaded_name, tree_tab) : std::string{};
     const ImGuiID tree_dock = tree_mode ? tree_workspace_dock(model.loaded_name, tree_tab) : 0;
+    if (mode == cb.requested_mode && cb.requested_layout >= 0 && cb.requested_layout < kDockPresetCount)
+        dock_layout_request(mode, cb.requested_layout, tree_dock);
     const ImGuiID old_tree_dock = ImGui::GetID(("MainDockspace_" + std::to_string((int)AppModel::AppMode::Tree)).c_str());
     if (ImGui::DockBuilderGetNode(old_tree_dock)) tree_dockspaces.insert(old_tree_dock);
     for (ImGuiID id : tree_dockspaces) {
@@ -1113,7 +1203,7 @@ void draw_gui(AppModel& model, SystemLibrary& lib, const GuiCallbacks& cb) {
         // windows the user opens/closes/docks freely, like Phase's
         // projection windows.
         if (ImGui::Begin("Parametric Controls", nullptr, ImGuiWindowFlags_HorizontalScrollbar)) {
-            draw_parametric_controls(model, lib);
+            draw_parametric_controls(model, lib, cb.requested_parametric_group);
         }
         ImGui::End();
         draw_parametric_plot_windows(model, lib, cb);

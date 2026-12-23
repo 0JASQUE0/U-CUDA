@@ -9,9 +9,12 @@
 #include "ucuda/platform/platform_paths.h"
 #include "ucuda/storage/session_io.h"
 #include "ucuda/analysis/network_session.h"
+#include "ucuda/analysis/neural_session.h"
 #include <gtest/gtest.h>
 #include <cuda.h>
 #include <cmath>
+#include <future>
+#include <type_traits>
 #include <utility>
 #include <regex>
 #include <set>
@@ -200,10 +203,15 @@ TEST(SerializationCpu, LegacyFixturesPreserveValuesAndNewNewtonOptionsRoundTrip)
     const auto root = std::filesystem::path(UCUDA_TEST_SOURCE) / "tests/fixtures/library/Dahlquist 2D/sessions";
     auto read = [&](const char* name) { std::ifstream in(root / name); if (!in) throw std::runtime_error("Missing session fixture");
         return std::string(std::istreambuf_iterator<char>(in), {}); };
-    PhaseAnalysisSession phase; ASSERT_TRUE(session_from_json(read("legacy-phase.json"), phase));
+    PhaseAnalysisSession phase;
+    phase.numeric_precision = "quad_full";
+    ASSERT_TRUE(session_from_json(read("legacy-phase.json"), phase));
+    EXPECT_EQ(phase.numeric_precision, "double");
+    EXPECT_EQ(session_to_json(phase).find("\"numeric_precision\""), std::string::npos);
     EXPECT_EQ(phase.step_h, "0.02"); EXPECT_EQ(phase.sim_time, "12"); EXPECT_EQ(phase.projections.size(), 1u);
     OrderAnalysisSession order; ASSERT_TRUE(session_from_json_order(read("_last_order.json"), order));
     ASSERT_EQ(order.configs.size(), 1u); EXPECT_EQ(order.configs[0].label, "legacy order");
+    EXPECT_EQ(order.configs[0].numeric_precision, "double");
     EXPECT_EQ(order.configs[0].axis_x_n_text, "6"); EXPECT_FALSE(order.configs[0].use_gpu);
     order.configs[0].newton.tol = "3e-13"; order.configs[0].newton.max_iters = "31"; order.configs[0].newton.full = false;
     const auto saved = session_to_json_order(order);
@@ -217,6 +225,52 @@ TEST(SerializationCpu, LegacyFixturesPreserveValuesAndNewNewtonOptionsRoundTrip)
     NetworkSession netLoaded; ASSERT_TRUE(session_from_json_network(net, netLoaded));
     EXPECT_EQ(session_to_json_network(netLoaded), net);
 }
+
+template<class State, class Config, class Save, class Load>
+void check_numeric_precision(std::vector<Config> State::* member, Save save, Load load) {
+    State original, restored;
+    auto& configs = original.*member;
+    configs.emplace_back();
+    EXPECT_EQ(configs.front().numeric_precision, "double");
+    EXPECT_EQ(save(original).find("\"numeric_precision\""), std::string::npos);
+    // Keep an unrecognised format intact so a run can reject it explicitly.
+    for (const char* mode : {"float", "quad_full", "octuple_full", "future_format"})
+        configs.emplace_back().numeric_precision = mode;
+    const auto json = save(original);
+    ASSERT_TRUE(load(json, restored));
+    const auto& loaded = restored.*member;
+    ASSERT_EQ(loaded.size(), configs.size());
+    for (size_t i = 0; i < configs.size(); ++i)
+        EXPECT_EQ(loaded[i].numeric_precision, configs[i].numeric_precision) << "config " << i;
+}
+
+TEST(SerializationCpu, NumericPrecisionRoundTripsPerConfiguration) {
+    PhaseAnalysisState phase, restored;
+    ASSERT_TRUE(session_from_json(R"({"numeric_precision":"quad_full"})", restored));
+    EXPECT_EQ(restored.numeric_precision, "quad_full");
+    EXPECT_FALSE(session_from_json(R"({"numeric_precision":128})", restored));
+    EXPECT_EQ(restored.numeric_precision, "quad_full");
+    for (const char* mode : {"float", "quad_full", "octuple_full", "future_format", "double"}) {
+        phase.numeric_precision = mode;
+        ASSERT_TRUE(session_from_json(session_to_json(phase), restored));
+        EXPECT_EQ(restored.numeric_precision, mode);
+    }
+    check_numeric_precision(&BifurcationAnalysisState::diagrams, session_to_json_parametric, session_from_json_parametric);
+    check_numeric_precision(&LLEAnalysisState::curves, session_to_json_lle, session_from_json_lle);
+    check_numeric_precision(&LyapunovSpectrumAnalysisState::curves, session_to_json_ls, session_from_json_ls);
+    check_numeric_precision(&SignalMetricsAnalysisState::configs, session_to_json_metrics, session_from_json_metrics);
+    check_numeric_precision(&Dft1DAnalysisState::configs, session_to_json_dft1d, session_from_json_dft1d);
+    check_numeric_precision(&OrderAnalysisState::configs, session_to_json_order, session_from_json_order);
+    check_numeric_precision(&FastSyncAnalysisState::configs, session_to_json_fastsync, session_from_json_fastsync);
+    check_numeric_precision(&BasinsAnalysisState::configs,
+        [](const BasinsAnalysisState& s) { return basins_state_to_json(s, {}); },
+        [](const std::string& json, BasinsAnalysisState& s) {
+            std::vector<std::vector<Projection>> projections;
+            BasinsSlotsAfterLoad slots;
+            return basins_state_from_json(json, s, projections, slots);
+        });
+}
+
 // Error(t) вкладки Order: RK4 на Лоренце (t_max = 1, до развития хаоса).
 // При h -> h/2 ошибка против h/2 должна падать в 2^4 = 16 раз, против DOP853 — тоже;
 // оценка Ричардсона по h/2 обязана совпасть с ошибкой против DOP853.
@@ -298,6 +352,38 @@ void cancelled_sweep_recovers(bool gpu) {
     EXPECT_EQ(recovered.bifurcation_points.size(), 4u);
 }
 TEST(CancellationCpu, CancelledSweepReleasesResourcesAndEngineCanRunAgain) { cancelled_sweep_recovers(false); }
+
+template<class Session>
+void failed_worker() {
+    Session s;
+    s.configs.emplace_back();
+    s.running_config_index = 0;
+    s.in_flight = true;
+    s.last_run_succeeded = true;
+    s.compute_start_time = std::chrono::steady_clock::now();
+    using Result = decltype(s.run_future.get());
+    std::promise<Result> worker;
+    s.run_future = worker.get_future();
+    Result failed;
+    if constexpr (std::is_same_v<Result, NeuralOutcome>) failed.result.error = "worker failed";
+    else failed.error = "worker failed";
+    worker.set_value(std::move(failed));
+    ASSERT_TRUE(s.poll());
+    EXPECT_FALSE(s.in_flight);
+    EXPECT_FALSE(s.last_run_succeeded);
+    EXPECT_FALSE(s.configs.front().last_run_ok);
+    EXPECT_EQ(s.configs.front().last_error, "worker failed");
+}
+
+TEST(CancellationCpu, WorkerErrorsAreNotSuccessfulRuns) {
+    failed_worker<Dft1DAnalysisSession>();
+    failed_worker<SignalMetricsAnalysisSession>();
+    failed_worker<FastSyncAnalysisSession>();
+    failed_worker<OrderAnalysisSession>();
+    failed_worker<NetworkSession>();
+    failed_worker<NeuralSession>();
+}
+
 TEST(CancellationGpu, CancelledSweepReleasesResourcesAndEngineCanRunAgain) {
     ASSERT_EQ(cuInit(0), CUDA_SUCCESS); cancelled_sweep_recovers(true);
 }

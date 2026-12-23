@@ -175,6 +175,7 @@ NeuralReadoutSaved neural_readout_import(const std::string& path) {
 static void write_neural_config(std::ostringstream& o, const NeuralConfig& c, bool settings_only = false) {
     o << "{\"label\":"; jstr(o, c.label);
     o << ",\"schedule\":" << (int)c.schedule;
+    write_numeric_precision(o,c.numeric_precision,",","");
     o << ",\"scheme\":"; jstr(o, c.scheme);
     o << ",\"symmetry_s\":"; jstr(o, c.symmetry_s);
     o << ",\"cd_fp_iters\":"; jstr(o, c.cd_fp_iters);
@@ -435,6 +436,7 @@ static void read_neural_list(JP& p, const std::function<void(const std::string&)
 static bool read_neural_field(JP& p, NeuralConfig& c, const std::string& key) {
     if      (key == "label")            c.label = p.str();
     else if (key == "schedule")         c.schedule = (NeuralSchedule)std::stoi(p.str_or_num());
+    else if (key == "numeric_precision") c.numeric_precision = p.str();
     else if (key == "scheme")           c.scheme = p.str();
     else if (key == "symmetry_s")       c.symmetry_s = p.str();
     else if (key == "cd_fp_iters")      c.cd_fp_iters = p.str();

@@ -23,6 +23,7 @@ std::string fmt_d(double v) {
 template <typename Cfg>
 void copy_integrator_and_state(const CustomTabSharedConfig& s, Cfg& c) {
     c.scheme           = s.scheme;
+    c.numeric_precision = s.numeric_precision;
     c.symmetry_s       = s.symmetry_s;
     c.cd_fp_iters      = s.cd_fp_iters;
     c.newton      = s.newton;
@@ -293,6 +294,7 @@ void apply_shared_to_phase(const CustomTabSharedConfig& s, PhaseAnalysisState& p
     // typically wants several ICs the shared field can't express. Ensure at least one slot exists so
     // recompute_async has something to run.
     ph.scheme     = s.scheme;
+    ph.numeric_precision = s.numeric_precision;
     ph.symmetry_s = s.symmetry_s;
     ph.cd_fp_iters = s.cd_fp_iters;
     ph.newton = s.newton;
@@ -545,6 +547,7 @@ namespace {
     void sig_append_shared_state(std::string& o, const CustomTabSharedConfig& s,
                                  const SigSkip* skip = nullptr) {
         sig_append_str(o, "sc", s.scheme);
+        sig_append_str(o, "precision", s.numeric_precision);
         sig_append_str(o, "sym", s.symmetry_s);
         sig_append_str(o, "fpn", s.cd_fp_iters);
         sig_append_str(o, "ntol", s.newton.tol);

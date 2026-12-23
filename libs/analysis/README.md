@@ -10,9 +10,9 @@ Public headers `analysis_session.h`, `custom_session.h`, `order_session.h` and `
 
 ## Dependencies and consumers
 
-Target `ucuda::analysis` depends on CUDA and equations, with private numerics/thread support. Application consumes it.
+Target `ucuda::analysis` depends on CUDA and equations, with private numerics/thread support. The precision worker uses the internal `ucuda_export_format` target for the same CSV and diagnostic files as manual export. Application consumes analysis.
 
-It must not depend on storage, application, plotting, ImGui, or OpenGL. It may update domain session state but may not own views or perform persistence itself.
+It must not depend on `ucuda::storage`, application, plotting, ImGui, or OpenGL. It may update domain session state but may not own views or persist sessions itself.
 
 ## Runtime data flow and ownership
 

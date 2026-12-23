@@ -1,1852 +1,2089 @@
-# Graph Report - U-CUDA  (2026-12-17)
+# Graph Report - U-CUDA  (2026-12-24)
 
 ## Corpus Check
-- Large corpus: 450 files · ~856,684 words. Semantic extraction will be expensive (many Claude tokens). Consider running on a subfolder.
+- Large corpus: 523 files · ~944,802 words. Semantic extraction will be expensive (many Claude tokens). Consider running on a subfolder.
 
 ## Summary
-- 11940 nodes · 26156 edges · 382 communities (355 shown, 27 thin omitted)
-- Extraction: 83% EXTRACTED · 17% INFERRED · 0% AMBIGUOUS · INFERRED: 4384 edges (avg confidence: 0.85)
+- 13877 nodes · 32118 edges · 435 communities (401 shown, 34 thin omitted)
+- Extraction: 84% EXTRACTED · 16% INFERRED · 0% AMBIGUOUS · INFERRED: 4993 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Community Hubs (Navigation)
 - application: AppModel
 - cuda: EngineModuleCache
-- ui: plot_widgets.cpp
-- resources: numb
-- ui: item_w
-- resources: ucuda_adaptive.cuh
-- plotting: PlotRenderer
-- application: SystemEditor
-- ?: algorithm
-- equations: adaptive_codegen.cpp
-- cuda: configCUDA.h
-- resources: ucuda_hp.h
-- ui: gui_common.h
-- plotting: Plot2DView
-- tests: dae_test.cpp
-- resources: PeakStreamNU
-- domain: map
-- analysis: neural_session.cpp
-- cuda: EngineModuleBuilder::build_module
-- domain: FastSyncConfig
-- domain: NeuralConfig
 - cuda: ParametricEngine::Impl
-- domain: NeuralRequest
-- plotting: HeatmapView
-- cuda: fail
-- ui: readable_text
-- application: BroadcastField
-- ui: tree_tab.cpp
-- analysis: PhaseRunInputs
-- ui: widgets.cpp
+- ui: item_w
+- plotting: PlotRenderer
+- tools: build_server
+- domain: vector
+- analysis: BifurcationAnalysisSession
+- ui: plot_widgets.cpp
+- resources: ucuda_adaptive.cuh
+- ?: algorithm
+- application: SystemEditor
 - domain: SystemRecord
-- domain: BifurcationDiagramConfig
-- desktop: ui_test_script.cpp
-- numerics: Builder
-- desktop: app_main.cpp
-- application: app_queues.cpp
-- domain: OrderConfig
-- storage: data_export.cpp
-- resources: cudaLibrary.cuh
-- domain: CustomTabSharedConfig
-- plotting: plot_legend.cpp
-- cuda: engine_runtime.cpp
-- equations: codegen_scheme
-- domain: adaptive_settings.h
-- domain: NeuralOutcome
-- domain: FastSyncRequest
-- plotting: plot_axis.cpp
-- numerics: krs_cpu.cpp
-- cuda: KrsCpuStep
-- storage: AppConfig
-- .agents: ucuda_run.cpp
-- domain: LSCurveConfig
-- equations: Parser
 - analysis: TreeSession
-- analysis: CustomScheme
-- domain: BasinsConfig
-- numerics: SystemEvaluator
-- resources: MetricsAccum
-- plotting: Plot2DView::render
-- tests: artifacts.h
-- analysis: tree_session.cpp
-- application: TrajTimeEstimator
-- cuda: fastsync.cuh
-- domain: Dft1DConfig
-- domain: LLECurveConfig
-- domain: PhaseAnalysisState
-- tests: network_test.cpp
-- domain: NeuralGraph
-- numerics: string
-- plotting: plot_renderer.cpp
-- domain: SignalMetricsConfig
-- domain: FastSyncSnapshot
-- domain: OrderPlotWindow
-- numerics: neural_readout.h
-- ?: gen_lorenz_reference.py
-- domain: NeuralTask
-- tests: neural_classifier_test.cpp
-- resources: NeuralSpikeArgs
-- tests: regression_test.cpp
-- domain: NeuralTaskResult
-- analysis: neural_results_test.cpp
-- domain: Projection
-- storage: AppModel::tick
-- equations: PN
-- domain: BasinsAnalysisState
-- resources: isinf
-- ?: TEST
-- analysis: order_session.cpp
-- tests: spice_test.cpp
-- numerics: IntScheme
-- domain: NeuralResult
-- domain: NeuralSource
-- application: AppSettings
-- domain: AnalysisResult
-- domain: PerfResult
-- cuda: EngineSources
-- domain: PerfRequest
-- equations: SystemEvaluator::Impl
-- domain: NetworkConfig
-- analysis: network_session.cpp
-- domain: neural_forecast_test.cpp
-- plotting: PlotSeriesInput
-- storage: session_json.cpp
-- resources: NeuralStepArgs
-- numerics: extract_quadratic
-- equations: sysparse.cpp
-- equations: Scheme
+- plotting: Plot2DView
+- tools: gmpy2
+- plotting: HeatmapView
+- application: app_queues.cpp
+- desktop: main
+- tools: runner.py
+- domain: NeuralConfig
+- tools: problem
+- tests: adaptive_test.cpp
+- domain: FastSyncConfig
+- domain: NeuralRequest
+- storage: data_export.cpp
+- ui: draw_projection_windows
+- analysis: session_helpers.cpp
+- equations: adaptive_codegen.cpp
+- storage: SystemLibrary
+- ui: gui_common.h
+- domain: BifurcationDiagramConfig
+- analysis: neural_session.cpp
+- analysis: OrderAnalysisSession
+- analysis: precision_session.cpp
+- domain: OrderConfig
+- resources: PeakStreamNU
+- ui: GuiCallbacks
+- plotting: plot_legend.cpp
+- plotting: HeatmapView::render
+- application: app_broadcast.cpp
+- domain: CustomTabSharedConfig
+- resources: dd
+- cuda: engine_runtime.cpp
+- cuda: KrsCpuStep
+- cuda: EngineModuleBuilder
+- plotting: plot_axis.cpp
+- ui: tree_tab.cpp
+- tools: cuda_step.py
+- resources: cudaLibrary.cuh
+- numerics: krs_cpu.cpp
 - plotting: Plot3DView
-- desktop: paint_sith_scene
-- plotting: num_parse.h
+- tests: dae_test.cpp
+- domain: NeuralOutcome
+- tools: native_sync.py
+- domain: FastSyncRequest
+- domain: LLECurveConfig
+- domain: LSCurveConfig
+- domain: AnalysisTree
+- domain: PhaseAnalysisState
+- domain: BasinsConfig
+- resources: MetricsAccum
+- analysis: PhaseRunInputs
+- domain: NeuralSource
+- application: TrajTimeEstimator
+- equations: SparseLu
+- tests: artifacts.h
+- domain: NeuralGraph
+- cuda: clustering.cuh
+- equations: codegen_scheme
+- domain: Dft1DConfig
+- numerics: CircuitSolver
+- equations: expression_parser.cpp
+- numerics: neural_readout.h
+- ui: neural.cpp
+- domain: SignalMetricsConfig
+- ui: widgets.cpp
+- tools: require
+- desktop: LiveUi
+- domain: PerfRequest
+- domain: FastSyncSnapshot
+- desktop: ui_test_script.cpp
+- analysis: NeuralSession
+- ui: draw_library_editor
+- storage: AppConfig
+- tools: VectorProblem
+- domain: configCUDA.h
+- domain: LLEAnalysisState
+- domain: NeuralTask
+- resources: NeuralSpikeArgs
+- domain: BifurcationAnalysisState
+- domain: NeuralTaskResult
+- domain: Projection
+- numerics: Builder
+- tools: fabs
+- desktop: Bridge
+- cuda: EngineSources
+- application: precision_jobs.h
+- analysis: needs_worker
+- analysis: CustomSession
+- domain: NeuralResult
+- tools: result_image.py
+- numerics: circuit_synth.cpp
+- tests: require
+- tools: compiled_numb.hpp
+- plotting: plot_renderer.cpp
+- cuda: LyapClassOptions
+- application: AppSettings
+- domain: PerfResult
+- equations: SystemEvaluator::Impl
+- domain: OrderPlotWindow
+- tests: library_test.cpp
+- domain: string
+- domain: AnalysisResult
+- plotting: PlotSeriesInput
+- storage: JP
+- storage: data_export.h
+- tests: observations.cpp
+- tests: network_test.cpp
+- plotting: register_tests
+- cuda: AdaptiveCpuModule
+- ?: TEST
+- cuda: RunSignals
+- cuda: CircuitGpuRunner
+- resources: NeuralStepArgs
+- desktop: .request
+- analysis: custom_session.cpp
+- cuda: fastsync.cuh
+- domain: FastSyncResult
+- domain: CircuitGraph
+- equations: Scheme
+- numerics: IntScheme
+- storage: OrderSnapshot
 - desktop: Sweep
-- analysis: build_bif1d_request
+- analysis: BasinsAnalysisSession
+- analysis: neural_results_test.cpp
+- ui: draw_gui
+- equations: DaeScheme
+- storage: session_json.cpp
+- tests: neural_classifier_test.cpp
+- ui: ParametricPlotWindow
+- plotting: PlotWindowPrefs
+- tools: precision.cu
+- analysis: basins_session.cpp
+- domain: StabilityRequest
+- cuda: PeakStream
 - domain: Bifurcation2DRequest
 - domain: SignalMetricsRequest
-- storage: system_library.cpp
-- ui: draw_gui
-- analysis: OrderAnalysisSession
+- application: Lab
+- cuda: Window
 - domain: NeuralProjection
-- domain: StabilityRequest
-- application: nvrtc_engine.cpp
-- domain: string
-- storage: OrderSnapshot
-- analysis: basins_session.cpp
-- cuda: PhaseAdaptiveRequest
-- domain: MnaLayout
-- domain: Config
-- storage: JP
-- cuda: AdaptiveStats
-- cuda: NvrtcEngine
-- cuda: PeakStream
-- cuda: RunSignals
-- domain: LLE2DRequest
-- ui: tree_tab_windows.cpp
-- domain: CustomState
-- tests: compare
-- domain: BasinsRequest
-- domain: Dft1DRequest
-- domain: CircuitGraph
-- tests: adaptive_test.cpp
-- analysis: TrajWork
-- domain: analysis_tree.cpp
-- domain: FastSyncPlotWindow
-- domain: ErrTimeRequest
+- application: BroadcastTab
+- tests: fastsync_riccati_test.cpp
+- cuda: ParametricEngine::Impl::run_neural
 - domain: LS2DRequest
-- ui: field_names.cpp
+- domain: NetworkConfig
+- numerics: Deck
+- cuda: integration.cuh
+- domain: CustomState
+- tools: compiled_step.py
+- platform: Status
+- equations: sysparse.cpp
+- domain: BasinsRequest
+- domain: LLE2DRequest
+- domain: MnaLayout
 - equations: string
-- numerics: SpiceImportResult
+- numerics: string
+- ui: BasinsPlotViews
+- cuda: parametric_engine.cpp
+- numerics: integrator.cpp
+- tests: iostream
+- ui: tree_tab_windows.cpp
+- tests: SolverWorkload
 - tests: neural_cuba_test.cpp
-- domain: AnalysisTree
-- domain: StabilityResult
-- analysis: enabled_builtins_from_record
-- domain: Bifurcation1DRequest
-- domain: LLE1DRequest
-- numerics: CircuitSolver
-- numerics: kicad_test.cpp
-- desktop: hud_theme.cpp
-- domain: LS1DRequest
-- domain: AdaptiveSettings
-- domain: EliminationPlan
-- domain: NetworkState
-- ocr: ocr_client_win.cpp
-- cuda: BdfGpuRequest
 - domain: BasinsResult
-- domain: NeuralSpiking
-- ui: ViewRangeValues
-- domain: TreeNodeKind
-- domain: OrderResult
-- domain: NeuralReadoutSaved
-- domain: param_groups.h
-- ui: dock_layout.cpp
-- analysis: BasinsAnalysisSession
-- cuda: CircuitGpuRunner
-- domain: FastSyncResult
-- ui: ParametricPlotWindow
-- equations: AdaptiveCode
-- equations: FuncId
+- domain: Dft1DRequest
+- domain: LS1DRequest
+- domain: Config
 - ui: LeafViews
+- desktop: hud_theme.cpp
+- domain: NewtonSettings
+- ocr: OcrClient
+- desktop: paint_sith_scene
 - tests: architecture_test.cpp
-- analysis: custom_session.cpp
+- domain: EliminationPlan
+- domain: Bifurcation1DRequest
+- domain: StabilityResult
+- cuda: BdfGpuRequest
+- cuda: NvrtcEngine
+- domain: BasinsAnalysisState
+- domain: TreeNodeKind
+- domain: LLE1DRequest
+- domain: OrderResult
+- domain: NeuralSpiking
+- equations: AdaptiveCode
+- numerics: SystemEvaluator
+- tools: BasinAccumulator
+- tools: Sampling
+- tests: native_precision_test.cpp
+- cuda: nvrtc_engine.cpp
+- domain: NeuralReadoutSaved
+- plotting: GpuLineSeriesSet
+- resources: UcudaAdaptState
+- tools: CudaStep
+- tests: regression_test.cpp
+- tests: neural_forecast_test.cpp
 - domain: ErrTimeResult
-- tests: library_test.cpp
-- ?: main.cpp
-- tests: Comparison
-- application: NetworkViewState
-- domain: CircuitSolverConfig
-- domain: BasinsSnapshot
+- domain: LS2DSnapshot
+- equations: FuncId
 - numerics: CpuAdaptiveKrs
-- plotting: PlotWindowPrefs
-- tests: observations.cpp
-- cuda: ParametricEngine
+- numerics: spice_parse.cpp
+- resources: neural.template.cu
+- tools: numb
+- ?: main.cpp
+- tests: json
+- analysis: NetworkSession
+- cuda: CpuMetricsAccum
+- equations: parse_dae
+- equations: Parser
+- resources: UcudaBdfCore
+- analysis: network_session.cpp
+- application: NetworkViewState
+- domain: BasinsSnapshot
+- numerics: Emitter
+- tests: compare
+- tools: calculate
+- domain: Result
 - domain: NetworkRequest
 - numerics: NetlistOptions
-- numerics: Deck
-- ui: CfgFieldScope
-- domain: Metrics
-- desktop: paint_jedi_scene
-- analysis: PhaseAnalysisSession
-- domain: Kind
-- domain: LLEAnalysisState
-- domain: LyapunovSpectrumAnalysisState
+- numerics: SpiceImportResult
+- tools: cuda_wide.cu
+- cuda: AdaptiveEndpointRequest
+- domain: PrecisionOutput
 - domain: SignalMetricsResult
 - domain: Bif2DSnapshot
-- tests: platform/platform_paths.h
+- domain: Metrics
+- plotting: PlotCamera3D
+- tools: CudaGrid
+- desktop: paint_jedi_scene
+- analysis: TreeLeafRuntime
+- analysis: add_vector_scheme
+- domain: SignalMetricsAnalysisState
+- ui: draw_basins_plot
+- domain: LS1DSnapshot
+- domain: NetworkState
 - plotting: LegendLocation
-- tests: SolverWorkload
-- storage: data_export.h
+- ui: draw_fastsync_plot_cfg
+- resources: MetricsAccumNU
+- desktop: Run
 - analysis: FastSyncAnalysisSession
-- analysis: LLEAnalysisSession
-- analysis: LyapunovSpectrumAnalysisSession
-- analysis: CustomSession
 - application: AppMode
-- application: NeuralViewState
+- tests: tree_test.cpp
+- cuda: PhaseAdaptiveRequest
+- cuda: models.cuh
 - domain: OrderRequest
-- domain: FastSyncAnalysisState
-- domain: LS2DSnapshot
+- domain: adaptive_settings.h
+- domain: AdaptiveUserCtrl
+- domain: Dft1DAnalysisState
+- domain: NetworkResult
+- domain: LLE2DSnapshot
 - domain: OrderAnalysisState
 - equations: dae_devices.cpp
-- equations: DaeSystem
+- numerics: kicad_import.cpp
 - numerics: CondRewriter
-- tests: fastsync_riccati_test.cpp
-- numerics: AdaptiveCpuModule
-- analysis: BifurcationAnalysisSession
-- analysis: Dft1DAnalysisSession
+- resources: fastsync_attr.template.cu
+- domain: vector #2
 - application: DaeEditorState
-- cuda: NvrtcEngine::run_adaptive_endpoint
-- cuda: MetricsAxes
-- domain: Dft1DAnalysisState
+- cuda: ModuleLru
+- domain: FastSyncAnalysisState
+- domain: LS2DResult
 - domain: LLE1DSnapshot
-- domain: LLE2DSnapshot
-- domain: LS1DSnapshot
-- equations: DaeScheme
-- equations: Node
-- numerics: Emitter
-- ui: BasinsPlotViews
-- ui: BuildCtx
-- ui: draw_param_tree
-- analysis: SignalMetricsAnalysisSession
-- analysis: TreeLeafRuntime
-- analysis: effective_sweep_y
-- application: .build_system
+- platform: FileImageSource
+- desktop: Painter
+- application: app_model.cpp
+- domain: AdaptiveStats
 - domain: Bif1DSnapshot
 - domain: Dft1DSnapshot
+- ui: dock_layout.cpp
 - resources: UcudaCtlConst
-- application: string
-- domain: SignalMetricsAnalysisState
-- domain: LS2DResult
-- domain: SignalMetric
-- resources: NeuralStdpRule
-- desktop: Painter
-- ui: dock_layout_process
+- domain: AdaptiveSettings
 - domain: Bifurcation2DResult
 - domain: Dft1DResult
 - domain: LLE2DResult
-- domain: CircuitRunResult
-- domain: PhaseSnapshot
-- domain: NeuralState
-- domain: NeuralSweep
-- plotting: GpuLineSeriesSet
-- ui: ScatterClusterCache
-- ui: LNode
-- resources: neural.template.cu
-- analysis: fastsync_session.cpp
-- cuda: CpuMetricsAccum
-- domain: BasinFeature
-- domain: Bifurcation1DResult
-- plotting: AxisInfo
-- plotting: Plot3DView::render
-- resources: NeuralOrderArgs
-- desktop: hud_theme.h
-- domain: NeuralDeviceModel
-- application: CamoTheme
+- domain: SignalMetric
+- domain: CircuitSolverStats
+- numerics: Card
+- storage: session_neural.cpp
+- resources: UcudaAdaptState #2
+- plotting: GLuint
+- tests: run_tests
+- cuda: PhaseAdaptiveResult
+- resources: calculateDiscreteModel
+- cuda: engine_impl.h
 - domain: LS1DResult
-- equations: OpCode
-- numerics: BdfSettings
-- numerics: BdfStats
-- platform: FileImageSource
-- platform: Process
-- ui: draw_custom_workspace_panel
+- domain: PhaseSnapshot
+- domain: NeuralPlan
+- domain: NeuralSweep
+- ui: LNode
+- ui: ProjectionViews
+- resources: ucuda_bdf.cuh
+- desktop: hud_theme.h
+- analysis: fastsync_session.cpp
+- domain: BasinFeature
+- domain: LSPlane
+- ui: gui_tree_state.h
 - ui: Request
-- ui: fastsync.cpp
+- ui: BusyKind
+- resources: NeuralOrderArgs
+- resources: UcudaBdfStats
+- resources: numeric_limits<ucuda::dd>
+- resources: numeric_limits<ucuda::qd>
+- tools: AdaptiveWorkspace
 - desktop: Handle
-- desktop: string
-- numerics: circuit_simulate
-- domain: Result
-- domain: NewtonSettings
+- application: CamoTheme
+- cuda: host_rqa.cu
+- domain: FastSyncPlotWindow
+- equations: OpCode
+- equations: RosTab
+- numerics: BdfStats
+- ui: ImGuiID
+- ui: BuildCtx
+- application: string
+- domain: Kind
+- domain: net_default_law
+- domain: stability_contour
+- equations: CompositionSpec
 - plotting: PlotSeriesInput3D
-- storage: record_from_json
-- ui: OrderCurveData
+- ui: AdaptiveUiOpt
+- ui: IntegrationFields
+- ui: RunAllGroup
 - ui: LibraryListCache
 - resources: NeuralMeanArgs
-- analysis: BasinsPhaseSlot
+- resources: NeuralStdpRule
+- tools: vector_clv.py
+- ui: ImGuiDockNode
 - application: PrewarmWatch
-- domain: OrderAxis
-- domain: stability_contour
-- numerics: Eval
-- plotting: PlotCamera3D
-- ui: gui_tree_state.h
-- ui: DockWindowFactory
-- desktop: Options
-- analysis: dft_session.cpp
-- domain: NetTopology
 - application: ParamGroupsUi
-- domain: ProjType
-- plotting: plot_camera_3d.cpp
-- resources: NeuralObserveArgs
-- application: ParametricQueueItem
-- cuda: CpuExtremaInterp
-- numerics: EmittedKernel
-- plotting: GpuLineSeriesSet3D
-- resources: NeuralFeedbackArgs
+- numerics: Eval
+- ui: DockWindowFactory
+- ui: Act
 - resources: UcudaLyapClones
+- tools: calculate #2
+- tools: Compiled
+- desktop: string
+- domain: NetTopology
+- domain: ProjType
+- numerics: SpiceImportOptions
+- resources: NeuralObserveArgs
+- resources: UcudaBdfParams
+- desktop: beam
+- domain: AdaptiveCtrlPreset
+- domain: PeakConfig
+- numerics: CtrlCpuFn
+- resources: NeuralFeedbackArgs
+- resources: UCUDA_HD
 - desktop: Flight
-- domain: RegimeCounts
+- domain: AdaptiveCtrlInfo
+- domain: AdaptiveCtrlResolved
+- domain: NetNode
 - equations: CdKind
 - plotting: PointMarker
-- plotting: prefs_write_all
-- ui: BifurcationPointGrid
+- storage: copy_precision
+- ui: SplitMemo
+- ui: TreeColumn
+- tools: precision_scope
 - resources: NeuralLyapArgs
-- analysis: tree_leaf_window_key
+- tools: signal
+- tools: WideAnalysis
+- desktop: .next_tab
+- analysis: Stream
 - application: PendingScreenshot
+- application: ThemeColors
 - application: ThemeColorSlot
-- cuda: engine_fastsync.cpp
 - domain: CircuitMultiplier
 - domain: GridInfo
 - plotting: PlotShowItems
 - plotting: PlotRenderer::PlotRenderer
-- plotting: ImU32
-- ui: dock_layout_menu
-- resources: lyapunov_adaptive_part.cu
-- desktop: .next_tab
-- analysis: ClassSteps
-- application: ThemeColors
-- application: OcrState
-- domain: AdaptiveAxisKind
-- numerics: Inductor
-- plotting: GpuLineSeries3D
-- plotting: gpu_line_series.cpp
-- plotting: InkBox
-- ui: DockLayoutPreset
+- storage: session_to_json_dft1d_windows
+- ui: string
 - resources: lle1dContinuationKernel
-- ?: main
+- resources: lyapunov_adaptive_part.cu
+- resources: NeuralWeightArgs
+- tests: NgVec
+- tools: WideNetworkTests
+- ui: dock_unhide_all_on_modifier
+- analysis: ClassSteps
+- application: OcrState
+- cuda: PhaseCompilation
+- domain: computePhasePortraitCPU_adaptive
+- domain: TreeLSLayer
+- domain: AdaptiveAxisKind
+- numerics: DopriTable
+- numerics: Inductor
+- storage: tree_state_to_json
+- ui: DockLayoutPreset
 - desktop: ShipDef
+- cuda: PhaseBuffers
 - domain: OrderStatus
-- numerics: ErkTable
-- plotting: digit_input.cpp
+- platform: Handle
 - plotting: SeriesPaletteId
-- plotting: ToolbarMenuEntry
-- plotting: MathMark
-- plotting: Style
-- ui: SplitMemo
+- resources: UcudaLyapClones #2
+- tests: PhaseModule
+- tools: advance
 - application: LibraryEditMode
 - application: InputMode
+- application: SystemEditor::from_record
+- equations: ExactCodegenLiterals
 - equations: ImplicitKind
-- equations: SchemeRow
-- numerics: DopriTable
-- plotting: MathExtent
-- plotting: .ensure_polyline_aux
-- tests: AnalysisCase
+- ?: ucuda_ctrl_custom
+- numerics: Edge
+- plotting: PlotRenderer::draw_line_capsules_2d
+- resources: UcudaBdfKrs
+- tools: fixed_run
 - vcpkg.json: vcpkg.json
-- application: OcrFn
+- analysis: Fnv
+- ?: NvrtcEngine::wait_default_stream
+- domain: AdaptiveUserCtrlKind
 - plotting: LogAxisTick
-- plotting: PrefsField
-- application: BasinsQueueItem
-- application: Dft1DQueueItem
-- application: FastSyncQueueItem
-- application: NetworkQueueItem
-- application: OrderQueueItem
-- plotting: .effective_scale
+- tools: wide_dft
+- tools: adaptive_run
+- application: OcrFn
 - U-CUDA.sln: U-CUDA.sln
 
 ## God Nodes (most connected - your core abstractions)
-1. `numb` - 298 edges
-2. `AppModel` - 227 edges
-3. `NeuralConfig` - 176 edges
-4. `PlotRenderer` - 163 edges
+1. `AppModel` - 371 edges
+2. `PlotRenderer` - 186 edges
+3. `NeuralConfig` - 178 edges
+4. `ParametricEngine::Impl` - 148 edges
 5. `SystemEditor` - 144 edges
-6. `Plot2DView` - 126 edges
-7. `map` - 116 edges
-8. `SystemRecord` - 115 edges
-9. `CustomTabSharedConfig` - 101 edges
-10. `draw_gui()` - 101 edges
+6. `draw_gui()` - 137 edges
+7. `Plot2DView` - 136 edges
+8. `TreeSession` - 128 edges
+9. `SystemRecord` - 115 edges
+10. `HeatmapView` - 113 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `main()` --calls--> `texture`  [INFERRED]
-  libs/plotting/src/plot_renderer.cpp → apps/desktop/app_main.cpp
-- `main()` --calls--> `rgb`  [INFERRED]
-  apps/desktop/app_main.cpp → libs/application/include/ucuda/application/app_settings.h
-- `main()` --calls--> `release_gui_resources()`  [INFERRED]
-  apps/desktop/app_main.cpp → libs/ui/src/ui_resources.cpp
-- `paint_jedi_scene()` --calls--> `ring`  [INFERRED]
-  apps/desktop/hud_jedi.cpp → resources/kernels/neural.template.cu
-- `run_line()` --calls--> `point`  [INFERRED]
-  apps/desktop/ui_test/ui_test_script.cpp → libs/domain/include/ucuda/domain/analysis_types.h
+- `main()` --calls--> `apply_nvrtc_fmad()`  [INFERRED]
+  apps/desktop/app_main.cpp → libs/application/src/compute_services.cpp
+- `main()` --calls--> `apply_nvrtc_rdc()`  [INFERRED]
+  apps/desktop/app_main.cpp → libs/application/src/compute_services.cpp
+- `main()` --calls--> `apply_peak_config()`  [INFERRED]
+  apps/desktop/app_main.cpp → libs/application/src/compute_services.cpp
+- `main()` --calls--> `clamp_peak_config()`  [INFERRED]
+  apps/desktop/app_main.cpp → libs/domain/include/ucuda/domain/analysis_types.h
+- `main()` --calls--> `b64encode()`  [INFERRED]
+  apps/desktop/app_main.cpp → libs/ocr/src/ocr_client_win.cpp
 
 ## Import Cycles
 - None detected.
 
-## Communities (382 total, 27 thin omitted)
+## Communities (435 total, 34 thin omitted)
 
 ### Community 0 - "application: AppModel"
 Cohesion: 0.01
-Nodes (97): AppModel, app_mode, basins_queue_, basins_session, bifurcation_session, broadcast_pick, broadcast_pick_open_all, broadcast_pick_sig (+89 more)
+Nodes (111): AppModel, app_mode, basins_session, bifurcation_session, broadcast_pick, broadcast_pick_open_all, broadcast_pick_sig, broadcast_source_idx (+103 more)
 
 ### Community 1 - "cuda: EngineModuleCache"
 Cohesion: 0.02
-Nodes (148): cache_activate(), cache_publish(), cache_store(), CachedAdModule, kernel_avg, kernel_dbscan, kernel_dbscan_warp, kernel_dbscan_warp2d (+140 more)
+Nodes (139): EngineModuleCache, cache_mu, cached, cached_ad, cached_ad_cont, cached_basins, cached_bif2d, cached_cont (+131 more)
 
-### Community 2 - "ui: plot_widgets.cpp"
+### Community 2 - "cuda: ParametricEngine::Impl"
 Cohesion: 0.04
-Nodes (137): regime_is_cancelled(), regime_is_fixed_point(), regime_is_oscillation(), regime_is_unbound(), regime_label(), signal_metric_axis_label(), is_slancm_id(), slancm_id() (+129 more)
+Nodes (58): ParametricEngine::Impl::prewarm_basins(), ParametricEngine::Impl::run_basins(), ParametricEngine::Impl::run_basins_recluster(), ParametricEngine::Impl::prewarm_bif1d(), ParametricEngine::Impl::prewarm_bif2d(), ParametricEngine::Impl::run_bif1d(), ParametricEngine::Impl::run_bif1d_continuation(), ParametricEngine::Impl::run_bif1d_continuation_ad() (+50 more)
 
-### Community 3 - "resources: numb"
-Cohesion: 0.03
-Nodes (130): avgPeakFinderCUDA_for2Dbif(), avgPeakFinderCUDA_logMaximas(), CUDA_dbscan_kernel(), dbscan(), dbscanCUDA(), dbscanWarpCUDA(), ucudaPosInf(), globalPeakFinder() (+122 more)
+### Community 3 - "ui: item_w"
+Cohesion: 0.06
+Nodes (111): order_steps_for_h(), cpu_compiler_available(), CustomScheme, body, enabled, name, order, rhs_per_step (+103 more)
 
-### Community 4 - "ui: item_w"
-Cohesion: 0.03
-Nodes (101): NetworkSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, NeuralSession (+93 more)
-
-### Community 5 - "resources: ucuda_adaptive.cuh"
-Cohesion: 0.04
-Nodes (125): ucuda_ctrl_custom(), attempt(), ucuda_ad_advance_to(), ucuda_ad_apply_axis(), ucuda_ad_dae_project(), ucuda_ad_eval(), ucuda_ad_h0(), ucuda_ad_h0_hairer() (+117 more)
-
-### Community 6 - "plotting: PlotRenderer"
+### Community 4 - "plotting: PlotRenderer"
 Cohesion: 0.02
 Nodes (110): PlotRenderer, color_tex_, depth_rbo_, fbo_, fbo_h_, fbo_has_depth_, fbo_w_, frame_clear_alpha_ (+102 more)
 
-### Community 7 - "application: SystemEditor"
-Cohesion: 0.02
-Nodes (107): SystemEditor, alg_text, alphabet_text, cd_fp_iters, circuit_ideal_bjts, circuit_ideal_diodes, circuit_ideal_opamps, circuit_netlist (+99 more)
+### Community 5 - "tools: build_server"
+Cohesion: 0.03
+Nodes (35): Client, instances(), save_png(), wire(), basin_counts(), build_server(), list_instances(), native_changes() (+27 more)
 
-### Community 8 - "?: algorithm"
+### Community 6 - "domain: vector"
+Cohesion: 0.06
+Nodes (19): ParametricEngine, ParametricEngine, SystemLibrary, NetworkNodeStatus, NET_ST_DIVERGED, NET_ST_OK, signal_metric_axis_label(), StabilityStatus (+11 more)
+
+### Community 7 - "analysis: BifurcationAnalysisSession"
+Cohesion: 0.02
+Nodes (52): BifurcationAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, run_future_2d (+44 more)
+
+### Community 8 - "ui: plot_widgets.cpp"
 Cohesion: 0.05
-Nodes (18): set, AppModel::redo_last(), AppModel::undo_last(), pop_apply_move(), AppModel::add_dft1d_plot_window(), AppModel::add_fastsync_plot_window(), AppModel::add_order_plot_window(), AppModel::add_parametric_plot_window() (+10 more)
+Nodes (90): regime_is_cancelled(), regime_is_fixed_point(), regime_is_oscillation(), regime_is_unbound(), plot_toolbar_in_menu(), plot_toolbar_menu_mark_changed(), plot_toolbar_menu_take_changed(), colormap_id_or() (+82 more)
 
-### Community 9 - "equations: adaptive_codegen.cpp"
+### Community 9 - "resources: ucuda_adaptive.cuh"
 Cohesion: 0.06
-Nodes (99): SystemEditor::circuit_layout_defaults(), cd_fp_slot(), newton_slot(), System, cd_fp_iters, dae_index, dae_nx, is_map (+91 more)
+Nodes (100): ucuda_ad_advance_to(), ucuda_ad_apply_axis(), ucuda_ad_dae_project(), ucuda_ad_eval(), ucuda_ad_h0(), ucuda_ad_h0_hairer(), ucuda_ad_hmin_auto(), ucuda_ad_init() (+92 more)
 
-### Community 10 - "cuda: configCUDA.h"
-Cohesion: 0.06
-Nodes (95): log, avgPeakFinderCUDA(), calculateDiscreteModelAvgPeaksCUDA(), calculateDiscreteModelforFastSynchroCUDA(), compute_basin_feature(), CUDA_dbscan_search_clear_points_kernel(), CUDA_dbscan_search_fixed_points_kernel(), CUDA_dbscan_search_unbound_points_kernel() (+87 more)
-
-### Community 11 - "resources: ucuda_hp.h"
-Cohesion: 0.08
-Nodes (86): ucudaAdNodeVertex(), dft1dContinuationKernel(), dft_window(), dft1dHSweepKernel(), dft_hsweep_window(), abs(), acos(), aint() (+78 more)
-
-### Community 12 - "ui: gui_common.h"
+### Community 10 - "?: algorithm"
 Cohesion: 0.04
-Nodes (61): basins_base_oid(), basins_id_color(), basins_plot_color_range(), draw_basins_phase_windows(), configure_plot_view(), to_param_plot_kind(), block_header(), block_separator() (+53 more)
+Nodes (31): popup_item(), show_menu_ctrl_shift_click(), AppSettings::sync_peak_text(), fmt_peak_num(), is_letter(), parse_expr(), parse_factor(), parse_primary() (+23 more)
 
-### Community 13 - "plotting: Plot2DView"
+### Community 11 - "application: SystemEditor"
 Cohesion: 0.02
-Nodes (91): LineIdxCache, built, count, first, key, xys, Plot2DView, crosshair_along_y (+83 more)
+Nodes (105): SystemEditor, alg_text, alphabet_text, cd_fp_iters, circuit_ideal_bjts, circuit_ideal_diodes, circuit_ideal_opamps, circuit_netlist (+97 more)
 
-### Community 14 - "tests: dae_test.cpp"
-Cohesion: 0.06
-Nodes (55): apply_nvrtc_rdc(), set_nvrtc_rdc(), adaptive_scheme_name_ok(), parse_dae(), dae_deriv_array(), codegen_adaptive_dae(), codegen_adaptive_dae_doubling(), codegen_bdf_bodies() (+47 more)
-
-### Community 15 - "resources: PeakStreamNU"
-Cohesion: 0.04
-Nodes (70): ucudaProgressTopUp(), calculateDiscreteModelAvgPeaksAdCUDA(), calculateDiscreteModelPeaksAdContCUDA(), calculateDiscreteModelPeaksAdCUDA(), PeakStreamNU, anchorTime, capacity, d1 (+62 more)
-
-### Community 16 - "domain: map"
-Cohesion: 0.07
-Nodes (16): ParametricEngine, ParametricEngine, SystemLibrary, NetworkNodeStatus, NET_ST_DIVERGED, NET_ST_OK, StabilityStatus, STAB_ST_BAD (+8 more)
-
-### Community 17 - "analysis: neural_session.cpp"
-Cohesion: 0.08
-Nodes (74): build_rows(), class_config(), class_evaluate(), class_input_hold(), class_protocol(), class_split(), class_steps(), dataset_classes() (+66 more)
-
-### Community 18 - "cuda: EngineModuleBuilder::build_module"
-Cohesion: 0.04
-Nodes (68): nvrtc_compile_ptx(), env_value(), CachedLibPtx, key, lowered, ptx, EngineModuleBuilder, kKrsFns (+60 more)
-
-### Community 19 - "domain: FastSyncConfig"
+### Community 12 - "domain: SystemRecord"
 Cohesion: 0.02
-Nodes (85): FastSyncConfig, alpha, anderson, anderson_beta_text, anderson_m, anderson_tau_text, autoscale_color, axis_x_hi_text (+77 more)
+Nodes (89): BifurcationAnalysisSession::load_from_record(), Dft1DAnalysisSession::load_from_record(), FastSyncAnalysisSession::load_from_record(), LLEAnalysisSession::load_from_record(), LyapunovSpectrumAnalysisSession::load_from_record(), SignalMetricsAnalysisSession::load_from_record(), NeuralSession::load_from_record(), PhaseAnalysisSession::load_from_record() (+81 more)
+
+### Community 13 - "analysis: TreeSession"
+Cohesion: 0.04
+Nodes (62): TreeSession, custom_schemes, dirty, enabled_builtin_schemes, leaves, loaded_system_name, params, record (+54 more)
+
+### Community 14 - "plotting: Plot2DView"
+Cohesion: 0.02
+Nodes (92): Plot2DView, crosshair_along_y, crosshair_x, crosshair_x_color, crosshair_y, crosshair_y_color, external_colorbar, gpu_thick_lines (+84 more)
+
+### Community 15 - "tools: gmpy2"
+Cohesion: 0.05
+Nodes (76): basin_features(), basin_moments(), _basins(), _check(), cluster(), connected(), near(), error_statistics() (+68 more)
+
+### Community 16 - "plotting: HeatmapView"
+Cohesion: 0.02
+Nodes (81): HeatmapView, autoscale, cell_not_computed, cell_regime, class_colors, class_palette, class_present_, class_present_gen_ (+73 more)
+
+### Community 17 - "application: app_queues.cpp"
+Cohesion: 0.03
+Nodes (62): ParametricQueueItem, index, Kind, Bifurcation, LLE, LS, Metrics, AppModel::any_gpu_job_in_flight() (+54 more)
+
+### Community 18 - "desktop: main"
+Cohesion: 0.04
+Nodes (69): apply_camo_palette(), BackdropExtremes, c, valid, CamoPalette, accent, accent_dark, frame (+61 more)
+
+### Community 19 - "tools: runner.py"
+Cohesion: 0.05
+Nodes (18): parity(), run(), check(), check_basins(), run(), main(), diff(), meta() (+10 more)
 
 ### Community 20 - "domain: NeuralConfig"
 Cohesion: 0.02
-Nodes (87): NeuralConfig, arcs, build_seconds, cd_fp_iters, checkpoint, checkpoint_from_result, checkpoint_path, classifier (+79 more)
+Nodes (88): NeuralConfig, arcs, build_seconds, cd_fp_iters, checkpoint, checkpoint_from_result, checkpoint_path, classifier (+80 more)
 
-### Community 21 - "cuda: ParametricEngine::Impl"
-Cohesion: 0.03
-Nodes (19): ParametricEngine::Impl::prewarm_basins(), ParametricEngine::Impl::run_basins_recluster(), ParametricEngine::Impl::prewarm_bif1d(), ParametricEngine::Impl::prewarm_bif2d(), ParametricEngine::Impl::run_dft_1d(), OrderDevBuf, p, ParametricEngine::Impl (+11 more)
+### Community 21 - "tools: problem"
+Cohesion: 0.05
+Nodes (15): root(), ControlTests, calculate(), Adaptive, rhs(), CudaBatches, batch(), decay() (+7 more)
 
-### Community 22 - "domain: NeuralRequest"
+### Community 22 - "tests: adaptive_test.cpp"
+Cohesion: 0.06
+Nodes (54): compute_ls(), ParametricEngine, impl_, approx(), compile(), cpu_analysis_tests(), cpu_grid(), dense_cpu_tests() (+46 more)
+
+### Community 23 - "domain: FastSyncConfig"
+Cohesion: 0.02
+Nodes (85): FastSyncConfig, alpha, anderson, anderson_beta_text, anderson_m, anderson_tau_text, autoscale_color, axis_x_hi_text (+77 more)
+
+### Community 24 - "domain: NeuralRequest"
 Cohesion: 0.03
 Nodes (83): NeuralCheckpoint, data, shape, step, NeuralDevices, a, b, current_body (+75 more)
 
-### Community 23 - "plotting: HeatmapView"
-Cohesion: 0.02
-Nodes (73): HeatmapView, autoscale, cell_not_computed, cell_regime, colormap, colormap_override, crosshair_x, crosshair_x_color (+65 more)
+### Community 25 - "storage: data_export.cpp"
+Cohesion: 0.07
+Nodes (65): export_config(), write_metrics(), param_value_at(), curve1d_x(), error_estim_name(), export_basins(), export_bif1d(), export_bif2d() (+57 more)
 
-### Community 24 - "cuda: fail"
-Cohesion: 0.11
-Nodes (45): ParametricEngine::Impl::run_basins(), ParametricEngine::Impl::run_bif1d(), ParametricEngine::Impl::run_bif1d_continuation(), ParametricEngine::Impl::run_bif1d_continuation_ad(), ParametricEngine::Impl::run_bif1d_cpu_ad(), ParametricEngine::Impl::run_bif2d(), ParametricEngine::Impl::run_dft1d_classical(), ParametricEngine::Impl::run_dft1d_continuation() (+37 more)
-
-### Community 25 - "ui: readable_text"
-Cohesion: 0.08
-Nodes (59): order_steps_for_h(), cpu_compiler_available(), signal_metric_name(), draw_basins_controls(), draw_basins_phase_controls(), draw_bifurcation_controls(), draw_diagram_controls(), draw_custom_controls() (+51 more)
-
-### Community 26 - "application: BroadcastField"
-Cohesion: 0.04
-Nodes (76): BroadcastField, CdFpIters, InitCondition, MaxValue, Param, PreScaller, Resolution, Scheme (+68 more)
-
-### Community 27 - "ui: tree_tab.cpp"
+### Community 26 - "ui: draw_projection_windows"
 Cohesion: 0.05
-Nodes (72): TreeNode, cfg, children, enabled, expanded, extra_views, follow_cursor, id (+64 more)
+Nodes (66): cfg_field_menu_items(), cfg_field_scope_model(), cfg_scope_of(), draw_field_name(), draw_param_tree(), field_label(), field_label_auto(), field_lib_record() (+58 more)
 
-### Community 28 - "analysis: PhaseRunInputs"
-Cohesion: 0.03
-Nodes (51): compute_phase_portrait(), compute_phase_portrait_unchecked(), PhaseAnalysisSession::poll(), PhaseAnalysisSession::rebuild_peaks_from_result(), PhaseAnalysisSession::recompute(), PhaseAnalysisSession::recompute_async(), PhaseAnalysisSession::regenerate_krs(), run_adaptive_phase() (+43 more)
-
-### Community 29 - "ui: widgets.cpp"
+### Community 27 - "analysis: session_helpers.cpp"
 Cohesion: 0.06
-Nodes (59): preset, auto_label_sweep(), scheme_group_title(), apply_system_switch(), draw_library_editor(), begin_coeff_column(), comp_load_coeffs_from_file(), draw_builtin_scheme_checkboxes() (+51 more)
+Nodes (54): apply_dft1d_result(), build_dft1d_request(), Dft1DAnalysisSession::poll(), Dft1DAnalysisSession::run(), Dft1DAnalysisSession::run_async(), apply_lle1d_result(), apply_lle2d_result(), build_lle1d_request() (+46 more)
 
-### Community 30 - "domain: SystemRecord"
-Cohesion: 0.03
-Nodes (76): SystemEditor::to_record(), SystemRecord, alg_text, alphabet_text, cd_fp_iters, circuit_ideal_bjts, circuit_ideal_diodes, circuit_ideal_opamps (+68 more)
+### Community 28 - "equations: adaptive_codegen.cpp"
+Cohesion: 0.08
+Nodes (76): perf_rhs_per_step(), extrapolation_symmetric(), step_body_uses_time(), adaptive_scheme_name_supported(), adaptive_scheme_q_guess(), builtin_scheme_rank(), builtin_scheme_rhs_per_step(), builtin_scheme_traits() (+68 more)
+
+### Community 29 - "storage: SystemLibrary"
+Cohesion: 0.07
+Nodes (53): SystemEditor::circuit_layout_defaults(), FieldLabels, fl_from_text(), fl_to_text(), ParamGroup, params, path, ParamGroups (+45 more)
+
+### Community 30 - "ui: gui_common.h"
+Cohesion: 0.05
+Nodes (38): signal_metric_name(), custom_win_suffix(), ws_dock_id(), BifurcationPointGrid, columns, hi, lo, log (+30 more)
 
 ### Community 31 - "domain: BifurcationDiagramConfig"
 Cohesion: 0.03
-Nodes (76): BifurcationDiagramConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colored_1d, colored_1d_b_text, colored_1d_built_from (+68 more)
+Nodes (77): BifurcationDiagramConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colored_1d, colored_1d_b_text, colored_1d_built_from (+69 more)
 
-### Community 32 - "desktop: ui_test_script.cpp"
+### Community 32 - "analysis: neural_session.cpp"
+Cohesion: 0.09
+Nodes (71): build_rows(), class_config(), class_evaluate(), class_input_hold(), class_protocol(), class_split(), class_steps(), dataset_classes() (+63 more)
+
+### Community 33 - "analysis: OrderAnalysisSession"
 Cohesion: 0.05
-Nodes (43): app_library(), app_model(), AppModel, bind_app(), capture_gl(), configure_window(), exe_dir_of(), file_dialog() (+35 more)
+Nodes (48): OrderAnalysisSession, cancel_token, compute_start_time, errt_future, in_flight, last_run_completed_at, perf_future, progress_token (+40 more)
 
-### Community 33 - "numerics: Builder"
-Cohesion: 0.05
-Nodes (55): Builder, any_ic, branch, couplings, cur_elem, cur_group, dc_edges, gs (+47 more)
+### Community 34 - "analysis: precision_session.cpp"
+Cohesion: 0.09
+Nodes (54): run_precision_network(), basins(), Cancel, check(), compute_precise_phase(), coord(), count(), decimal() (+46 more)
 
-### Community 34 - "desktop: app_main.cpp"
-Cohesion: 0.04
-Nodes (62): apply_camo_palette(), BackdropExtremes, c, valid, CamoPalette, accent, accent_dark, frame (+54 more)
-
-### Community 35 - "application: app_queues.cpp"
-Cohesion: 0.04
-Nodes (30): scan, AppModel::any_gpu_job_in_flight(), AppModel::enqueue_tree(), AppModel::neural_result_settings_key(), AppModel::poll_parametric_prewarm(), AppModel::remove_bifurcation_diagram(), AppModel::remove_lle_curve(), AppModel::remove_ls_curve() (+22 more)
-
-### Community 36 - "domain: OrderConfig"
+### Community 35 - "domain: OrderConfig"
 Cohesion: 0.03
-Nodes (71): OrderConfig, adaptive, axis_x_hi_text, axis_x_lo_text, axis_x_log, axis_x_n_text, axis_x_target, axis_y_hi_text (+63 more)
+Nodes (72): OrderConfig, adaptive, axis_x_hi_text, axis_x_lo_text, axis_x_log, axis_x_n_text, axis_x_target, axis_y_hi_text (+64 more)
 
-### Community 37 - "storage: data_export.cpp"
-Cohesion: 0.07
-Nodes (54): curve1d_x(), error_estim_name(), export_basins(), export_bif1d(), export_bif2d(), export_dft1d(), export_errt(), export_fastsync() (+46 more)
+### Community 36 - "resources: PeakStreamNU"
+Cohesion: 0.06
+Nodes (54): ucudaProgressTopUp(), calculateDiscreteModelAvgPeaksAdCUDA(), calculateDiscreteModelPeaksAdContCUDA(), calculateDiscreteModelPeaksAdCUDA(), PeakStreamNU, anchorTime, capacity, d1 (+46 more)
 
-### Community 38 - "resources: cudaLibrary.cuh"
-Cohesion: 0.04
-Nodes (50): chua_inner(), chua_multistep_extended(), psi_m(), psi_two_scale(), sign(), curand_init(), curand_uniform(), curandState_t (+42 more)
-
-### Community 39 - "domain: CustomTabSharedConfig"
-Cohesion: 0.03
-Nodes (70): CustomTabSharedConfig, adaptive, auto_recompute_1d, autorun_on_drilldown, axis_x_hi_text, axis_x_lo_text, axis_x_log, axis_x_over_h (+62 more)
-
-### Community 40 - "plotting: plot_legend.cpp"
+### Community 37 - "ui: GuiCallbacks"
 Cohesion: 0.05
-Nodes (59): register_tests(), LegendEntry, color, label, LegendFrame, best, block_max, block_min (+51 more)
+Nodes (68): Kind, Bounds, Error, ErrT, Map, P, Perf, plot_toolbar_hidden() (+60 more)
 
-### Community 41 - "cuda: engine_runtime.cpp"
+### Community 38 - "plotting: plot_legend.cpp"
+Cohesion: 0.04
+Nodes (61): LegendEntry, color, label, LegendFrame, best, block_max, block_min, plot_max (+53 more)
+
+### Community 39 - "plotting: HeatmapView::render"
+Cohesion: 0.08
+Nodes (57): ImDrawList, ColorbarTick, frac, label, axis_effective(), axis_px(), dim_grid_col(), fill_col_px() (+49 more)
+
+### Community 40 - "application: app_broadcast.cpp"
+Cohesion: 0.05
+Nodes (64): BroadcastField, CdFpIters, InitCondition, MaxValue, Param, PreScaller, Resolution, Scheme (+56 more)
+
+### Community 41 - "domain: CustomTabSharedConfig"
+Cohesion: 0.03
+Nodes (71): CustomTabSharedConfig, adaptive, auto_recompute_1d, autorun_on_drilldown, axis_x_hi_text, axis_x_lo_text, axis_x_log, axis_x_over_h (+63 more)
+
+### Community 42 - "resources: dd"
+Cohesion: 0.13
+Nodes (54): dft1dContinuationKernel(), dft_window(), dft1dHSweepKernel(), dft_hsweep_window(), abs(), acos(), aint(), asin() (+46 more)
+
+### Community 43 - "cuda: engine_runtime.cpp"
 Cohesion: 0.10
-Nodes (55): compile_into(), ParametricEngine::Impl::compile_basins_if_needed(), ParametricEngine::Impl::compile_fs_module(), ParametricEngine::Impl::compile_order_module(), ParametricEngine::Impl::compile_neural_module(), ParametricEngine::Impl::compile_network_module(), ad_is_bdf(), cu_err() (+47 more)
+Nodes (57): ParametricEngine::Impl::compile_basins_if_needed(), ParametricEngine::Impl::compile_fs_module(), ParametricEngine::Impl::compile_order_module(), ParametricEngine::Impl::compile_neural_module(), ParametricEngine::Impl::compile_network_module(), ad_is_bdf(), cu_err(), dump_module_ptx() (+49 more)
 
-### Community 42 - "equations: codegen_scheme"
-Cohesion: 0.12
-Nodes (59): dae_scheme_body(), zb_prelude(), codegen_scheme(), scheme_supports_time(), system_uses_time(), NameMap, m, PrepList (+51 more)
+### Community 44 - "cuda: KrsCpuStep"
+Cohesion: 0.07
+Nodes (38): CpuScalarTraits<ucuda::dd>, prec, CpuScalarTraits<ucuda::qd>, prec, cpu_build_window(), cpu_curand_init(), cpu_curand_uniform(), cpu_dft_block() (+30 more)
 
-### Community 43 - "domain: adaptive_settings.h"
+### Community 45 - "cuda: EngineModuleBuilder"
 Cohesion: 0.05
-Nodes (61): adaptive_builtin_ctrls(), adaptive_ctrl_defaults(), adaptive_ctrl_effective(), adaptive_ctrl_from_preset(), adaptive_ctrl_pack(), adaptive_ctrl_presets(), adaptive_ctrl_unpack(), adaptive_find_builtin() (+53 more)
+Nodes (53): nvrtc_compile_ptx(), env_value(), EngineModuleBuilder, CachedKrsPtx, key, ptx, CachedLibPtx, key (+45 more)
 
-### Community 44 - "domain: NeuralOutcome"
+### Community 46 - "plotting: plot_axis.cpp"
+Cohesion: 0.06
+Nodes (62): ImFont, MathExtent, ascent, descent, width, append_layout(), decode_utf8(), digit_step_input_callback() (+54 more)
+
+### Community 47 - "ui: tree_tab.cpp"
+Cohesion: 0.06
+Nodes (56): TreeNode, cfg, children, enabled, expanded, extra_views, follow_cursor, id (+48 more)
+
+### Community 48 - "tools: cuda_step.py"
+Cohesion: 0.08
+Nodes (39): spectra(), _expression(), _run(), alloc(), event(), upload(), wide(), samples() (+31 more)
+
+### Community 49 - "resources: cudaLibrary.cuh"
+Cohesion: 0.05
+Nodes (45): curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, bifurcation1dContinuationKernel(), curand_init(), curand_uniform(), curandState_t (+37 more)
+
+### Community 50 - "numerics: krs_cpu.cpp"
+Cohesion: 0.08
+Nodes (46): KrsCpuDiag, line, message, KrsCpuPrec, DD, Double, QD, AdaptiveCpuModule::~AdaptiveCpuModule() (+38 more)
+
+### Community 51 - "plotting: Plot3DView"
+Cohesion: 0.04
+Nodes (46): GpuLineSeries3D, point_count, vbo, vbo_val, GpuLineSeriesSet3D, bbox_data_, series_, Plot3DView (+38 more)
+
+### Community 52 - "tests: dae_test.cpp"
+Cohesion: 0.09
+Nodes (36): codegen_dae_scheme(), bdf_integrate(), bdf_prepare_system(), TEST(), TEST_F(), ad_params(), adaptive_cpu(), adaptive_doubling_cpu() (+28 more)
+
+### Community 53 - "domain: NeuralOutcome"
 Cohesion: 0.03
 Nodes (63): NeuralOutcome, arcs, build_seconds, context, degree_max, degree_min, hash, hash_mismatch (+55 more)
 
-### Community 45 - "domain: FastSyncRequest"
+### Community 54 - "tools: native_sync.py"
+Cohesion: 0.05
+Nodes (32): _formula(), bind(), _incoming(), _nodes(), rows(), advance(), _uniform(), _integrator() (+24 more)
+
+### Community 55 - "domain: FastSyncRequest"
 Cohesion: 0.03
 Nodes (62): ParametricEngine::run_fastsync(), FastSyncRequest, amountOfX, anderson_beta, anderson_m, anderson_tau, axis_x_hi, axis_x_lo (+54 more)
 
-### Community 46 - "plotting: plot_axis.cpp"
-Cohesion: 0.08
-Nodes (55): ImFont, append_layout(), decode_utf8(), digit_step_input_callback(), draw_layout(), emit(), emit_tex_run(), emit_trailing_digits() (+47 more)
-
-### Community 47 - "numerics: krs_cpu.cpp"
-Cohesion: 0.08
-Nodes (46): f, CpuScalarTraits<numb>, prec, CpuScalarTraits<ucuda::dd>, prec, CpuScalarTraits<ucuda::qd>, prec, KrsCpuDiag (+38 more)
-
-### Community 48 - "cuda: KrsCpuStep"
-Cohesion: 0.07
-Nodes (37): cpu_build_window(), cpu_curand_init(), cpu_curand_uniform(), cpu_dft_block(), cpu_gram_schmidt(), cpu_gram_schmidt_dae(), cpu_loop_model(), cpu_peak_finder() (+29 more)
-
-### Community 49 - "storage: AppConfig"
-Cohesion: 0.06
-Nodes (51): AppConfig, basins_avgint_colormap, basins_avgpk_colormap, basins_colormap, basins_states_colormap, camo_theme, contrast_theme, dark_theme (+43 more)
-
-### Community 50 - ".agents: ucuda_run.cpp"
-Cohesion: 0.08
-Nodes (35): Axis, h, hi, lo, log, name, pidx, var (+27 more)
-
-### Community 51 - "domain: LSCurveConfig"
+### Community 56 - "domain: LLECurveConfig"
 Cohesion: 0.03
-Nodes (56): LSCurveConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colormap_idx, continuation, continuation_reverse (+48 more)
+Nodes (60): LLECurveConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colormap_idx, continuation, continuation_reverse (+52 more)
 
-### Community 52 - "equations: Parser"
+### Community 57 - "domain: LSCurveConfig"
+Cohesion: 0.03
+Nodes (59): LSCurveConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, classify, colormap_idx, continuation (+51 more)
+
+### Community 58 - "domain: AnalysisTree"
 Cohesion: 0.06
-Nodes (38): ExtrAdWeights, alpha, diff, Parser, extra_funcs, i, latex, s (+30 more)
+Nodes (38): TreeSession::move_node(), TreeSession::region_of(), TreeSession::remove_extra_view(), TreeSession::subtree_in_flight(), TreeSession::toggle_enabled(), AnalysisTree, active_tab_id, next_id (+30 more)
 
-### Community 53 - "analysis: TreeSession"
-Cohesion: 0.08
-Nodes (29): TreeSession, custom_schemes, dirty, enabled_builtin_schemes, leaves, loaded_system_name, params, record (+21 more)
+### Community 59 - "domain: PhaseAnalysisState"
+Cohesion: 0.03
+Nodes (57): InitialConditionSet, label, values, visible, PhaseAnalysisState, adaptive, auto_recompute, cd_fp_iters (+49 more)
 
-### Community 54 - "analysis: CustomScheme"
-Cohesion: 0.09
-Nodes (40): BasinsAnalysisSession::run(), BasinsAnalysisSession::run_async(), BasinsAnalysisSession::run_recluster_async(), build_basins_request(), LyapunovSpectrumAnalysisSession::run(), LyapunovSpectrumAnalysisSession::run_async(), LyapunovSpectrumAnalysisSession::prewarm_task(), adaptive_code_for_scheme() (+32 more)
+### Community 60 - "domain: BasinsConfig"
+Cohesion: 0.03
+Nodes (57): BasinsConfig, active_plot_tab, adaptive, axis_x_hi_text, axis_x_lo_text, axis_x_symlog, axis_x_var, axis_y_hi_text (+49 more)
 
-### Community 55 - "domain: BasinsConfig"
+### Community 61 - "resources: MetricsAccum"
+Cohesion: 0.06
+Nodes (49): smFinalizeNU(), UcudaAdPushMetrics, writableVar, calculateDiscreteModelMetricsCUDA(), curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t (+41 more)
+
+### Community 62 - "analysis: PhaseRunInputs"
 Cohesion: 0.04
-Nodes (55): BasinsConfig, active_plot_tab, adaptive, axis_x_hi_text, axis_x_lo_text, axis_x_symlog, axis_x_var, axis_y_hi_text (+47 more)
+Nodes (42): compute_phase_portrait(), PhaseAnalysisSession::poll(), PhaseAnalysisSession::rebuild_peaks_from_result(), PhaseAnalysisSession::recompute(), PhaseAnalysisSession::recompute_async(), PhaseAnalysisSession::regenerate_krs(), snapshot_phase(), PhaseRunInputs (+34 more)
 
-### Community 56 - "numerics: SystemEvaluator"
-Cohesion: 0.09
-Nodes (39): SystemEvaluator, impl_, CustomStepFn, complex_cd_pass(), complex_cd_pass_any(), complex_cd_pass_implicit_first(), computePhasePortraitCPU(), computePhasePortraitCPU_custom() (+31 more)
+### Community 63 - "domain: NeuralSource"
+Cohesion: 0.04
+Nodes (54): neural_source_name(), SourceSeries, a, f, h, half_steps, index, offset (+46 more)
 
-### Community 57 - "resources: MetricsAccum"
+### Community 64 - "application: TrajTimeEstimator"
 Cohesion: 0.05
-Nodes (47): smFinalizeNU(), UcudaAdPushMetrics, writableVar, curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, ExtremaInterp (+39 more)
+Nodes (37): TrajTimeEstimator, calib_, calib_err_, calib_future_, calib_state_, calib_tmp_, calib_tmp_err_, cost_errors_ (+29 more)
 
-### Community 58 - "plotting: Plot2DView::render"
-Cohesion: 0.10
-Nodes (45): ImDrawList, axis_kind, ColorbarTick, frac, label, axis_effective(), axis_px(), dim_grid_col() (+37 more)
-
-### Community 59 - "tests: artifacts.h"
-Cohesion: 0.08
-Nodes (24): config(), sample(), TEST(), baseline_manifest(), compare_case(), Json, median(), read_baseline() (+16 more)
-
-### Community 60 - "analysis: tree_session.cpp"
-Cohesion: 0.07
-Nodes (34): put_sweep(), region_axis(), sa(), sa_adaptive(), sa_axis(), sa_map(), sab(), skip_axis() (+26 more)
-
-### Community 61 - "application: TrajTimeEstimator"
+### Community 65 - "equations: SparseLu"
 Cohesion: 0.05
-Nodes (37): Result, detail, rough, seconds, state, State, Pending, Ready (+29 more)
+Nodes (45): ByteCompiler, ExtrAdWeights, alpha, diff, NameMap, m, Node, a (+37 more)
 
-### Community 62 - "cuda: fastsync.cuh"
-Cohesion: 0.09
-Nodes (51): fsBenettinCycleExponent(), loopCalculateDiscreteModelForFastSynchro(), calculateDiscreteModelforFastSynchro(), calculateDiscreteModelforFastSynchroPID(), calculateDiscreteModelICCforFastSynchro(), fsAaBeginCycle(), fsAaEndCycle(), fsAaInit() (+43 more)
-
-### Community 63 - "domain: Dft1DConfig"
-Cohesion: 0.04
-Nodes (52): Dft1DConfig, cd_fp_iters, colormap_idx, continuation, continuation_reverse, csv_output_path, csv_save_enabled, data_generation (+44 more)
-
-### Community 64 - "domain: LLECurveConfig"
-Cohesion: 0.04
-Nodes (51): LLECurveConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colormap_idx, continuation, continuation_reverse (+43 more)
-
-### Community 65 - "domain: PhaseAnalysisState"
-Cohesion: 0.04
-Nodes (52): PhaseAnalysisState, adaptive, auto_recompute, cd_fp_iters, circuit_gbw_mhz, circuit_ideal_opamp, circuit_netlist_poly, circuit_show (+44 more)
-
-### Community 66 - "tests: network_test.cpp"
-Cohesion: 0.07
-Nodes (43): NetworkResult, cancelled, data, dt, error, gpu_ms, h, launch_count (+35 more)
+### Community 66 - "tests: artifacts.h"
+Cohesion: 0.08
+Nodes (26): config(), sample(), TEST(), Context, baseline_manifest(), compare_case(), Json, median() (+18 more)
 
 ### Community 67 - "domain: NeuralGraph"
 Cohesion: 0.04
-Nodes (52): NeuralGraph, degree_max, degree_min, delay, dev_a, dev_b, dev_gain, dev_two_way (+44 more)
+Nodes (54): neural_device_preset(), neural_device_preset_name(), NeuralDeviceModel, current_text, initial_text, max_text, min_text, params_text (+46 more)
 
-### Community 68 - "numerics: string"
-Cohesion: 0.10
-Nodes (31): Card, line, text, tok, Ctx, depth, group, pins (+23 more)
+### Community 68 - "cuda: clustering.cuh"
+Cohesion: 0.08
+Nodes (47): avgPeakFinderCUDA(), avgPeakFinderCUDA_for2Dbif(), avgPeakFinderCUDA_logMaximas(), calculateDiscreteModelAvgPeaksCUDA(), calculateDiscreteModelforFastSynchroCUDA(), compute_basin_feature(), CUDA_dbscan_kernel(), CUDA_dbscan_search_clear_points_kernel() (+39 more)
 
-### Community 69 - "plotting: plot_renderer.cpp"
-Cohesion: 0.06
-Nodes (34): arc_s(), capsule_cov(), cmap_lut_sample(), compile(), dash_cov(), default_enabled_slancm(), link_program(), link_program_3() (+26 more)
+### Community 69 - "equations: codegen_scheme"
+Cohesion: 0.17
+Nodes (49): dae_scheme_body(), zb_prelude(), codegen_scheme(), scheme_supports_time(), system_uses_time(), build_namemap(), fmtnum(), jac_over() (+41 more)
 
-### Community 70 - "domain: SignalMetricsConfig"
+### Community 70 - "domain: Dft1DConfig"
 Cohesion: 0.04
-Nodes (51): SignalMetricsConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colormap_idx, continuation, continuation_reverse (+43 more)
+Nodes (53): Dft1DConfig, cd_fp_iters, colormap_idx, continuation, continuation_reverse, csv_output_path, csv_save_enabled, data_generation (+45 more)
 
-### Community 71 - "domain: FastSyncSnapshot"
+### Community 71 - "numerics: CircuitSolver"
+Cohesion: 0.06
+Nodes (38): CircuitSolverConfig, newton_fixed, newton_max_iters, newton_max_step, newton_tol, opamp, opamp_cpole, pivot_min (+30 more)
+
+### Community 72 - "equations: expression_parser.cpp"
+Cohesion: 0.14
+Nodes (47): dae_deriv_array(), pn_print(), pn_total_dt(), sys_augmented_b(), dae_ggl_system(), dae_reduce_to_ode(), dae_stabilized_index1(), PN (+39 more)
+
+### Community 73 - "numerics: neural_readout.h"
+Cohesion: 0.07
+Nodes (36): neural_task_evaluate(), check(), check_cancel(), DeviceBuffer, ptr_, neural_ridge_gpu(), cholesky(), cholesky_solve() (+28 more)
+
+### Community 74 - "ui: neural.cpp"
+Cohesion: 0.07
+Nodes (42): neural_sweep_name(), choose_result_metric(), draw_classification(), draw_classification_comparison(), draw_neural_checkpoint(), draw_neural_classes(), draw_neural_features(), draw_neural_forecast() (+34 more)
+
+### Community 75 - "domain: SignalMetricsConfig"
+Cohesion: 0.04
+Nodes (52): SignalMetricsConfig, ad_axis, ad_axis_2, adaptive, cd_fp_iters, colormap_idx, continuation, continuation_reverse (+44 more)
+
+### Community 76 - "ui: widgets.cpp"
+Cohesion: 0.09
+Nodes (43): auto_label_sweep(), auto_axis_name(), auto_label_dft1d(), auto_label_window(), cfg_field_popup(), combo_var_label(), combo_var_value(), current_width_block() (+35 more)
+
+### Community 77 - "tools: require"
+Cohesion: 0.08
+Nodes (16): device(), expression(), emit(), parse(), Problem, at(), update(), exact() (+8 more)
+
+### Community 78 - "desktop: LiveUi"
+Cohesion: 0.05
+Nodes (36): ImGuiTestEngine_FindItemDebugLabel(), ImGuiTestEngineHook_ItemAdd(), ImGuiTestEngineHook_ItemInfo(), ImGuiTestEngineHook_Log(), LiveUi, action_, button_, button_down_ (+28 more)
+
+### Community 79 - "domain: PerfRequest"
+Cohesion: 0.04
+Nodes (48): apply_perf_result(), run_performance_adaptive(), run_performance_any(), run_performance_cpu(), ParametricEngine::run_performance(), OrderAxis, hi, index (+40 more)
+
+### Community 80 - "domain: FastSyncSnapshot"
 Cohesion: 0.04
 Nodes (52): FastSyncSnapshot, anderson_beta, anderson_m, anderson_tau, axis_x_hi, axis_x_lo, axis_x_var, axis_y_hi (+44 more)
 
-### Community 72 - "domain: OrderPlotWindow"
-Cohesion: 0.04
-Nodes (52): Kind, Bifurcation, Bounds, Error, ErrT, LLE, LS, Map (+44 more)
-
-### Community 73 - "numerics: neural_readout.h"
+### Community 81 - "desktop: ui_test_script.cpp"
 Cohesion: 0.08
-Nodes (36): neural_task_evaluate(), check(), check_cancel(), DeviceBuffer, ptr_, neural_ridge_gpu(), cholesky(), cholesky_solve() (+28 more)
+Nodes (39): app_model(), AppModel, ImGuiTest, ImGuiTestEngine, Options, enabled, filter, height (+31 more)
 
-### Community 74 - "?: gen_lorenz_reference.py"
+### Community 82 - "analysis: NeuralSession"
+Cohesion: 0.04
+Nodes (38): neural_phase_has_step_progress(), NeuralRunPhase, Baseline, Classifying, Control, Features, Finalizing, Forecast (+30 more)
+
+### Community 83 - "ui: draw_library_editor"
+Cohesion: 0.08
+Nodes (35): BuiltinScheme, group, name, order, SystemEditor, tooltip, scheme_group_title(), apply_system_switch() (+27 more)
+
+### Community 84 - "storage: AppConfig"
 Cohesion: 0.06
-Nodes (19): convergence_check(), integrate(), lle(), main(), ranges(), rhs(), rk4(), trajectory() (+11 more)
+Nodes (45): AppConfig, basins_avgint_colormap, basins_avgpk_colormap, basins_colormap, basins_states_colormap, camo_theme, contrast_theme, dark_theme (+37 more)
 
-### Community 75 - "domain: NeuralTask"
+### Community 85 - "tools: VectorProblem"
+Cohesion: 0.11
+Nodes (10): CudaAdaptive, run(), sample(), prepare(), table(), VectorProblem, emit(), pack() (+2 more)
+
+### Community 86 - "domain: configCUDA.h"
+Cohesion: 0.15
+Nodes (46): calculateDiscreteModel_rand(), DFT_custom(), DFT_custom_pf(), abs(), acos(), asin(), atan(), cbrt() (+38 more)
+
+### Community 87 - "domain: LLEAnalysisState"
+Cohesion: 0.04
+Nodes (43): LLEAnalysisState, active_curve_index, curves, custom_schemes, enabled_builtin_schemes, is_2d_run, last_run_label, last_run_seconds (+35 more)
+
+### Community 88 - "domain: NeuralTask"
 Cohesion: 0.04
 Nodes (47): NeuralDataset, channels, samples, values, NeuralDatasetSplit, Test, Train, Validation (+39 more)
 
-### Community 76 - "tests: neural_classifier_test.cpp"
-Cohesion: 0.12
-Nodes (38): jarr(), jarr_read(), jnum(), jnum_read(), neural_readout_export(), neural_readout_import(), neural_settings_key(), read_neural_field() (+30 more)
-
-### Community 77 - "resources: NeuralSpikeArgs"
+### Community 89 - "resources: NeuralSpikeArgs"
 Cohesion: 0.04
 Nodes (50): NeuralSpikeArgs, badFlag, decay, decayHalf, h, inChannel, inChannels, inGain (+42 more)
 
-### Community 78 - "tests: regression_test.cpp"
+### Community 90 - "domain: BifurcationAnalysisState"
 Cohesion: 0.06
-Nodes (23): UcudaAdaptParams, UcudaCtlIn, UcudaCtlMem, UcudaCtlOut, Context, AnalysisFamilies, FixedMethods, MethodAnalysisMatrix (+15 more)
+Nodes (31): session_from_json_custom(), session_to_json_basins(), session_to_json_custom(), AppModel::tick(), autosave_order_session(), basins_phase_tick(), BifurcationAnalysisState, active_diagram_index (+23 more)
 
-### Community 79 - "domain: NeuralTaskResult"
+### Community 91 - "domain: NeuralTaskResult"
 Cohesion: 0.04
 Nodes (48): NeuralBatchClassification, extraction_ms, graph_hash, peak_device_bytes, task, NeuralTaskResult, applied, ar_error (+40 more)
 
-### Community 80 - "analysis: neural_results_test.cpp"
-Cohesion: 0.06
-Nodes (44): neural_phase_has_step_progress(), NeuralBinnedRates, bin_width, points, t0, t_end, values, NeuralResultView (+36 more)
-
-### Community 81 - "domain: Projection"
+### Community 92 - "domain: Projection"
 Cohesion: 0.04
 Nodes (46): next_projection_id(), Projection, alpha, axis_x, axis_y, axis_z, custom_line_style, draw_points (+38 more)
 
-### Community 82 - "storage: AppModel::tick"
-Cohesion: 0.07
-Nodes (27): apply_basins_slots(), session_from_json_basins(), session_from_json_custom(), session_to_json_basins(), session_to_json_custom(), AppModel::tick(), autosave_order_session(), BasinsSlotsAfterLoad (+19 more)
+### Community 93 - "numerics: Builder"
+Cohesion: 0.04
+Nodes (45): Builder, any_ic, branch, couplings, cur_elem, cur_group, dc_edges, gs (+37 more)
 
-### Community 83 - "equations: PN"
-Cohesion: 0.16
-Nodes (41): normalize_value(), pn_total_dt(), sys_augmented(), sys_augmented_b(), PN, cd_check_complex_safe(), cd_find_complex_unsafe(), cd_try_extract_linear() (+33 more)
+### Community 94 - "tools: fabs"
+Cohesion: 0.13
+Nodes (42): from_text(), cbrt(), exp(), exp10(), exp2(), expm1(), expm1_small(), log() (+34 more)
 
-### Community 84 - "domain: BasinsAnalysisState"
-Cohesion: 0.05
-Nodes (41): BasinsAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds, last_run_succeeded (+33 more)
-
-### Community 85 - "resources: isinf"
-Cohesion: 0.09
-Nodes (40): ucudaCancelRequested(), distributedCalculateDiscreteModelCUDA(), loopCalculateDiscreteModel(), loopCalculateDiscreteModel_int_core(), loopCalculateDiscreteModelPeaks_int_core(), ucudaLoopCheck(), ucudaPickMask(), ucudaPickVar() (+32 more)
-
-### Community 86 - "?: TEST"
+### Community 95 - "desktop: Bridge"
 Cohesion: 0.06
-Nodes (12): error_, main(), analysis_matrix_methods(), compile(), exe_dir(), explicit_time_trajectory(), families(), fixed_case() (+4 more)
+Nodes (23): Bridge, capturing_, frame_, isolated_, jobs_, native_, output_, pipe_ (+15 more)
 
-### Community 87 - "analysis: order_session.cpp"
+### Community 96 - "cuda: EngineSources"
+Cohesion: 0.04
+Nodes (45): AppModel::ensure_engine(), TrajectoryPrecision, Double, Invalid, Octuple, Quad, EngineSources, src_adaptive_part (+37 more)
+
+### Community 97 - "application: precision_jobs.h"
 Cohesion: 0.11
-Nodes (35): apply_errt_result(), apply_order_result(), apply_perf_result(), apply_stability_result(), as_d(), build_errt_request(), build_order_request(), build_perf_request() (+27 more)
+Nodes (28): command(), current_system(), status(), decimal(), display_value(), execute(), grid(), integer() (+20 more)
 
-### Community 88 - "tests: spice_test.cpp"
-Cohesion: 0.12
-Nodes (32): SystemEditor::dae_operating_point(), SystemEditor::ic_fields(), SystemEditor::import_circuit(), dae_dc_operating_point(), spice_import(), SpiceError, b_conditionals(), chua() (+24 more)
+### Community 98 - "analysis: needs_worker"
+Cohesion: 0.09
+Nodes (32): apply_bif1d_result(), apply_bif2d_result(), BifurcationAnalysisSession::poll(), BifurcationAnalysisSession::run(), BifurcationAnalysisSession::run_async(), build_bif1d_request(), build_bif2d_request(), BasinsAnalysisSession::traj_work() (+24 more)
 
-### Community 89 - "numerics: IntScheme"
-Cohesion: 0.05
-Nodes (42): UcudaCtrlCustomFn, UcudaCtrlPrepFn, IntScheme, CD, CD10, CDFast, CDFastFP, CDFP (+34 more)
+### Community 99 - "analysis: CustomSession"
+Cohesion: 0.06
+Nodes (24): CustomSession, basins_session, bif_session, lle_session, ls_session, phase_session, CustomSession::any_in_flight(), CustomSession::commit_pending_signatures() (+16 more)
 
-### Community 90 - "domain: NeuralResult"
-Cohesion: 0.05
-Nodes (43): NeuralResult, block_size, cancelled, checkpoint, device_bytes, device_clips, device_trace, diverged (+35 more)
+### Community 100 - "domain: NeuralResult"
+Cohesion: 0.04
+Nodes (45): NeuralResult, block_size, cancelled, checkpoint, device_bytes, device_clips, device_trace, diverged (+37 more)
 
-### Community 91 - "domain: NeuralSource"
-Cohesion: 0.05
-Nodes (42): neural_source_name(), SourceSeries, a, h, half_steps, index, offset, phase (+34 more)
+### Community 101 - "tools: result_image.py"
+Cohesion: 0.09
+Nodes (17): NeighbourTest, main(), neighbours(), curves(), heatmap(), native_plot(), node_map(), precision_plot() (+9 more)
 
-### Community 92 - "application: AppSettings"
+### Community 102 - "numerics: circuit_synth.cpp"
+Cohesion: 0.10
+Nodes (36): append_circuit_trajectory(), PolyExtractConfig, probe_radius, residual_samples, residual_tol, zero_tol, PolyRhs, terms (+28 more)
+
+### Community 103 - "tests: require"
+Cohesion: 0.14
+Nodes (33): SystemEditor::dae_operating_point(), SystemEditor::ic_fields(), SystemEditor::import_circuit(), dae_dc_operating_point(), spice_import(), b_conditionals(), chua(), clamp01() (+25 more)
+
+### Community 104 - "tools: compiled_numb.hpp"
+Cohesion: 0.09
+Nodes (29): ceil(), floor(), fma(), frexp(), from_pi(), isfinite(), isinf(), isnan() (+21 more)
+
+### Community 105 - "plotting: plot_renderer.cpp"
+Cohesion: 0.06
+Nodes (32): texture, length, arc_s(), capsule_cov(), cmap_lut_sample(), dash_cov(), default_enabled_slancm(), main() (+24 more)
+
+### Community 106 - "cuda: LyapClassOptions"
+Cohesion: 0.07
+Nodes (29): LyapClassResult, blocks, cancelled, cells, error, ls1d, ls2d, nonautonomous (+21 more)
+
+### Community 107 - "application: AppSettings"
 Cohesion: 0.05
 Nodes (38): AppSettings, basins_avgint_colormap, basins_avgpk_colormap, basins_colormap, basins_states_colormap, camo_theme, colormap_filter, contrast_theme (+30 more)
 
-### Community 93 - "domain: AnalysisResult"
+### Community 108 - "domain: PerfResult"
 Cohesion: 0.05
-Nodes (39): AnalysisResult, adaptive, cancelled, circuit_graph, circuit_h_ode, circuit_opamp, circuit_scale, circuit_status (+31 more)
+Nodes (42): PerfResult, ad_desc, adaptive, axis, axis_vals, cancelled, e1, e1_max (+34 more)
 
-### Community 94 - "domain: PerfResult"
-Cohesion: 0.05
-Nodes (41): PerfResult, ad_desc, adaptive, axis, axis_vals, cancelled, e1, e1_max (+33 more)
-
-### Community 95 - "cuda: EngineSources"
-Cohesion: 0.05
-Nodes (37): EngineContext, cc_major, cc_minor, context, device, inited, EngineSources, src_adaptive_part (+29 more)
-
-### Community 96 - "domain: PerfRequest"
+### Community 109 - "equations: SystemEvaluator::Impl"
 Cohesion: 0.06
-Nodes (36): run_performance_adaptive(), run_performance_any(), run_performance_cpu(), ParametricEngine::run_performance(), PerfRequest, ad_ctrl_body, ad_desc, ad_emb (+28 more)
+Nodes (34): Instr, idx, op, val, run_program(), apply_func2(), op_pow(), SystemEvaluator::complex_unsafe_function() (+26 more)
 
-### Community 97 - "equations: SystemEvaluator::Impl"
-Cohesion: 0.06
-Nodes (32): T, Instr, idx, op, val, run_program(), SystemEvaluator::eval(), SystemEvaluator::eval_complex() (+24 more)
-
-### Community 98 - "domain: NetworkConfig"
+### Community 110 - "domain: OrderPlotWindow"
 Cohesion: 0.05
-Nodes (40): NetEdge, bidirectional, from, law, to, weight_text, NetworkConfig, cd_fp_iters (+32 more)
+Nodes (40): OrderPlotWindow, bound_dash, bound_dash_pref, bound_which, bound_width, colormap_idx, custom_line_style, error_source (+32 more)
 
-### Community 99 - "analysis: network_session.cpp"
+### Community 111 - "tests: library_test.cpp"
+Cohesion: 0.08
+Nodes (28): apply_nvrtc_rdc(), set_nvrtc_rdc(), DaeGpu, any_finite(), count(), main(), num(), record_model() (+20 more)
+
+### Community 112 - "domain: string"
+Cohesion: 0.05
+Nodes (38): ParametricEngine::run_basins_recluster(), BasinsReclusterRequest, amountOfX, avg_intervals, avg_peaks, cancel, eps_dbscan, helpful_array (+30 more)
+
+### Community 113 - "domain: AnalysisResult"
+Cohesion: 0.05
+Nodes (39): AnalysisResult, adaptive, additional_ic_dirs, cancelled, circuit_graph, circuit_h_ode, circuit_opamp, circuit_scale (+31 more)
+
+### Community 114 - "plotting: PlotSeriesInput"
+Cohesion: 0.05
+Nodes (38): HeatmapColormap, LegacyGistNcar, LegacyGistRainbow, LegacyGistStern, LegacyGnuPlot, LegacyGray, LegacyInferno, LegacyNipySpectral (+30 more)
+
+### Community 115 - "storage: JP"
+Cohesion: 0.21
+Nodes (25): drop_foreign_ctrl_axes(), JP, i, s, read_adaptive(), read_basins_field(), read_basins_phase_projections(), read_dft1d_field() (+17 more)
+
+### Community 116 - "storage: data_export.h"
+Cohesion: 0.06
+Nodes (30): BodyIndexDiag, line, message, PeakConfig, PhaseAnalysisSession, SignalMetricsResult, apply_nvrtc_fmad(), apply_peak_config() (+22 more)
+
+### Community 117 - "tests: observations.cpp"
+Cohesion: 0.13
+Nodes (30): VectorFields, compatibility_observations(), disk_formats(), exe_dir(), generated_sources(), interpreted_cpu(), Json, main() (+22 more)
+
+### Community 118 - "tests: network_test.cpp"
 Cohesion: 0.10
-Nodes (29): build_network_request(), edge_key(), log_run_completed(), net_build_csr(), net_coupling_body(), net_generate_topology(), net_monolithic_snapshot(), NetworkSession::add_config() (+21 more)
+Nodes (27): network_fixtures(), NetworkFixture, initial, name, parameters, sys, append(), append_text() (+19 more)
 
-### Community 100 - "domain: neural_forecast_test.cpp"
+### Community 119 - "plotting: register_tests"
 Cohesion: 0.09
-Nodes (35): neural_schedule_name(), NeuralPlan, arcs, degree_max, degree_min, hash, input_view, input_view_dt (+27 more)
+Nodes (33): register_tests(), MathRun, dy, font, size, text, x, plot_legend_menu() (+25 more)
 
-### Community 101 - "plotting: PlotSeriesInput"
-Cohesion: 0.05
-Nodes (37): HeatmapColormap, LegacyGistNcar, LegacyGistRainbow, LegacyGistStern, LegacyGnuPlot, LegacyGray, LegacyInferno, LegacyNipySpectral (+29 more)
+### Community 120 - "cuda: AdaptiveCpuModule"
+Cohesion: 0.07
+Nodes (19): MetricsAxes, hi_x, hi_y, hSweepAxis, idx_x, idx_y, lo_x, lo_y (+11 more)
 
-### Community 102 - "storage: session_json.cpp"
-Cohesion: 0.17
-Nodes (33): esc(), import_session_ctrl(), jmap(), jstr(), load_ctrl_library(), read_basins_phase_projections(), read_dft1d_field(), read_fastsync_field() (+25 more)
+### Community 121 - "?: TEST"
+Cohesion: 0.06
+Nodes (7): session_from_json_order(), session_from_json_order_windows(), session_to_json_order(), session_to_json_order_windows(), order_autosave_seed(), failed_worker(), TEST()
 
-### Community 103 - "resources: NeuralStepArgs"
+### Community 122 - "cuda: RunSignals"
+Cohesion: 0.06
+Nodes (21): EngineContext, cc_major, cc_minor, context, device, init_mutex, inited, RunSignals (+13 more)
+
+### Community 123 - "cuda: CircuitGpuRunner"
+Cohesion: 0.07
+Nodes (24): CircuitGpuRunner, comp_, device_, emit_, func_, lay_, lmem_, module_ (+16 more)
+
+### Community 124 - "resources: NeuralStepArgs"
 Cohesion: 0.05
 Nodes (39): NeuralStepArgs, badFlag, d0, d1, d2, d3, devA, devB (+31 more)
 
-### Community 104 - "numerics: extract_quadratic"
-Cohesion: 0.10
-Nodes (32): append_circuit_trajectory(), PolyExtractConfig, probe_radius, residual_samples, residual_tol, zero_tol, PolyRhs, terms (+24 more)
+### Community 125 - "desktop: .request"
+Cohesion: 0.13
+Nodes (19): configure(), generate_network(), is_2d(), list_json(), method_tab(), Mode, Native, current_ (+11 more)
 
-### Community 105 - "equations: sysparse.cpp"
-Cohesion: 0.10
-Nodes (28): SystemEditor::build_system(), DetectedAlphabet, params, vars, FuncDef, args, body, FuncDefs (+20 more)
+### Community 126 - "analysis: custom_session.cpp"
+Cohesion: 0.17
+Nodes (33): apply_shared_to_basins(), apply_shared_to_bif1d(), apply_shared_to_bif2d(), apply_shared_to_lle1d(), apply_shared_to_lle2d(), apply_shared_to_ls1d(), apply_shared_to_ls2d(), apply_shared_to_phase() (+25 more)
 
-### Community 106 - "equations: Scheme"
+### Community 127 - "cuda: fastsync.cuh"
+Cohesion: 0.13
+Nodes (36): fsBenettinCycleExponent(), loopCalculateDiscreteModelForFastSynchro(), calculateDiscreteModelforFastSynchro(), calculateDiscreteModelforFastSynchroPID(), calculateDiscreteModelICCforFastSynchro(), fsAaBeginCycle(), fsAaEndCycle(), fsAaInit() (+28 more)
+
+### Community 128 - "domain: FastSyncResult"
+Cohesion: 0.05
+Nodes (38): FastSyncResult, amountOfX_traj, axis_x_hi, axis_x_lo, axis_x_var, axis_y_hi, axis_y_lo, axis_y_var (+30 more)
+
+### Community 129 - "domain: CircuitGraph"
+Cohesion: 0.07
+Nodes (33): CircuitCapacitor, a, b, farad, CircuitGraph, capacitors, multipliers, nodes (+25 more)
+
+### Community 130 - "equations: Scheme"
 Cohesion: 0.05
 Nodes (38): Scheme, CD, CD10, CDFast, CDFastFP, CDFP, ComplexCD, ComplexCD10 (+30 more)
 
-### Community 107 - "plotting: Plot3DView"
+### Community 131 - "numerics: IntScheme"
 Cohesion: 0.05
-Nodes (32): Plot3DView, aspect_, auto_fit, axis_bbox_, axis_cache_, axis_scale, camera, custom_line_style (+24 more)
+Nodes (38): IntScheme, CD, CD10, CDFast, CDFastFP, CDFP, ComplexCD, ComplexCD10 (+30 more)
 
-### Community 108 - "desktop: paint_sith_scene"
-Cohesion: 0.13
-Nodes (24): beam(), fract(), glow_at(), hash01(), inside(), rgba(), Rng, s (+16 more)
-
-### Community 109 - "plotting: num_parse.h"
-Cohesion: 0.09
-Nodes (18): is_letter(), parse_expr(), parse_factor(), parse_primary(), parse_term(), scale_pow10(), si_prefix(), skip_ws() (+10 more)
-
-### Community 110 - "desktop: Sweep"
+### Community 132 - "storage: OrderSnapshot"
 Cohesion: 0.06
+Nodes (35): OrderSnapshot, adaptive_desc, axis_x_name, axis_y_name, endpoint_only, gpu_fmad, gpu_rdc, h (+27 more)
+
+### Community 133 - "desktop: Sweep"
+Cohesion: 0.05
 Nodes (33): Sweep, action_failed, actions, checked, conflicts, ctx, edit, edit_changed (+25 more)
 
-### Community 111 - "analysis: build_bif1d_request"
-Cohesion: 0.11
-Nodes (23): apply_bif1d_result(), apply_bif2d_result(), BifurcationAnalysisSession::poll(), BifurcationAnalysisSession::run(), BifurcationAnalysisSession::run_async(), build_bif1d_request(), build_bif2d_request(), Dft1DAnalysisSession::poll() (+15 more)
+### Community 134 - "analysis: BasinsAnalysisSession"
+Cohesion: 0.06
+Nodes (20): BasinsAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, phase_slots, progress_phase_token, progress_token (+12 more)
 
-### Community 112 - "domain: Bifurcation2DRequest"
+### Community 135 - "analysis: neural_results_test.cpp"
+Cohesion: 0.09
+Nodes (32): NeuralBinnedRates, bin_width, points, t0, t_end, values, NeuralResultView, Activity (+24 more)
+
+### Community 136 - "ui: draw_gui"
+Cohesion: 0.09
+Nodes (18): slancm_id(), set_field_library(), busy_from(), BusyInfo, cancelling, kind, progress, start (+10 more)
+
+### Community 137 - "equations: DaeScheme"
+Cohesion: 0.09
+Nodes (30): DaeScheme, BDF1, BDF1GGL, CD, CDIndex2, CDYoshida4, ExplicitEuler, ExplicitMidpoint (+22 more)
+
+### Community 138 - "storage: session_json.cpp"
+Cohesion: 0.19
+Nodes (29): adaptive_ctrl_library(), esc(), import_session_ctrl(), jmap(), jstr(), load_ctrl_library(), same_ctrl_definition(), save_ctrl_library() (+21 more)
+
+### Community 139 - "tests: neural_classifier_test.cpp"
+Cohesion: 0.17
+Nodes (28): neural_readout_export(), neural_readout_import(), session_from_json_neural(), session_to_json_neural(), draw_neural_saved(), dataset_csv(), exe_dir(), external_replay() (+20 more)
+
+### Community 140 - "ui: ParametricPlotWindow"
+Cohesion: 0.08
+Nodes (31): ParametricPlotWindow, colored_1d, id, Kind, Bifurcation, LLE, LS, Metrics (+23 more)
+
+### Community 141 - "plotting: PlotWindowPrefs"
+Cohesion: 0.05
+Nodes (34): AxisInfo, display_log, edge_tick_tol, invert, lock, log_scale, name, symlog (+26 more)
+
+### Community 142 - "tools: precision.cu"
+Cohesion: 0.21
+Nodes (35): T, add(), divr(), dot(), erk(), eval(), evolve(), gram() (+27 more)
+
+### Community 143 - "analysis: basins_session.cpp"
+Cohesion: 0.10
+Nodes (23): apply_basins_config_to_phase(), apply_basins_result(), basins_display_ids(), basins_fmt_num(), basins_grid_value(), BasinsAnalysisSession::add_config(), BasinsAnalysisSession::load_from_record(), BasinsAnalysisSession::phase_projections() (+15 more)
+
+### Community 144 - "domain: StabilityRequest"
+Cohesion: 0.07
+Nodes (30): apply_stability_result(), run_stability_cpu(), run_stability_cpu_t(), ParametricEngine::run_network(), ParametricEngine::run_neural(), stab_norm2(), stability_fill_axes(), stability_step_error() (+22 more)
+
+### Community 145 - "cuda: PeakStream"
+Cohesion: 0.06
+Nodes (27): PeakStream, anchorTime, capacity, d21, done, emitAll, emitted, endN (+19 more)
+
+### Community 146 - "domain: Bifurcation2DRequest"
 Cohesion: 0.06
 Nodes (35): ParametricEngine::run_bifurcation_2d(), Bifurcation2DRequest, adaptive, amountOfX, base_values, cancel, csv_output_path, emit_all_samples (+27 more)
 
-### Community 113 - "domain: SignalMetricsRequest"
+### Community 147 - "domain: SignalMetricsRequest"
 Cohesion: 0.06
 Nodes (36): SignalMetricsRequest, adaptive, amountOfX, base_values, cancel, continuation, continuation_reverse, csv_output_path (+28 more)
 
-### Community 114 - "storage: system_library.cpp"
-Cohesion: 0.13
-Nodes (20): SystemLibrary, dir_, esc(), kv(), kvbool(), kvmap(), record_to_json(), sessions_dir() (+12 more)
+### Community 148 - "application: Lab"
+Cohesion: 0.06
+Nodes (27): Lab, active_, data_, history_, load_error_, reload_, reload_id_, revision_ (+19 more)
 
-### Community 115 - "ui: draw_gui"
-Cohesion: 0.07
-Nodes (29): busy_from(), BusyInfo, cancelling, kind, progress, start, what, BusyKind (+21 more)
+### Community 149 - "cuda: Window"
+Cohesion: 0.10
+Nodes (22): angles(), backward(), normalize(), seed(), tri(), Window, burn, count (+14 more)
 
-### Community 116 - "analysis: OrderAnalysisSession"
-Cohesion: 0.07
-Nodes (16): OrderAnalysisSession, cancel_token, compute_start_time, errt_future, in_flight, last_run_completed_at, perf_future, progress_token (+8 more)
-
-### Community 117 - "domain: NeuralProjection"
+### Community 150 - "domain: NeuralProjection"
 Cohesion: 0.06
 Nodes (35): neural_rule_name(), NeuralNorm, None, Projection, Total, NeuralProjection, degree_text, delay_text (+27 more)
 
-### Community 118 - "domain: StabilityRequest"
-Cohesion: 0.07
-Nodes (29): run_stability_cpu_t(), ParametricEngine::run_network(), ParametricEngine::run_neural(), ParametricEngine::run_signal_metrics(), stab_norm2(), stability_fill_axes(), stability_step_error(), stability_summarize() (+21 more)
-
-### Community 119 - "application: nvrtc_engine.cpp"
-Cohesion: 0.08
-Nodes (20): BodyIndexDiag, line, message, PeakConfig, PhaseAnalysisSession, SignalMetricsResult, apply_nvrtc_fmad(), apply_peak_config() (+12 more)
-
-### Community 120 - "domain: string"
+### Community 151 - "application: BroadcastTab"
 Cohesion: 0.06
-Nodes (33): ParametricEngine::run_basins_recluster(), BasinsReclusterResult, basin_idx, cancelled, error, min_cluster_idx, n_clusters, n_pts (+25 more)
+Nodes (33): BroadcastTab, Basins, Bifurcation, Custom, Dft1D, FastSync, LLE, LS (+25 more)
 
-### Community 121 - "storage: OrderSnapshot"
-Cohesion: 0.06
-Nodes (33): OrderSnapshot, adaptive_desc, axis_x_name, axis_y_name, endpoint_only, gpu_fmad, gpu_rdc, h (+25 more)
-
-### Community 122 - "analysis: basins_session.cpp"
+### Community 152 - "tests: fastsync_riccati_test.cpp"
 Cohesion: 0.10
-Nodes (20): apply_basins_config_to_phase(), apply_basins_result(), basins_display_ids(), basins_fmt_num(), basins_grid_value(), BasinsAnalysisSession::add_config(), BasinsAnalysisSession::phase_projections(), BasinsAnalysisSession::poll() (+12 more)
+Nodes (25): base_request(), dump(), exe_dir(), main(), rho_table(), run(), Stat, hit (+17 more)
 
-### Community 123 - "cuda: PhaseAdaptiveRequest"
+### Community 153 - "cuda: ParametricEngine::Impl::run_neural"
+Cohesion: 0.10
+Nodes (17): OrderDevBuf, p, neural_ck_get(), neural_ck_get_host(), neural_ck_put(), neural_ck_put_host(), neural_ck_refusal(), neural_lyap_normal() (+9 more)
+
+### Community 154 - "domain: LS2DRequest"
 Cohesion: 0.06
-Nodes (31): AdaptiveEndpointRequest, amountOfX, cancel, ctrl_body, emb, ic, params, repeats (+23 more)
+Nodes (35): LS2DRequest, adaptive, amountOfX, base_values, cancel, classify, csv_output_path, eps (+27 more)
 
-### Community 124 - "domain: MnaLayout"
+### Community 155 - "domain: NetworkConfig"
+Cohesion: 0.06
+Nodes (35): NetworkConfig, cd_fp_iters, coupling_text, data_generation, edges, gen_directed, gen_h_text, gen_k_text (+27 more)
+
+### Community 156 - "numerics: Deck"
+Cohesion: 0.06
+Nodes (30): Ctx, depth, group, pins, prefix, scope, Deck, base_dir (+22 more)
+
+### Community 157 - "cuda: integration.cuh"
+Cohesion: 0.17
+Nodes (32): log, LLEKernelCUDA(), LLEKernelICCUDA(), ucudaCancelRequested(), calculateDiscreteModelCUDA(), calculateDiscreteModelCUDA_H(), calculateDiscreteModelICCUDA(), calculateDiscreteModelICCUDA_logAxes() (+24 more)
+
+### Community 158 - "domain: CustomState"
+Cohesion: 0.06
+Nodes (30): CustomState, custom_schemes, enabled_builtin_schemes, last_error, layout_generation, LevelSig, committed, committed_ok (+22 more)
+
+### Community 159 - "tools: compiled_step.py"
+Cohesion: 0.11
+Nodes (13): _adaptive(), _bdf(), _compile(), CompiledStep, _compiler(), _config(), _function(), _inputs() (+5 more)
+
+### Community 160 - "platform: Status"
 Cohesion: 0.07
-Nodes (30): Branch, elem, kind, out, pole, BranchKind, Multiplier, OpAmpIdeal (+22 more)
+Nodes (24): GetLastError(), BatchControl, job, Commands, pause, stop, output_dir(), publish() (+16 more)
 
-### Community 125 - "domain: Config"
-Cohesion: 0.06
-Nodes (33): Config, eps, eps_frac, eps_mode, l_min, m, network_measures, norm (+25 more)
+### Community 161 - "equations: sysparse.cpp"
+Cohesion: 0.12
+Nodes (25): SystemEditor::build_system(), DetectedAlphabet, params, vars, FuncDef, args, body, FuncDefs (+17 more)
 
-### Community 126 - "storage: JP"
-Cohesion: 0.13
-Nodes (17): drop_foreign_ctrl_axes(), JP, i, s, read_adaptive(), read_basins_field(), read_diagram_field(), read_lle_curve_field() (+9 more)
-
-### Community 127 - "cuda: AdaptiveStats"
-Cohesion: 0.08
-Nodes (29): PhaseAnalysisSession::prewarm_gpu(), AdaptiveEndpointResult, stats, t_avg, t_max, t_min, y_end, PhaseAdaptiveResult (+21 more)
-
-### Community 128 - "cuda: NvrtcEngine"
-Cohesion: 0.06
-Nodes (24): CacheEntry, kernel, key, module, NvrtcEngine, amountOfX_, cache_, cancel_dev_ (+16 more)
-
-### Community 129 - "cuda: PeakStream"
-Cohesion: 0.07
-Nodes (27): PeakStream, anchorTime, capacity, d21, done, emitAll, emitted, endN (+19 more)
-
-### Community 130 - "cuda: RunSignals"
-Cohesion: 0.09
-Nodes (19): RunSignals, copyPending, dev, devTicks, host, hostTicks, lastTicks, pollStream (+11 more)
-
-### Community 131 - "domain: LLE2DRequest"
-Cohesion: 0.06
-Nodes (32): ParametricEngine::run_lle_2d(), LLE2DRequest, adaptive, amountOfX, base_values, cancel, csv_output_path, eps (+24 more)
-
-### Community 132 - "ui: tree_tab_windows.cpp"
-Cohesion: 0.15
-Nodes (26): tree_kind_is_context(), forget_basins_plot(), layout_factory_for(), process_layout(), window_list_factory(), apply_tree_layout_windows(), begin_leaf_window(), describe_tree_layout_window() (+18 more)
-
-### Community 133 - "domain: CustomState"
-Cohesion: 0.07
-Nodes (29): CustomState, custom_schemes, enabled_builtin_schemes, last_error, layout_generation, loaded_system_name, params, shared (+21 more)
-
-### Community 134 - "tests: compare"
-Cohesion: 0.09
-Nodes (21): HMODULE, compare(), interp(), main(), Ngspice, ngspice_compare(), h, log (+13 more)
-
-### Community 135 - "domain: BasinsRequest"
+### Community 162 - "domain: BasinsRequest"
 Cohesion: 0.06
 Nodes (31): ParametricEngine::run_basins(), BasinsRequest, adaptive, amountOfX, axis_x_hi, axis_x_lo, axis_x_symlog, axis_x_var (+23 more)
 
-### Community 136 - "domain: Dft1DRequest"
+### Community 163 - "domain: LLE2DRequest"
 Cohesion: 0.06
-Nodes (31): ParametricEngine::run_dft_1d(), Dft1DRequest, amountOfX, base_values, cancel, continuation, continuation_reverse, csv_output_path (+23 more)
+Nodes (32): ParametricEngine::run_lle_2d(), LLE2DRequest, adaptive, amountOfX, base_values, cancel, csv_output_path, eps (+24 more)
 
-### Community 137 - "domain: CircuitGraph"
-Cohesion: 0.09
-Nodes (27): CircuitCapacitor, a, b, farad, CircuitGraph, capacitors, multipliers, nodes (+19 more)
-
-### Community 138 - "tests: adaptive_test.cpp"
-Cohesion: 0.17
-Nodes (23): approx(), compile(), cpu_analysis_tests(), cpu_grid(), dense_cpu_tests(), engine_gpu_tests(), exe_dir(), gpu_analysis_tests() (+15 more)
-
-### Community 139 - "analysis: TrajWork"
-Cohesion: 0.12
-Nodes (24): apply_metrics_result(), BasinsAnalysisSession::traj_work(), BifurcationAnalysisSession::traj_work(), build_metrics_request(), Dft1DAnalysisSession::traj_work(), LLEAnalysisSession::traj_work(), lyap_steps(), LyapunovSpectrumAnalysisSession::traj_work() (+16 more)
-
-### Community 140 - "domain: analysis_tree.cpp"
-Cohesion: 0.10
-Nodes (23): TreeSession::ensure_layout_leaf(), TreeLayoutNode, kind, name, occurrence, slice_dir, AnalysisTree::is_active(), AnalysisTree::layout_path() (+15 more)
-
-### Community 141 - "domain: FastSyncPlotWindow"
-Cohesion: 0.09
-Nodes (20): AppModel::load_or_init_dft1d_plot_windows(), AppModel::load_or_init_fastsync_plot_windows(), AppModel::load_or_init_order_plot_windows(), AppModel::load_or_init_parametric_plot_windows(), Dft1DPlotWindow, id, label, label_is_manual (+12 more)
-
-### Community 142 - "domain: ErrTimeRequest"
+### Community 164 - "domain: MnaLayout"
 Cohesion: 0.07
-Nodes (29): BasinsReclusterRequest, amountOfX, avg_intervals, avg_peaks, cancel, eps_dbscan, helpful_array, krs_body (+21 more)
+Nodes (27): MnaLayout, Branch, elem, kind, out, pole, branches, BranchKind (+19 more)
 
-### Community 143 - "domain: LS2DRequest"
+### Community 165 - "equations: string"
+Cohesion: 0.12
+Nodes (29): MultiDoubleCoef, c, adaptive_err_weights(), codegen_adaptive(), EmbSpec, A, b, lc (+21 more)
+
+### Community 166 - "numerics: string"
+Cohesion: 0.19
+Nodes (5): at, fmt(), fmt_short(), net_short(), sanitize()
+
+### Community 167 - "ui: BasinsPlotViews"
 Cohesion: 0.06
-Nodes (31): LS2DRequest, adaptive, amountOfX, base_values, cancel, csv_output_path, eps, h (+23 more)
+Nodes (27): BasinsPlotViews, clusters, has_diverged, heatmap_generation, heatmap_source, heatmap_states, heatmap_values, heatmaps (+19 more)
 
-### Community 144 - "ui: field_names.cpp"
-Cohesion: 0.16
-Nodes (26): FieldLabels, cfg_field_scope_model(), cfg_menu_field(), cfg_scope_of(), draw_field_name(), field_label(), field_label_auto(), field_lib_record() (+18 more)
+### Community 168 - "cuda: parametric_engine.cpp"
+Cohesion: 0.11
+Nodes (20): trim_ls_spectrum(), invalid_time_sweep(), ParametricEngine::run_signal_metrics(), exe_dir(), peak_config_defines(), calib_source(), estimate_device(), gpu_calibrate() (+12 more)
 
-### Community 145 - "equations: string"
-Cohesion: 0.13
-Nodes (27): MultiDoubleCoef, c, adaptive_err_weights(), codegen_adaptive(), extr_ad_code(), EmbSpec, A, b (+19 more)
+### Community 169 - "numerics: integrator.cpp"
+Cohesion: 0.14
+Nodes (26): CustomStepFn, complex_cd_pass_any(), computePhasePortraitCPU(), computePhasePortraitCPU_custom(), erk_table(), ErkTable, B, M (+18 more)
 
-### Community 146 - "numerics: SpiceImportResult"
-Cohesion: 0.06
-Nodes (27): SpiceImportOptions, base_dir, ideal_bjts, ideal_diodes, ideal_opamps, no_junction_caps, nullor_gain_min, vcvs_as_nullor (+19 more)
+### Community 170 - "tests: iostream"
+Cohesion: 0.10
+Nodes (16): compare(), Comparison, absolute, bit_differences, details, exact, failures, max_absolute (+8 more)
 
-### Community 147 - "tests: neural_cuba_test.cpp"
+### Community 171 - "ui: tree_tab_windows.cpp"
+Cohesion: 0.17
+Nodes (25): tree_kind_dim_slot(), layout_factory_for(), window_list_factory(), apply_tree_layout_windows(), begin_leaf_window(), describe_tree_layout_window(), draw_tree_plot_windows(), ensure_docked() (+17 more)
+
+### Community 172 - "tests: SolverWorkload"
+Cohesion: 0.07
+Nodes (26): BdfSettings, atol, h0, hfix, hmax, hmin, max_order, newton_full (+18 more)
+
+### Community 173 - "tests: neural_cuba_test.cpp"
 Cohesion: 0.14
 Nodes (28): analytic(), base_case(), Case, edges, name, request, steps, cases() (+20 more)
 
-### Community 148 - "domain: AnalysisTree"
+### Community 174 - "domain: BasinsResult"
 Cohesion: 0.07
-Nodes (15): AnalysisTree, active_tab_id, next_id, next_tab_id, nodes, selected_id, tabs, TreeWorkspaceTab (+7 more)
+Nodes (30): BasinsResult, ad_stats, avg_intervals, avg_intervals_max, avg_intervals_min, avg_peaks, avg_peaks_max, avg_peaks_min (+22 more)
 
-### Community 149 - "domain: StabilityResult"
+### Community 175 - "domain: Dft1DRequest"
 Cohesion: 0.07
-Nodes (29): stability_cell_preferred(), stability_count_preferred(), StabilityResult, cancelled, err, err_max, err_min, error (+21 more)
+Nodes (30): Dft1DRequest, amountOfX, base_values, cancel, continuation, continuation_reverse, csv_output_path, freq_hi (+22 more)
 
-### Community 150 - "analysis: enabled_builtins_from_record"
-Cohesion: 0.15
-Nodes (18): BasinsAnalysisSession::load_from_record(), BifurcationAnalysisSession::load_from_record(), CustomSession::load_from_record(), Dft1DAnalysisSession::load_from_record(), FastSyncAnalysisSession::load_from_record(), LLEAnalysisSession::load_from_record(), LyapunovSpectrumAnalysisSession::load_from_record(), SignalMetricsAnalysisSession::load_from_record() (+10 more)
-
-### Community 151 - "domain: Bifurcation1DRequest"
+### Community 176 - "domain: LS1DRequest"
 Cohesion: 0.07
-Nodes (28): ParametricEngine::run_bifurcation_1d(), Bifurcation1DRequest, adaptive, amountOfX, base_values, cancel, continuation, continuation_reverse (+20 more)
+Nodes (30): LS1DRequest, adaptive, amountOfX, base_values, cancel, classify, continuation, continuation_reverse (+22 more)
 
-### Community 152 - "domain: LLE1DRequest"
+### Community 177 - "domain: Config"
 Cohesion: 0.07
-Nodes (28): ParametricEngine::run_lle_1d(), LLE1DRequest, adaptive, amountOfX, base_values, cancel, continuation, continuation_reverse (+20 more)
+Nodes (29): Config, eps, eps_frac, eps_mode, l_min, m, network_measures, norm (+21 more)
 
-### Community 153 - "numerics: CircuitSolver"
-Cohesion: 0.08
-Nodes (17): CircuitSolver, cfg_, delta_, jac_, lay_, n_v_, pivot_, q_prev_ (+9 more)
+### Community 178 - "ui: LeafViews"
+Cohesion: 0.07
+Nodes (26): BifurcationPointCache, generation, key, points, sorted_x, SweepCurveCache, LeafViews, basins_owner (+18 more)
 
-### Community 154 - "numerics: kicad_test.cpp"
+### Community 179 - "desktop: hud_theme.cpp"
 Cohesion: 0.13
-Nodes (18): exe_dir(), circuit_source_is_kicad(), circuit_source_load(), circuit_source_mtime(), env(), kicad_find_cli(), lower_ext(), narrow() (+10 more)
+Nodes (20): base_col(), cell_phase(), Core, c, s, cores_for(), cyan(), dashed_arc() (+12 more)
 
-### Community 155 - "desktop: hud_theme.cpp"
-Cohesion: 0.14
-Nodes (19): base_col(), cell_phase(), Core, c, s, cores_for(), cyan(), dashed_arc() (+11 more)
+### Community 180 - "domain: NewtonSettings"
+Cohesion: 0.11
+Nodes (26): order_newton_settings(), order_newton_tol_for_precision(), cd_fp_append_slot(), cd_fp_iters_from_text(), cd_fp_slot(), newton_iters_from_text(), newton_slot(), newton_tol_from_text() (+18 more)
 
-### Community 156 - "domain: LS1DRequest"
-Cohesion: 0.07
-Nodes (28): ParametricEngine::prewarm(), LS1DRequest, adaptive, amountOfX, base_values, cancel, continuation, continuation_reverse (+20 more)
-
-### Community 157 - "domain: AdaptiveSettings"
-Cohesion: 0.07
-Nodes (27): AdaptiveSettings, atol, ctrl, ctrl_params, ctrl_replaced, enabled, h0, hmax (+19 more)
-
-### Community 158 - "domain: EliminationPlan"
-Cohesion: 0.08
-Nodes (25): CircuitOpAmp, in_minus, in_plus, out, elimination_report(), EliminationPlan, diagonal_free, filled (+17 more)
-
-### Community 159 - "domain: NetworkState"
-Cohesion: 0.09
-Nodes (24): NetworkMonolithic, record, sys, NetworkState, active_config_index, configs, custom_schemes, enabled_builtin_schemes (+16 more)
-
-### Community 160 - "ocr: ocr_client_win.cpp"
+### Community 181 - "ocr: OcrClient"
 Cohesion: 0.12
 Nodes (15): OcrClient, hChildStdinWr_, hChildStdoutRd_, hProcess_, rbuf_, b64encode(), H(), OcrClient::OcrClient() (+7 more)
 
-### Community 161 - "cuda: BdfGpuRequest"
+### Community 182 - "desktop: paint_sith_scene"
+Cohesion: 0.16
+Nodes (19): fract(), glow_at(), hash01(), inside(), rgba(), Rng, s, beam() (+11 more)
+
+### Community 183 - "tests: architecture_test.cpp"
+Cohesion: 0.13
+Nodes (19): cancellation(), engine_is_public, engine_is_public<T, std::void_t<decltype(std::declval<T&>().parametric_engine)>>, exe_dir(), generated_method_selection(), headless_method_availability(), main(), make_model() (+11 more)
+
+### Community 184 - "domain: EliminationPlan"
+Cohesion: 0.08
+Nodes (24): elimination_report(), EliminationPlan, diagonal_free, filled, max_row_len, mul_ops, n, nnz_factor (+16 more)
+
+### Community 185 - "domain: Bifurcation1DRequest"
+Cohesion: 0.07
+Nodes (28): bif1d_record_capacity(), Bifurcation1DRequest, adaptive, amountOfX, base_values, cancel, continuation, continuation_reverse (+20 more)
+
+### Community 186 - "domain: StabilityResult"
+Cohesion: 0.07
+Nodes (28): stability_cell_preferred(), stability_count_preferred(), StabilityResult, cancelled, err, err_max, err_min, error (+20 more)
+
+### Community 187 - "cuda: BdfGpuRequest"
 Cohesion: 0.07
 Nodes (27): BdfGpuRequest, amountOfX, atol, cancel, dt, h0, hfix, hmax (+19 more)
 
-### Community 162 - "domain: BasinsResult"
-Cohesion: 0.07
-Nodes (27): BasinsResult, ad_stats, avg_intervals, avg_intervals_max, avg_intervals_min, avg_peaks, avg_peaks_max, avg_peaks_min (+19 more)
+### Community 188 - "cuda: NvrtcEngine"
+Cohesion: 0.08
+Nodes (17): NvrtcEngine, amountOfX_, cache_, cancel_dev_, cancel_host_, cc_major_, cc_minor_, compiled_ (+9 more)
 
-### Community 163 - "domain: NeuralSpiking"
+### Community 189 - "domain: BasinsAnalysisState"
+Cohesion: 0.09
+Nodes (22): BasinsAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds, last_run_succeeded (+14 more)
+
+### Community 190 - "domain: TreeNodeKind"
+Cohesion: 0.08
+Nodes (26): tree_kind_is_0d_leaf(), TreeLayoutNode, kind, name, occurrence, slice_dir, TreeNodeKind, Basins (+18 more)
+
+### Community 191 - "domain: LLE1DRequest"
+Cohesion: 0.07
+Nodes (27): LLE1DRequest, adaptive, amountOfX, base_values, cancel, continuation, continuation_reverse, csv_output_path (+19 more)
+
+### Community 192 - "domain: OrderResult"
+Cohesion: 0.07
+Nodes (27): OrderResult, axis_x, axis_x_vals, axis_y, axis_y_vals, cancelled, e1, e1_max (+19 more)
+
+### Community 193 - "domain: NeuralSpiking"
 Cohesion: 0.07
 Nodes (27): NeuralSpiking, edge_delay, edge_rule, log_capacity, receptors, refractory_steps, rules, seed (+19 more)
 
-### Community 164 - "ui: ViewRangeValues"
-Cohesion: 0.07
-Nodes (25): HeatmapToolbarOpts, extras, extras_tail, persist_colormap, show_swap, RunAllGroup, enqueue, label (+17 more)
+### Community 194 - "equations: AdaptiveCode"
+Cohesion: 0.15
+Nodes (25): AdaptiveCode, dense_order, deval, dprep, dprep_rhs, dsize, emb, emb_rhs (+17 more)
 
-### Community 165 - "domain: TreeNodeKind"
-Cohesion: 0.08
-Nodes (24): TreeSession::add_node(), TreeSession::duplicate_node(), TreeSession::ensure_leaf_runtimes(), unique_child_name(), TreeNodeKind, Basins, Bif1D, Bif2D (+16 more)
+### Community 195 - "numerics: SystemEvaluator"
+Cohesion: 0.13
+Nodes (15): SystemEvaluator, impl_, bdf_eval(), complex_cd_pass(), complex_cd_pass_implicit_first(), lu_factor(), lu_solve(), lu_solve_cx() (+7 more)
 
-### Community 166 - "domain: OrderResult"
-Cohesion: 0.08
-Nodes (26): OrderResult, axis_x, axis_x_vals, axis_y, axis_y_vals, cancelled, e1, e1_max (+18 more)
+### Community 196 - "tools: BasinAccumulator"
+Cohesion: 0.12
+Nodes (18): BasinAccumulator, anchor, last, last_dy, last_t, left, left_t, low (+10 more)
 
-### Community 167 - "domain: NeuralReadoutSaved"
+### Community 197 - "tools: Sampling"
+Cohesion: 0.09
+Nodes (19): Buf, ptr, check(), Event, e, probe(), Progress, run() (+11 more)
+
+### Community 198 - "tests: native_precision_test.cpp"
+Cohesion: 0.29
+Nodes (19): basins(), check(), check_close(), check_csv_copy(), continuation_phase(), csv(), exe_dir(), fastsync() (+11 more)
+
+### Community 199 - "cuda: nvrtc_engine.cpp"
+Cohesion: 0.18
+Nodes (16): cu_ok(), from_numb(), nvrtc_check_ctrl_body(), nvrtc_ok(), NvrtcEngine::cancel_flag_reset(), NvrtcEngine::compile(), NvrtcEngine::compile_adaptive(), NvrtcEngine::prewarm_adaptive() (+8 more)
+
+### Community 200 - "domain: NeuralReadoutSaved"
 Cohesion: 0.08
 Nodes (26): NeuralReadoutSaved, class_bins, class_input_norm, class_protocol, classes, feature_var, features_requested, filter (+18 more)
 
-### Community 168 - "domain: param_groups.h"
-Cohesion: 0.26
-Nodes (22): fl_from_text(), fl_to_text(), ParamGroup, params, path, ParamGroups, pg_find(), pg_from_text() (+14 more)
+### Community 201 - "plotting: GpuLineSeriesSet"
+Cohesion: 0.10
+Nodes (12): GpuLineSeries, point_count, vbo, GpuLineSeriesSet, bbox_data_, series_, GpuLineSeriesSet::bbox(), GpuLineSeriesSet::bbox_filtered() (+4 more)
 
-### Community 169 - "ui: dock_layout.cpp"
+### Community 202 - "resources: UcudaAdaptState"
+Cohesion: 0.08
+Nodes (26): UcudaAdaptState, cc, diverged, F0, h, hfree, hp, last_forced (+18 more)
+
+### Community 203 - "tools: CudaStep"
+Cohesion: 0.12
+Nodes (6): CudaStep, overflow(), run(), unpack(), CudaStepTests, WideSignals
+
+### Community 204 - "tests: regression_test.cpp"
+Cohesion: 0.15
+Nodes (14): analysis_matrix_methods(), AnalysisFamilies, check_numeric_precision(), compile(), exe_dir(), families(), fixed_case(), FixedMethods (+6 more)
+
+### Community 205 - "tests: neural_forecast_test.cpp"
 Cohesion: 0.19
-Nodes (20): assign_chain(), axis_len(), capture(), chain_items(), collect_separators(), count_leaves(), dock_install_window_menu(), dock_keep_split_ratios() (+12 more)
+Nodes (20): neural_schedule_name(), NeuralSchedule, Heun, Old, Post, Spike, Stage, attractor_stats() (+12 more)
 
-### Community 170 - "analysis: BasinsAnalysisSession"
+### Community 206 - "domain: ErrTimeResult"
 Cohesion: 0.08
-Nodes (9): BasinsAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, phase_slots, progress_phase_token, progress_token (+1 more)
+Nodes (25): ErrTimeResult, cancelled, diverged, e_norm, e_rich, e_var, error, h_eff (+17 more)
 
-### Community 171 - "cuda: CircuitGpuRunner"
-Cohesion: 0.09
-Nodes (18): CircuitGpuRunner, comp_, device_, emit_, func_, lay_, lmem_, module_ (+10 more)
-
-### Community 172 - "domain: FastSyncResult"
+### Community 207 - "domain: LS2DSnapshot"
 Cohesion: 0.08
-Nodes (25): FastSyncResult, amountOfX_traj, axis_x_hi, axis_x_lo, axis_x_var, axis_y_hi, axis_y_lo, axis_y_var (+17 more)
+Nodes (25): LS2DSnapshot, eps, gpu_fmad, h, indexOfMutVar, indexOfMutVar2, initial_conditions, lc (+17 more)
 
-### Community 173 - "ui: ParametricPlotWindow"
-Cohesion: 0.13
-Nodes (19): ParametricPlotWindow, colored_1d, id, kind, label, label_is_manual, members, metric (+11 more)
-
-### Community 174 - "equations: AdaptiveCode"
-Cohesion: 0.08
-Nodes (23): AdaptiveCode, dense_order, deval, dprep, dprep_rhs, dsize, emb, emb_rhs (+15 more)
-
-### Community 175 - "equations: FuncId"
+### Community 208 - "equations: FuncId"
 Cohesion: 0.08
 Nodes (25): FuncId, F_ACOS, F_ASIN, F_ATAN, F_ATAN2, F_CBRT, F_CEIL, F_COPYSIGN (+17 more)
 
-### Community 176 - "ui: LeafViews"
-Cohesion: 0.08
-Nodes (21): BifurcationPointCache, generation, key, points, sorted_x, SweepCurveCache, LeafViews, basins_owner (+13 more)
+### Community 209 - "numerics: CpuAdaptiveKrs"
+Cohesion: 0.10
+Nodes (18): CpuAdaptiveKrs, a_host, AE, B, DD, ev, Kind, DOP853 (+10 more)
 
-### Community 177 - "tests: architecture_test.cpp"
-Cohesion: 0.15
-Nodes (16): cancellation(), engine_is_public, engine_is_public<T, std::void_t<decltype(std::declval<T&>().parametric_engine)>>, exe_dir(), generated_method_selection(), headless_method_availability(), main(), make_model() (+8 more)
+### Community 210 - "numerics: spice_parse.cpp"
+Cohesion: 0.18
+Nodes (11): eval_value(), fail(), ident_char(), ident_start(), is_ground(), lower(), opamp_table(), parse_ndiff() (+3 more)
 
-### Community 178 - "analysis: custom_session.cpp"
-Cohesion: 0.23
-Nodes (18): build_l1d_signature(), build_l2d_signature(), build_l3_signature(), CustomSession::arm_auto_recompute_signatures(), fmt_d(), l1d_fix_x_part(), l1d_fix_y_part(), l1d_signature_base() (+10 more)
+### Community 211 - "resources: neural.template.cu"
+Cohesion: 0.16
+Nodes (22): curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, neuralArcArrive(), neuralArcClip(), neuralArcSpike(), neuralArcTraces() (+14 more)
 
-### Community 179 - "domain: ErrTimeResult"
-Cohesion: 0.08
-Nodes (24): ErrTimeResult, cancelled, diverged, e_norm, e_rich, e_var, error, h_eff (+16 more)
+### Community 212 - "tools: numb"
+Cohesion: 0.19
+Nodes (22): abs(), fdim(), fma(), fmax(), fmin(), fmod(), frexp(), hypot() (+14 more)
 
-### Community 180 - "tests: library_test.cpp"
-Cohesion: 0.17
-Nodes (19): any_finite(), count(), main(), num(), record_model(), report(), run_custom(), run_system() (+11 more)
-
-### Community 181 - "?: main.cpp"
-Cohesion: 0.14
+### Community 213 - "?: main.cpp"
+Cohesion: 0.12
 Nodes (9): BatchSystemEditor, exe_dir(), integer(), main(), read_file(), fields(), invalid(), load_neural_dataset_csv() (+1 more)
 
-### Community 182 - "tests: Comparison"
-Cohesion: 0.13
-Nodes (15): compare(), Comparison, absolute, bit_differences, details, exact, failures, max_absolute (+7 more)
+### Community 214 - "tests: json"
+Cohesion: 0.14
+Nodes (11): convergence_check(), integrate(), lle(), main(), ranges(), rhs(), rk4(), trajectory() (+3 more)
 
-### Community 183 - "application: NetworkViewState"
+### Community 215 - "analysis: NetworkSession"
+Cohesion: 0.08
+Nodes (12): NetworkSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, log_run_completed() (+4 more)
+
+### Community 216 - "cuda: CpuMetricsAccum"
+Cohesion: 0.09
+Nodes (21): CpuExtremaInterp, haveMax, haveMin, mn, mx, n, y0, y1 (+13 more)
+
+### Community 217 - "equations: parse_dae"
+Cohesion: 0.16
+Nodes (18): dae_parse_index_text(), DaeSystem, alg, diff, f, g, index, params (+10 more)
+
+### Community 218 - "equations: Parser"
+Cohesion: 0.22
+Nodes (9): Parser, extra_funcs, i, latex, preserve_literals, s, latex_funcs(), latex_symbols() (+1 more)
+
+### Community 219 - "resources: UcudaBdfCore"
+Cohesion: 0.08
+Nodes (24): UcudaBdfCore, alpha, beta, fxj, fxt0, gamma, h, hold (+16 more)
+
+### Community 220 - "analysis: network_session.cpp"
+Cohesion: 0.21
+Nodes (17): build_network_request(), edge_key(), Fields, net_build_csr(), net_coupling_body(), net_generate_topology(), net_monolithic_snapshot(), network_fields() (+9 more)
+
+### Community 221 - "application: NetworkViewState"
 Cohesion: 0.09
 Nodes (23): NetworkViewState, color_var, custom_line_style, drag_from, first_series_node, graph_colormap, line_alpha, line_width (+15 more)
 
-### Community 184 - "domain: CircuitSolverConfig"
-Cohesion: 0.11
-Nodes (19): CircuitGpuRunner::build(), CircuitGpuRunner::run(), cu_err(), read_template(), CircuitSolverConfig, newton_fixed, newton_max_iters, newton_max_step (+11 more)
-
-### Community 185 - "domain: BasinsSnapshot"
+### Community 222 - "domain: BasinsSnapshot"
 Cohesion: 0.09
 Nodes (23): BasinsSnapshot, axis_x_hi, axis_x_lo, axis_x_symlog, axis_x_var, axis_y_hi, axis_y_lo, axis_y_symlog (+15 more)
 
-### Community 186 - "numerics: CpuAdaptiveKrs"
+### Community 223 - "numerics: Emitter"
+Cohesion: 0.12
+Nodes (11): EmitConfig, newton_iters, newton_max_step, pivot_min, cdbl(), emit_circuit_step(), Emitter, comp (+3 more)
+
+### Community 224 - "tests: compare"
+Cohesion: 0.12
+Nodes (12): HMODULE, compare(), Ngspice, ngspice_compare(), h, log, Ours, a (+4 more)
+
+### Community 225 - "tools: calculate"
+Cohesion: 0.14
+Nodes (4): calculate(), Live, Native, peaks()
+
+### Community 226 - "domain: Result"
 Cohesion: 0.10
-Nodes (18): CpuAdaptiveKrs, a_host, AE, B, DD, ev, kind, L (+10 more)
+Nodes (19): find_rqa(), operator==(), RqaJob, cfg, ic, RqaOutcome, job, res (+11 more)
 
-### Community 187 - "plotting: PlotWindowPrefs"
-Cohesion: 0.09
-Nodes (22): PlotWindowPrefs, axes3d, colorbar, fit3d, fit_pane, grid, grid_on_top, has_scope (+14 more)
-
-### Community 188 - "tests: observations.cpp"
-Cohesion: 0.19
-Nodes (17): compatibility_observations(), disk_formats(), exe_dir(), generated_sources(), interpreted_cpu(), Json, main(), number() (+9 more)
-
-### Community 190 - "domain: NetworkRequest"
+### Community 227 - "domain: NetworkRequest"
 Cohesion: 0.09
 Nodes (22): NetworkRequest, amountOfValues, amountOfX, cancel, coupling_body, edge_law, edge_src, edge_start (+14 more)
 
-### Community 191 - "numerics: NetlistOptions"
+### Community 228 - "numerics: NetlistOptions"
 Cohesion: 0.09
 Nodes (20): OpAmpModel, a0, gbw_hz, ideal, slew, vsat, NetlistDialect, Behavioral (+12 more)
 
-### Community 192 - "numerics: Deck"
+### Community 229 - "numerics: SpiceImportResult"
 Cohesion: 0.09
-Nodes (21): Deck, base_dir, global, ic_nodes, ignored, include_depth, models, subckts (+13 more)
+Nodes (19): SpiceImportResult, alg_text, field_labels, has_ic, ic_groups, init_conditions, node_vars, notes (+11 more)
 
-### Community 193 - "ui: CfgFieldScope"
-Cohesion: 0.11
-Nodes (17): cfg_field_menu_items(), pop_cfg_scope(), push_cfg_scope(), CfgFieldScope, active, at, base, count (+9 more)
+### Community 230 - "tools: cuda_wide.cu"
+Cohesion: 0.26
+Nodes (17): get(), put(), Raw, data, wide_add(), wide_div(), wide_float(), wide_fma() (+9 more)
 
-### Community 194 - "domain: Metrics"
+### Community 231 - "cuda: AdaptiveEndpointRequest"
+Cohesion: 0.10
+Nodes (17): AdaptiveEndpointRequest, amountOfX, cancel, ctrl_body, emb, ic, params, repeats (+9 more)
+
+### Community 232 - "domain: PrecisionOutput"
+Cohesion: 0.10
+Nodes (21): Bifurcation1DResult, ad_stats, bifurcation_points, cancelled, continuation_reverse, error, flags, n_pts (+13 more)
+
+### Community 233 - "domain: SignalMetricsResult"
+Cohesion: 0.10
+Nodes (21): SignalMetricsResult, ad_stats, cancelled, continuation, continuation_reverse, dimension, error, flags (+13 more)
+
+### Community 234 - "domain: Bif2DSnapshot"
+Cohesion: 0.10
+Nodes (21): Bif2DSnapshot, eps_dbscan, gpu_fmad, h, indexOfMutVar, indexOfMutVar2, initial_conditions, mixed_parameter_x (+13 more)
+
+### Community 235 - "domain: Metrics"
 Cohesion: 0.10
 Nodes (21): Metrics, clustering, DET, DIV, ENTR, L, L_max, LAM (+13 more)
 
-### Community 195 - "desktop: paint_jedi_scene"
+### Community 236 - "plotting: PlotCamera3D"
+Cohesion: 0.12
+Nodes (13): PlotCamera3D, aspect, distance, phi, target, theta, mat_mul(), PlotCamera3D::build_mvp() (+5 more)
+
+### Community 238 - "desktop: paint_jedi_scene"
 Cohesion: 0.23
 Nodes (15): draw_fighter(), fighter_pose(), gun_tip(), hazed(), leader_at(), paint_jedi_scene(), Pose, c (+7 more)
 
-### Community 196 - "analysis: PhaseAnalysisSession"
+### Community 239 - "analysis: TreeLeafRuntime"
 Cohesion: 0.10
-Nodes (8): PhaseAnalysisSession, cancel_token, compute_start_time, continuation_last_frame, in_flight, prewarm_future, recompute_future, PhaseAnalysisSession::append_result_peaks()
+Nodes (13): TreeLeafRuntime, basins, bif, committed, committed_ok, lle, ls, pending (+5 more)
 
-### Community 197 - "domain: Kind"
-Cohesion: 0.12
-Nodes (19): CustomSession::enqueue_level_1d(), CustomSession::enqueue_level_1d_partial(), CustomSession::enqueue_level_2d(), CustomSession::enqueue_level_3(), AppModel::enqueue_custom(), CustomQueueItem, kind, Kind (+11 more)
+### Community 240 - "analysis: add_vector_scheme"
+Cohesion: 0.26
+Nodes (15): add_vector_scheme(), bdf_code(), configure(), Controller, body, controller(), hairer, id (+7 more)
 
-### Community 198 - "domain: LLEAnalysisState"
+### Community 241 - "domain: SignalMetricsAnalysisState"
 Cohesion: 0.11
-Nodes (17): LLEAnalysisState, active_curve_index, curves, custom_schemes, enabled_builtin_schemes, is_2d_run, last_run_label, last_run_seconds (+9 more)
+Nodes (17): SignalMetricsAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, is_2d_run, last_run_label, last_run_seconds (+9 more)
 
-### Community 199 - "domain: LyapunovSpectrumAnalysisState"
-Cohesion: 0.11
-Nodes (17): LyapunovSpectrumAnalysisState, active_curve_index, curves, custom_schemes, enabled_builtin_schemes, is_2d_run, last_run_label, last_run_seconds (+9 more)
+### Community 242 - "ui: draw_basins_plot"
+Cohesion: 0.18
+Nodes (11): regime_label(), basins_base_oid(), basins_id_color(), basins_phase_tick(), basins_plot_color_range(), basins_plot_views(), draw_basins_phase_windows(), draw_basins_plot() (+3 more)
 
-### Community 200 - "domain: SignalMetricsResult"
+### Community 243 - "domain: LS1DSnapshot"
 Cohesion: 0.10
-Nodes (20): SignalMetricsResult, ad_stats, cancelled, continuation, continuation_reverse, dimension, error, flags (+12 more)
+Nodes (20): LS1DSnapshot, continuation, continuation_reverse, eps, gpu_fmad, h, indexOfMutVar, initial_conditions (+12 more)
 
-### Community 201 - "domain: Bif2DSnapshot"
+### Community 244 - "domain: NetworkState"
 Cohesion: 0.10
-Nodes (20): Bif2DSnapshot, eps_dbscan, gpu_fmad, h, indexOfMutVar, indexOfMutVar2, initial_conditions, mult_interval (+12 more)
+Nodes (19): NetworkMonolithic, record, sys, NetworkState, active_config_index, configs, custom_schemes, enabled_builtin_schemes (+11 more)
 
-### Community 202 - "tests: platform/platform_paths.h"
-Cohesion: 0.14
-Nodes (14): cuda_include_dir(), executable_dir(), base_request(), dump(), exe_dir(), main(), rho_table(), run() (+6 more)
-
-### Community 203 - "plotting: LegendLocation"
+### Community 245 - "plotting: LegendLocation"
 Cohesion: 0.10
 Nodes (20): LegendLocation, kLegendBest, kLegendEast, kLegendEastOutside, kLegendLocationCount, kLegendNone, kLegendNorth, kLegendNorthEast (+12 more)
 
-### Community 204 - "tests: SolverWorkload"
-Cohesion: 0.12
-Nodes (15): solver_case_id(), solver_cases(), SolverWorkload, a_, ad_, adaptive_, bdf_, engine_ (+7 more)
+### Community 246 - "ui: draw_fastsync_plot_cfg"
+Cohesion: 0.23
+Nodes (14): draw_fastsync_controls(), draw_fastsync_plot_cfg(), draw_fastsync_plot_windows(), draw_fastsync_trace_windows(), draw_fs_members_list(), draw_fs_plot_windows_manager(), draw_fs_type_combo(), draw_fs_window_menu() (+6 more)
 
-### Community 205 - "storage: data_export.h"
+### Community 247 - "resources: MetricsAccumNU"
+Cohesion: 0.10
+Nodes (19): MetricsAccumNU, bMax, bMin, box, d1, fp, i1, i2 (+11 more)
+
+### Community 248 - "desktop: Run"
 Cohesion: 0.11
-Nodes (16): AnalysisResult, BasinsResult, Bifurcation1DResult, Bifurcation2DResult, Dft1DResult, ErrTimeResult, FastSyncResult, FastSyncTrace (+8 more)
+Nodes (17): Run, cancel, directory, epoch, generation, grid, id, index (+9 more)
 
-### Community 206 - "analysis: FastSyncAnalysisSession"
+### Community 249 - "analysis: FastSyncAnalysisSession"
 Cohesion: 0.11
-Nodes (8): FastSyncAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, running_trace
+Nodes (9): FastSyncAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, running_trace (+1 more)
 
-### Community 207 - "analysis: LLEAnalysisSession"
-Cohesion: 0.11
-Nodes (8): LLEAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, run_future_2d
-
-### Community 208 - "analysis: LyapunovSpectrumAnalysisSession"
-Cohesion: 0.11
-Nodes (8): LyapunovSpectrumAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, run_future_2d
-
-### Community 209 - "analysis: CustomSession"
-Cohesion: 0.11
-Nodes (7): CustomSession, basins_session, bif_session, lle_session, ls_session, phase_session, wire_2d_heatmap_interaction()
-
-### Community 210 - "application: AppMode"
+### Community 250 - "application: AppMode"
 Cohesion: 0.11
 Nodes (19): AppMode, Analysis, Basins, Custom, Dft1D, FastSync, Library, Network (+11 more)
 
-### Community 211 - "application: NeuralViewState"
-Cohesion: 0.11
-Nodes (17): NeuralViewState, instance, map_kind, map_log, map_pop, phase_x, phase_y, rate_bin_text (+9 more)
+### Community 251 - "tests: tree_test.cpp"
+Cohesion: 0.36
+Nodes (17): session_from_json_tree(), session_to_json_tree(), closed_tree_windows_can_be_restored_and_extra_views_removed(), commit_all(), default_tree_matches_custom(), exe_dir(), find_kind(), json_round_trip() (+9 more)
 
-### Community 212 - "domain: OrderRequest"
+### Community 252 - "cuda: PhaseAdaptiveRequest"
+Cohesion: 0.11
+Nodes (19): PhaseAdaptiveRequest, amountOfX, cancel, ctrl_body, deval, dprep, dt, emb (+11 more)
+
+### Community 253 - "cuda: models.cuh"
+Cohesion: 0.20
+Nodes (14): calculateDiscreteModelP(), chua_inner(), chua_multistep_extended(), psi_m(), psi_two_scale(), sign(), UcudaKrsPre, ucudaKrsPrep() (+6 more)
+
+### Community 254 - "domain: OrderRequest"
 Cohesion: 0.11
 Nodes (18): ParametricEngine::run_order(), OrderRequest, amountOfX, axis_x, axis_y, cancel, cpu_prec, endpoint_only (+10 more)
 
-### Community 213 - "domain: FastSyncAnalysisState"
+### Community 255 - "domain: adaptive_settings.h"
+Cohesion: 0.26
+Nodes (15): adaptive_builtin_ctrls(), adaptive_ctrl_effective(), adaptive_ctrl_pack(), adaptive_ctrl_presets(), adaptive_ctrl_unpack(), adaptive_find_builtin(), adaptive_find_user_ctrl(), adaptive_hairer_numb_body() (+7 more)
+
+### Community 256 - "domain: AdaptiveUserCtrl"
 Cohesion: 0.12
-Nodes (16): FastSyncAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds, last_run_succeeded (+8 more)
+Nodes (17): adaptive_ctrl_defaults(), adaptive_ctrl_from_preset(), adaptive_split_list(), AdaptiveCtrlLibrary, items, mu, path, AdaptiveUserCtrl (+9 more)
 
-### Community 214 - "domain: LS2DSnapshot"
-Cohesion: 0.11
-Nodes (19): LS2DSnapshot, eps, gpu_fmad, h, indexOfMutVar, indexOfMutVar2, initial_conditions, n_exponents (+11 more)
-
-### Community 215 - "domain: OrderAnalysisState"
-Cohesion: 0.11
-Nodes (16): OrderAnalysisState, active_config_index, auto_compute, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds (+8 more)
-
-### Community 216 - "equations: dae_devices.cpp"
-Cohesion: 0.19
-Nodes (16): BjtCurrents, ib, ic, IdealJunction, ron, vf, bjt_currents(), dev_explim() (+8 more)
-
-### Community 217 - "equations: DaeSystem"
-Cohesion: 0.13
-Nodes (16): dae_parse_index_text(), DaeSystem, alg, diff, f, g, index, params (+8 more)
-
-### Community 218 - "numerics: CondRewriter"
-Cohesion: 0.36
-Nodes (5): CondRewriter, p, V, boolean, s
-
-### Community 219 - "tests: fastsync_riccati_test.cpp"
-Cohesion: 0.18
-Nodes (13): Case, ic, name, params, scheme, sys, cases(), dump() (+5 more)
-
-### Community 220 - "numerics: AdaptiveCpuModule"
-Cohesion: 0.15
-Nodes (4): AdaptiveCpuModule, module_, AdCpu, mod
-
-### Community 221 - "analysis: BifurcationAnalysisSession"
-Cohesion: 0.11
-Nodes (8): BifurcationAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future, run_future_2d
-
-### Community 222 - "analysis: Dft1DAnalysisSession"
-Cohesion: 0.11
-Nodes (7): Dft1DAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future
-
-### Community 223 - "application: DaeEditorState"
-Cohesion: 0.11
-Nodes (18): DaeEditorState, circuit_error, circuit_import_now, circuit_mtime, circuit_path, circuit_poll_t, circuit_report, circuit_watch (+10 more)
-
-### Community 224 - "cuda: NvrtcEngine::run_adaptive_endpoint"
-Cohesion: 0.20
-Nodes (10): cu_ok(), from_numb(), NvrtcEngine::cancel_flag_reset(), NvrtcEngine::prewarm_adaptive(), NvrtcEngine::run_adaptive_endpoint(), NvrtcEngine::run_phase_portraits(), NvrtcEngine::run_phase_portraits_adaptive(), NvrtcEngine::run_phase_portraits_bdf() (+2 more)
-
-### Community 225 - "cuda: MetricsAxes"
-Cohesion: 0.12
-Nodes (15): MetricsAxes, hi_x, hi_y, hSweepAxis, idx_x, idx_y, lo_x, lo_y (+7 more)
-
-### Community 226 - "domain: Dft1DAnalysisState"
+### Community 257 - "domain: Dft1DAnalysisState"
 Cohesion: 0.12
 Nodes (16): Dft1DAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds, last_run_succeeded (+8 more)
 
-### Community 227 - "domain: LLE1DSnapshot"
+### Community 258 - "domain: NetworkResult"
+Cohesion: 0.11
+Nodes (19): NetworkResult, cancelled, data, dt, error, gpu_ms, h, launch_count (+11 more)
+
+### Community 259 - "domain: LLE2DSnapshot"
+Cohesion: 0.11
+Nodes (19): LLE2DSnapshot, eps, gpu_fmad, h, indexOfMutVar, indexOfMutVar2, initial_conditions, mixed_parameter_x (+11 more)
+
+### Community 260 - "domain: OrderAnalysisState"
+Cohesion: 0.11
+Nodes (16): OrderAnalysisState, active_config_index, auto_compute, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds (+8 more)
+
+### Community 261 - "equations: dae_devices.cpp"
+Cohesion: 0.19
+Nodes (16): BjtCurrents, ib, ic, IdealJunction, ron, vf, bjt_currents(), dev_explim() (+8 more)
+
+### Community 262 - "numerics: kicad_import.cpp"
+Cohesion: 0.23
+Nodes (14): circuit_source_is_kicad(), circuit_source_load(), circuit_source_mtime(), env(), kicad_find_cli(), lower_ext(), narrow(), newest_under() (+6 more)
+
+### Community 263 - "numerics: CondRewriter"
+Cohesion: 0.36
+Nodes (5): CondRewriter, p, V, boolean, s
+
+### Community 264 - "resources: fastsync_attr.template.cu"
+Cohesion: 0.27
+Nodes (17): curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, fillFSMasterTrajectory(), fsTraceAttrCUDA(), gnModelStep(), gnPass() (+9 more)
+
+### Community 265 - "domain: vector #2"
+Cohesion: 0.11
+Nodes (16): apply_metrics_result(), SignalMetricsAnalysisSession::poll(), LLE1DResult, ad_stats, cancelled, continuation_reverse, error, flags (+8 more)
+
+### Community 266 - "application: DaeEditorState"
+Cohesion: 0.11
+Nodes (18): DaeEditorState, circuit_error, circuit_import_now, circuit_mtime, circuit_path, circuit_poll_t, circuit_report, circuit_watch (+10 more)
+
+### Community 267 - "cuda: ModuleLru"
+Cohesion: 0.16
+Nodes (4): ParametricEngine::Impl::~Impl(), ModuleLru, cap_, items_
+
+### Community 268 - "domain: FastSyncAnalysisState"
+Cohesion: 0.12
+Nodes (16): FastSyncAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds, last_run_succeeded (+8 more)
+
+### Community 269 - "domain: LS2DResult"
+Cohesion: 0.11
+Nodes (18): LS2DResult, ad_stats, cancelled, classification, error, flags, max_val, min_val (+10 more)
+
+### Community 270 - "domain: LLE1DSnapshot"
 Cohesion: 0.11
 Nodes (18): LLE1DSnapshot, continuation, continuation_reverse, eps, gpu_fmad, h, indexOfMutVar, initial_conditions (+10 more)
 
-### Community 228 - "domain: LLE2DSnapshot"
-Cohesion: 0.11
-Nodes (18): LLE2DSnapshot, eps, gpu_fmad, h, indexOfMutVar, indexOfMutVar2, initial_conditions, n_pts (+10 more)
-
-### Community 229 - "domain: LS1DSnapshot"
-Cohesion: 0.11
-Nodes (18): LS1DSnapshot, continuation, continuation_reverse, eps, gpu_fmad, h, indexOfMutVar, initial_conditions (+10 more)
-
-### Community 230 - "equations: DaeScheme"
-Cohesion: 0.11
-Nodes (18): DaeScheme, BDF1, BDF1GGL, CD, CDIndex2, CDYoshida4, ExplicitEuler, ExplicitMidpoint (+10 more)
-
-### Community 231 - "equations: Node"
-Cohesion: 0.11
-Nodes (17): Kind, Add, Call, Div, Mul, Neg, Num, Pow (+9 more)
-
-### Community 232 - "numerics: Emitter"
-Cohesion: 0.22
-Nodes (7): cdbl(), emit_circuit_step(), Emitter, comp, declared, lay, o
-
-### Community 233 - "ui: BasinsPlotViews"
-Cohesion: 0.11
-Nodes (14): BasinsPlotViews, clusters, has_diverged, heatmap_generation, heatmap_source, heatmap_states, heatmap_values, heatmaps (+6 more)
-
-### Community 234 - "ui: BuildCtx"
-Cohesion: 0.14
-Nodes (16): BuildCtx, created, factory, first_leaf, matched, missing, Builtin, mode (+8 more)
-
-### Community 235 - "ui: draw_param_tree"
-Cohesion: 0.17
-Nodes (15): draw_param_tree(), pg_collect(), pg_draw(), pg_header(), PgDrop, after, from, to (+7 more)
-
-### Community 236 - "analysis: SignalMetricsAnalysisSession"
+### Community 271 - "platform: FileImageSource"
 Cohesion: 0.12
-Nodes (7): SignalMetricsAnalysisSession, cancel_token, compute_start_time, in_flight, last_run_completed_at, progress_token, run_future
+Nodes (8): ClipboardImageSource, FileImageSource, path, ImageSource, ClipboardImageSource::get_png(), copy_rgba_to_clipboard(), FileImageSource::get_png(), copy_framebuffer_rect_to_clipboard()
 
-### Community 237 - "analysis: TreeLeafRuntime"
+### Community 272 - "desktop: Painter"
 Cohesion: 0.12
-Nodes (10): TreeLeafRuntime, basins, bif, committed, committed_ok, lle, ls, pending (+2 more)
+Nodes (11): Painter, anim_time_, compute_start_, font_, glow_tex_, glow_tried_, last_time_, note_size_ (+3 more)
 
-### Community 238 - "analysis: effective_sweep_y"
-Cohesion: 0.29
-Nodes (15): apply_shared_to_basins(), apply_shared_to_bif1d(), apply_shared_to_bif2d(), apply_shared_to_lle1d(), apply_shared_to_lle2d(), apply_shared_to_ls1d(), apply_shared_to_ls2d(), apply_shared_to_phase() (+7 more)
-
-### Community 239 - "application: .build_system"
-Cohesion: 0.27
+### Community 273 - "application: app_model.cpp"
+Cohesion: 0.35
 Nodes (12): AppModel::propagate_to_sessions(), AppModel::start_basins_analysis(), AppModel::start_custom_analysis(), AppModel::start_dft1d_analysis(), AppModel::start_fastsync_analysis(), AppModel::start_network_analysis(), AppModel::start_neural_analysis(), AppModel::start_order_analysis() (+4 more)
 
-### Community 240 - "domain: Bif1DSnapshot"
+### Community 274 - "domain: AdaptiveStats"
+Cohesion: 0.12
+Nodes (16): AdaptiveEndpointResult, stats, t_avg, t_max, t_min, y_end, AdaptiveStats, diverged (+8 more)
+
+### Community 275 - "domain: Bif1DSnapshot"
 Cohesion: 0.12
 Nodes (17): Bif1DSnapshot, continuation, continuation_reverse, gpu_fmad, h, indexOfMutVar, initial_conditions, log_scale (+9 more)
 
-### Community 241 - "domain: Dft1DSnapshot"
+### Community 276 - "domain: Dft1DSnapshot"
 Cohesion: 0.12
 Nodes (16): Dft1DSnapshot, freq_hi, freq_lo, gpu_fmad, h, indexOfMutVar, initial_conditions, n_freq (+8 more)
 
-### Community 242 - "resources: UcudaCtlConst"
+### Community 277 - "ui: dock_layout.cpp"
+Cohesion: 0.23
+Nodes (15): Builtin, mode, name, text, dock_install_window_menu(), dock_layout_menu(), dock_layout_process(), file_stem() (+7 more)
+
+### Community 278 - "resources: UcudaCtlConst"
 Cohesion: 0.12
 Nodes (17): UcudaCtlConst, b1, b2, b3, expo, expo1, facc1, facc2 (+9 more)
 
-### Community 243 - "application: string"
-Cohesion: 0.13
-Nodes (5): RhsPreview, error, key, text, SystemEditor::from_record()
-
-### Community 244 - "domain: SignalMetricsAnalysisState"
+### Community 279 - "domain: AdaptiveSettings"
 Cohesion: 0.12
-Nodes (15): SignalMetricsAnalysisState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, is_2d_run, last_run_label, last_run_seconds (+7 more)
+Nodes (16): AdaptiveSettings, atol, ctrl, ctrl_params, ctrl_replaced, enabled, h0, hmax (+8 more)
 
-### Community 245 - "domain: LS2DResult"
+### Community 280 - "domain: Bifurcation2DResult"
 Cohesion: 0.12
-Nodes (16): LS2DResult, ad_stats, cancelled, error, flags, max_val, min_val, n_exponents (+8 more)
+Nodes (16): Bifurcation2DResult, ad_stats, cancelled, error, flags, max_val, min_val, n_pts (+8 more)
 
-### Community 246 - "domain: SignalMetric"
+### Community 281 - "domain: Dft1DResult"
+Cohesion: 0.12
+Nodes (16): Dft1DResult, ak_cos, bk_sin, cancelled, continuation_reverse, error, flags, freq_hi (+8 more)
+
+### Community 282 - "domain: LLE2DResult"
+Cohesion: 0.12
+Nodes (16): LLE2DResult, ad_stats, cancelled, error, flags, max_val, min_val, n_pts (+8 more)
+
+### Community 283 - "domain: SignalMetric"
 Cohesion: 0.12
 Nodes (16): SignalMetric, SIGM_COUNT, SIGM_HJORTH_COMPLEXITY, SIGM_HJORTH_MOBILITY, SIGM_INT_MAX, SIGM_INT_MEAN, SIGM_INT_MIN, SIGM_INT_RANGE (+8 more)
 
-### Community 247 - "resources: NeuralStdpRule"
-Cohesion: 0.14
-Nodes (16): neuralArcArrive(), neuralArcClip(), neuralArcSpike(), neuralArcTraces(), NeuralStdpRule, aMinus, aPlus, gain (+8 more)
-
-### Community 248 - "desktop: Painter"
-Cohesion: 0.13
-Nodes (11): Painter, anim_time_, compute_start_, font_, glow_tex_, glow_tried_, last_time_, note_size_ (+3 more)
-
-### Community 249 - "ui: dock_layout_process"
-Cohesion: 0.27
-Nodes (11): build(), dock_layout_forget_target(), dock_layout_process(), dock_layout_request(), dock_snap_dragged_split(), find_active_split(), ImGuiWindow, rebuild() (+3 more)
-
-### Community 250 - "domain: Bifurcation2DResult"
-Cohesion: 0.13
-Nodes (15): Bifurcation2DResult, ad_stats, cancelled, error, flags, max_val, min_val, n_pts (+7 more)
-
-### Community 251 - "domain: Dft1DResult"
-Cohesion: 0.13
-Nodes (15): Dft1DResult, ak_cos, bk_sin, cancelled, continuation_reverse, error, flags, freq_hi (+7 more)
-
-### Community 252 - "domain: LLE2DResult"
-Cohesion: 0.13
-Nodes (15): LLE2DResult, ad_stats, cancelled, error, flags, max_val, min_val, n_pts (+7 more)
-
-### Community 253 - "domain: CircuitRunResult"
-Cohesion: 0.13
+### Community 284 - "domain: CircuitSolverStats"
+Cohesion: 0.12
 Nodes (13): CircuitRunResult, error, ok, stats, t, x, CircuitSolverStats, converged_always (+5 more)
 
-### Community 254 - "domain: PhaseSnapshot"
+### Community 285 - "numerics: Card"
+Cohesion: 0.15
+Nodes (15): Coupling, inductors, k, name, Card, line, text, tok (+7 more)
+
+### Community 286 - "storage: session_neural.cpp"
+Cohesion: 0.23
+Nodes (9): jmap_nonempty(), session_from_json_network(), session_to_json_network(), write_network_config(), jarr(), jnum(), neural_settings_key(), write_neural_config() (+1 more)
+
+### Community 287 - "resources: UcudaAdaptState #2"
+Cohesion: 0.12
+Nodes (16): UcudaAdaptState, atol, BP, bst, C, diverged, F0, h (+8 more)
+
+### Community 288 - "plotting: GLuint"
+Cohesion: 0.17
+Nodes (11): compile(), link_program(), link_program_3(), PlotRenderer::compile_shaders(), PlotRenderer::draw_heatmap(), PlotRenderer::draw_line(), PlotRenderer::draw_line_3d(), PlotRenderer::draw_line_3d_cmap() (+3 more)
+
+### Community 289 - "tests: run_tests"
+Cohesion: 0.25
+Nodes (9): active_jobs(), first_text(), snapshot(), inspect_csv(), reject(), run_tests(), validate(), wmain() (+1 more)
+
+### Community 290 - "cuda: PhaseAdaptiveResult"
+Cohesion: 0.18
+Nodes (12): PhaseAdaptiveResult, final_h, hmin_fail, stats, times, traj, computeAdaptiveEndpointNVRTC(), computePhasePortraitsAdaptiveNVRTC() (+4 more)
+
+### Community 291 - "resources: calculateDiscreteModel"
+Cohesion: 0.26
+Nodes (13): calculateDiscreteModel(), networkNodeBad(), curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, orderBadVec(), orderEstimateKernel() (+5 more)
+
+### Community 292 - "cuda: engine_impl.h"
+Cohesion: 0.25
+Nodes (6): ParametricEngine::Impl::run_fastsync(), put_fs_global(), set_fs_anderson_params(), set_fs_cpl_obs(), set_fs_err_var(), BatchControl
+
+### Community 293 - "domain: LS1DResult"
+Cohesion: 0.13
+Nodes (15): LS1DResult, ad_stats, cancelled, classification, continuation_reverse, error, flags, n_exponents (+7 more)
+
+### Community 294 - "domain: PhaseSnapshot"
 Cohesion: 0.13
 Nodes (14): PhaseSnapshot, a, adaptive, decimator, gpu_fmad, h, ic_flat, ic_labels (+6 more)
 
-### Community 255 - "domain: NeuralState"
+### Community 295 - "domain: NeuralPlan"
 Cohesion: 0.13
-Nodes (14): NeuralState, active_config_index, configs, custom_schemes, enabled_builtin_schemes, last_run_label, last_run_seconds, last_run_succeeded (+6 more)
+Nodes (15): NeuralPlan, arcs, degree_max, degree_min, hash, input_view, input_view_dt, input_view_t0 (+7 more)
 
-### Community 256 - "domain: NeuralSweep"
+### Community 296 - "domain: NeuralSweep"
 Cohesion: 0.13
 Nodes (15): NeuralSweep, enabled, hi_text, kind, lo_text, log, param, points_text (+7 more)
 
-### Community 257 - "plotting: GpuLineSeriesSet"
-Cohesion: 0.16
-Nodes (6): GpuLineSeries, point_count, vbo, GpuLineSeriesSet, bbox_data_, series_
-
-### Community 258 - "ui: ScatterClusterCache"
-Cohesion: 0.13
-Nodes (13): ScatterClusterCache, bufs, gen, ids, labels, renumber, src_idx, src_x (+5 more)
-
-### Community 259 - "ui: LNode"
+### Community 297 - "ui: LNode"
 Cohesion: 0.14
 Nodes (12): LNode, a, axis, b, objects, prefs, ratio, selected (+4 more)
 
-### Community 260 - "resources: neural.template.cu"
-Cohesion: 0.17
-Nodes (14): curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, neuralMix(), neuralSpikeRk4(), neuralUniform(), NeuralWeightArgs (+6 more)
+### Community 298 - "ui: ProjectionViews"
+Cohesion: 0.14
+Nodes (11): projection_views(), ProjectionCache, ProjectionViews, fitted_generation, last_frame, view2d, view3d, viewrp (+3 more)
 
-### Community 261 - "analysis: fastsync_session.cpp"
+### Community 299 - "resources: ucuda_bdf.cuh"
+Cohesion: 0.46
+Nodes (12): ucuda_bdf_finite(), ucuda_bdf_fixed_collect(), ucuda_bdf_interp(), ucuda_bdf_lu_apply(), ucuda_bdf_lu_factor(), ucuda_bdf_lu_solve(), ucuda_bdf_run(), ucuda_bdf_start() (+4 more)
+
+### Community 300 - "desktop: hud_theme.h"
+Cohesion: 0.23
+Nodes (13): hud_variant(), apply_style(), backdrop_extremes(), ImGuiStyle, is_light(), is_sith(), look_of(), Variant (+5 more)
+
+### Community 301 - "analysis: fastsync_session.cpp"
 Cohesion: 0.25
 Nodes (8): apply_fastsync_result(), apply_fastsync_trace(), build_fastsync_request(), FastSyncAnalysisSession::poll(), FastSyncAnalysisSession::run(), FastSyncAnalysisSession::run_async(), FastSyncAnalysisSession::run_trace_async(), FastSyncAnalysisSession::start_pending_trace()
 
-### Community 262 - "cuda: CpuMetricsAccum"
-Cohesion: 0.14
-Nodes (13): CpuMetricsAccum, dPrev, mn, mx, n, s1, s2, sd (+5 more)
-
-### Community 263 - "domain: BasinFeature"
+### Community 302 - "domain: BasinFeature"
 Cohesion: 0.14
 Nodes (14): BasinFeature, AvgIntervals, AvgPeaks, LogAvgIntervals, LogAvgPeaks, LogRMSIntervals, LogRMSPeaks, LogStDevIntervals (+6 more)
 
-### Community 264 - "domain: Bifurcation1DResult"
+### Community 303 - "domain: LSPlane"
 Cohesion: 0.14
-Nodes (14): Bifurcation1DResult, ad_stats, bifurcation_points, cancelled, continuation_reverse, error, flags, n_pts (+6 more)
+Nodes (14): LSPlane, Below, Class, Count, Expansion, HypQ, HypQ1, MinRate (+6 more)
 
-### Community 265 - "plotting: AxisInfo"
+### Community 304 - "ui: gui_tree_state.h"
+Cohesion: 0.26
+Nodes (8): apply(), install(), Pairs, read_line(), read_open(), waiting(), write_all(), write_pairs()
+
+### Community 305 - "ui: Request"
 Cohesion: 0.14
-Nodes (13): AxisInfo, display_log, edge_tick_tol, invert, lock, log_scale, name, symlog (+5 more)
+Nodes (14): ReqKind, Apply, None, Preset, Remove, Save, Request, delay (+6 more)
 
-### Community 266 - "plotting: Plot3DView::render"
-Cohesion: 0.24
-Nodes (10): plot_bg_color(), plot_bg_is_custom(), plot_legend_menu(), plot_series_color_spread(), plot_series_colors_changed(), plot_show_menu(), prefs_item(), same_color() (+2 more)
+### Community 306 - "ui: BusyKind"
+Cohesion: 0.14
+Nodes (14): BusyKind, Basins, Bif, Custom, Dft1D, FastSync, LLE, LS (+6 more)
 
-### Community 267 - "resources: NeuralOrderArgs"
+### Community 307 - "resources: NeuralOrderArgs"
 Cohesion: 0.14
 Nodes (14): NeuralOrderArgs, capacity, column, count, dt, first, nNodes, outNode (+6 more)
 
-### Community 268 - "desktop: hud_theme.h"
-Cohesion: 0.23
-Nodes (12): hud_variant(), apply_style(), backdrop_extremes(), ImGuiStyle, is_light(), is_sith(), Variant, Cyan (+4 more)
+### Community 308 - "resources: UcudaBdfStats"
+Cohesion: 0.14
+Nodes (14): UcudaBdfStats, diverged, hmax, hmin, hmin_fail, hsum, max_q, nacc (+6 more)
 
-### Community 269 - "domain: NeuralDeviceModel"
-Cohesion: 0.15
-Nodes (13): neural_device_preset(), neural_device_preset_name(), NeuralDeviceModel, current_text, initial_text, max_text, min_text, params_text (+5 more)
+### Community 309 - "resources: numeric_limits<ucuda::dd>"
+Cohesion: 0.14
+Nodes (14): numeric_limits<ucuda::dd>, digits, digits10, has_infinity, has_quiet_NaN, is_exact, is_iec559, is_integer (+6 more)
 
-### Community 270 - "application: CamoTheme"
+### Community 310 - "resources: numeric_limits<ucuda::qd>"
+Cohesion: 0.14
+Nodes (14): numeric_limits<ucuda::qd>, digits, digits10, has_infinity, has_quiet_NaN, is_exact, is_iec559, is_integer (+6 more)
+
+### Community 311 - "tools: AdaptiveWorkspace"
+Cohesion: 0.18
+Nodes (9): adaptive_lane(), adaptive_run(), AdaptiveWorkspace, done, params, remaining, rows, started (+1 more)
+
+### Community 312 - "desktop: Handle"
+Cohesion: 0.18
+Nodes (4): Handle, clipped, id, rect
+
+### Community 313 - "application: CamoTheme"
 Cohesion: 0.15
 Nodes (13): CamoTheme, kCamoCount, kCamoDdpm, kCamoDpm, kCamoFlecktarn, kCamoFlora, kCamoHud, kCamoHudLight (+5 more)
 
-### Community 271 - "domain: LS1DResult"
-Cohesion: 0.15
-Nodes (13): LS1DResult, ad_stats, cancelled, continuation_reverse, error, flags, n_exponents, n_pts (+5 more)
+### Community 314 - "cuda: host_rqa.cu"
+Cohesion: 0.31
+Nodes (10): rqa::compute(), rqa_entropy(), rqa_masked(), rqaDegKernel(), rqaDiagKernel(), rqaDistKernel(), rqaHistKernel(), rqaMaxKernel() (+2 more)
 
-### Community 272 - "equations: OpCode"
+### Community 315 - "domain: FastSyncPlotWindow"
+Cohesion: 0.17
+Nodes (11): Dft1DPlotWindow, id, label, label_is_manual, members, FastSyncPlotWindow, id, label (+3 more)
+
+### Community 316 - "equations: OpCode"
 Cohesion: 0.15
 Nodes (13): OpCode, OP_ADD, OP_DIV, OP_FUNC1, OP_FUNC2, OP_MUL, OP_NEG, OP_POW (+5 more)
 
-### Community 273 - "numerics: BdfSettings"
+### Community 317 - "equations: RosTab"
 Cohesion: 0.15
-Nodes (12): bdf_eval(), BdfSettings, atol, h0, hfix, hmax, hmin, max_order (+4 more)
+Nodes (13): RosTab, a, alpha, c, d2, d3, gamma, gt (+5 more)
 
-### Community 274 - "numerics: BdfStats"
+### Community 318 - "numerics: BdfStats"
 Cohesion: 0.15
 Nodes (13): BdfStats, diverged, hmax, hmin, hsum, max_q, nacc, nforced (+5 more)
 
-### Community 275 - "platform: FileImageSource"
-Cohesion: 0.17
-Nodes (4): ClipboardImageSource, FileImageSource, path, ImageSource
-
-### Community 276 - "platform: Process"
-Cohesion: 0.26
-Nodes (5): Process, input_, output_, pid_, run()
-
-### Community 277 - "ui: draw_custom_workspace_panel"
+### Community 319 - "ui: ImGuiID"
 Cohesion: 0.22
-Nodes (7): custom_win_suffix(), ws_dock_id(), dock_layout_has_request(), dock_layout_request_saved(), draw_custom_controls_panel(), draw_custom_mode_layout(), draw_custom_workspace_panel()
+Nodes (11): dock_keep_split_ratios(), dock_layout_forget_target(), dock_layout_has_request(), dock_layout_request(), dock_layout_request_saved(), dock_snap_dragged_split(), find_active_split(), ImGuiWindow (+3 more)
 
-### Community 278 - "ui: Request"
-Cohesion: 0.15
-Nodes (13): ReqKind, Apply, None, Preset, Remove, Save, Request, delay (+5 more)
+### Community 320 - "ui: BuildCtx"
+Cohesion: 0.21
+Nodes (9): build(), BuildCtx, created, factory, first_leaf, matched, missing, rebuild() (+1 more)
 
-### Community 279 - "ui: fastsync.cpp"
-Cohesion: 0.32
-Nodes (8): draw_fastsync_controls(), draw_fs_members_list(), draw_fs_plot_windows_manager(), draw_fs_type_combo(), draw_fs_window_menu(), fs_draw_point_marker(), fs_method_of(), fs_pick_point()
-
-### Community 280 - "desktop: Handle"
+### Community 321 - "application: string"
 Cohesion: 0.20
-Nodes (5): width, Handle, clipped, id, rect
+Nodes (5): RhsPreview, error, key, text, SystemEditor::rhs_preview()
 
-### Community 281 - "desktop: string"
+### Community 322 - "domain: Kind"
+Cohesion: 0.17
+Nodes (12): Kind, Basins, Bif1D_X, Bif1D_Y, Bif2D, LLE1D_X, LLE1D_Y, LLE2D (+4 more)
+
+### Community 323 - "domain: net_default_law"
 Cohesion: 0.20
-Nodes (3): MenuActions, reset, restore
+Nodes (10): net_default_law(), NetCouplingLaw, expr, name, NetEdge, bidirectional, from, law (+2 more)
 
-### Community 282 - "numerics: circuit_simulate"
-Cohesion: 0.17
-Nodes (11): CircuitVSource, node, volt, circuit_simulate(), CircuitSolver::set_initial_variables(), load_reference(), RefRow, t (+3 more)
+### Community 324 - "domain: stability_contour"
+Cohesion: 0.18
+Nodes (10): stability_bound_field(), stability_contour(), StabilityContour, n_lines, xy, OrderBoundsEntry, contour, data (+2 more)
 
-### Community 283 - "domain: Result"
-Cohesion: 0.17
-Nodes (10): Result, dist_max, dt, eps_used, error, metrics, n, ok (+2 more)
+### Community 325 - "equations: CompositionSpec"
+Cohesion: 0.18
+Nodes (10): CompositionSpec, base, gammas, label, dae_nx_tag(), ExtrapolationSpec, base, label (+2 more)
 
-### Community 284 - "domain: NewtonSettings"
-Cohesion: 0.36
-Nodes (10): cd_fp_append_slot(), cd_fp_iters_from_text(), newton_iters_from_text(), newton_tol_from_text(), NewtonSettings, full, max_iters, tol (+2 more)
-
-### Community 285 - "plotting: PlotSeriesInput3D"
+### Community 326 - "plotting: PlotSeriesInput3D"
 Cohesion: 0.17
 Nodes (10): PlotSeriesInput3D, cmap_reverse, cmax, cmin, color, colormap, label, n_points (+2 more)
 
-### Community 286 - "storage: record_from_json"
-Cohesion: 0.32
-Nodes (5): JParser, i, s, record_from_json(), SystemLibrary::list()
+### Community 327 - "ui: AdaptiveUiOpt"
+Cohesion: 0.15
+Nodes (11): AdaptiveUiOpt, kAdUiInterp, kAdUiMaxPts, kAdUiMinMax, kAdUiRaw, kAdUiRenorm, PhaseSeriesStyle, as_point (+3 more)
 
-### Community 287 - "ui: OrderCurveData"
+### Community 328 - "ui: IntegrationFields"
 Cohesion: 0.17
-Nodes (10): builtin_scheme_order(), OrderCurveData, bufs, colors, got_x, labels, markers, tags (+2 more)
+Nodes (11): IntegrationFields, adaptive, adaptive_opts, cd_fp_iters, h, max_value, newton, pre_scaller (+3 more)
 
-### Community 288 - "ui: LibraryListCache"
+### Community 329 - "ui: RunAllGroup"
+Cohesion: 0.17
+Nodes (11): HeatmapToolbarOpts, extras, extras_tail, persist_colormap, show_swap, RunAllGroup, enqueue, label (+3 more)
+
+### Community 330 - "ui: LibraryListCache"
 Cohesion: 0.17
 Nodes (10): LibraryListCache, custom_counts, filled_at, names, sel_desc, sel_name, sel_ok, sel_rec (+2 more)
 
-### Community 289 - "resources: NeuralMeanArgs"
+### Community 331 - "resources: NeuralMeanArgs"
 Cohesion: 0.17
 Nodes (12): NeuralMeanArgs, groupPop, groupStart, nGroups, nNodes, nVars, out, out2 (+4 more)
 
-### Community 290 - "analysis: BasinsPhaseSlot"
-Cohesion: 0.18
-Nodes (8): BasinsPhaseSlot, cells, has_result, pending_signature, pending_since, phase, run_inputs_signature, run_signature
+### Community 332 - "resources: NeuralStdpRule"
+Cohesion: 0.17
+Nodes (12): NeuralStdpRule, aMinus, aPlus, gain, hMinus, hPlus, muMinus, muPlus (+4 more)
 
-### Community 291 - "application: PrewarmWatch"
+### Community 333 - "tools: vector_clv.py"
+Cohesion: 0.32
+Nodes (7): angles(), backward(), Classification, dot(), largest_eigenvalue(), seed(), unit()
+
+### Community 334 - "ui: ImGuiDockNode"
+Cohesion: 0.35
+Nodes (10): axis_len(), capture(), chain_items(), collect_separators(), count_leaves(), equalize(), has_window(), node_inside() (+2 more)
+
+### Community 336 - "application: PrewarmWatch"
 Cohesion: 0.24
 Nodes (6): PrewarmWatch, changed_at, fired, kRemembered, pending, sigs
 
-### Community 292 - "domain: OrderAxis"
+### Community 337 - "application: ParamGroupsUi"
 Cohesion: 0.18
-Nodes (11): OrderAxis, hi, index, kind, lo, log_scale, n_pts, OrderAxisKind (+3 more)
+Nodes (10): ParamGroupsUi, filter, kind, kind_req, new_path, open, rename_from, rename_to (+2 more)
 
-### Community 293 - "domain: stability_contour"
-Cohesion: 0.20
-Nodes (9): stability_bound_field(), stability_contour(), StabilityContour, n_lines, xy, OrderBoundsEntry, contour, gen (+1 more)
-
-### Community 295 - "plotting: PlotCamera3D"
-Cohesion: 0.18
-Nodes (6): PlotCamera3D, aspect, distance, phi, target, theta
-
-### Community 296 - "ui: gui_tree_state.h"
-Cohesion: 0.33
-Nodes (5): Pairs, read_line(), read_open(), write_all(), write_pairs()
-
-### Community 297 - "ui: DockWindowFactory"
+### Community 339 - "ui: DockWindowFactory"
 Cohesion: 0.18
 Nodes (8): DockWindowFactory, apply_matched, available_windows, create, describe, load_state, resolve, save_state
 
-### Community 298 - "desktop: Options"
-Cohesion: 0.20
-Nodes (10): Options, enabled, filter, height, keep_open, list, out_dir, script (+2 more)
+### Community 340 - "ui: Act"
+Cohesion: 0.18
+Nodes (11): Act, Add, Del, Down, Dup, NewView, None, RemoveView (+3 more)
 
-### Community 299 - "analysis: dft_session.cpp"
-Cohesion: 0.29
-Nodes (4): apply_dft1d_result(), build_dft1d_request(), Dft1DAnalysisSession::run(), Dft1DAnalysisSession::run_async()
+### Community 341 - "resources: UcudaLyapClones"
+Cohesion: 0.18
+Nodes (9): UcudaLyapClones, active, Ec, F, Fc, nlo, rtol, y (+1 more)
 
-### Community 300 - "domain: NetTopology"
+### Community 342 - "tools: calculate #2"
+Cohesion: 0.31
+Nodes (3): calculate(), job(), Network
+
+### Community 344 - "desktop: string"
+Cohesion: 0.24
+Nodes (4): MenuActions, reset, restore, options
+
+### Community 345 - "domain: NetTopology"
 Cohesion: 0.20
 Nodes (10): net_topology_name(), NetTopology, AllToAll, Chain, Custom, Grid, King, Ring (+2 more)
 
-### Community 302 - "application: ParamGroupsUi"
-Cohesion: 0.20
-Nodes (10): ParamGroupsUi, filter, kind, kind_req, new_path, open, rename_from, rename_to (+2 more)
-
-### Community 303 - "domain: ProjType"
+### Community 346 - "domain: ProjType"
 Cohesion: 0.20
 Nodes (10): ProjType, ContinuationDiagram, FeatureDiagram, Phase2D, Phase3D, RecurrencePlot, Rejections, StepSize (+2 more)
 
-### Community 304 - "plotting: plot_camera_3d.cpp"
-Cohesion: 0.22
-Nodes (3): mat_mul(), PlotCamera3D::build_mvp(), project_to_screen()
+### Community 347 - "numerics: SpiceImportOptions"
+Cohesion: 0.20
+Nodes (8): SpiceImportOptions, base_dir, ideal_bjts, ideal_diodes, ideal_opamps, no_junction_caps, nullor_gain_min, vcvs_as_nullor
 
-### Community 305 - "resources: NeuralObserveArgs"
+### Community 348 - "resources: NeuralObserveArgs"
 Cohesion: 0.20
 Nodes (10): NeuralObserveArgs, nNodes, nodes, nSel, nVars, out, pad, state (+2 more)
 
-### Community 306 - "application: ParametricQueueItem"
+### Community 349 - "resources: UcudaBdfParams"
+Cohesion: 0.20
+Nodes (10): UcudaBdfParams, h0, hfix, hmax, hmin, maxk, nfull, nmax (+2 more)
+
+### Community 350 - "desktop: beam"
+Cohesion: 0.33
+Nodes (5): beam(), Tint, body, core, flame
+
+### Community 351 - "domain: AdaptiveCtrlPreset"
 Cohesion: 0.22
-Nodes (9): Kind, Bifurcation, LLE, LS, Metrics, ParametricQueueItem, index, kind (+1 more)
+Nodes (9): AdaptiveCtrlPreset, body, hairer_rules, kind, name, pars, prep, tip (+1 more)
 
-### Community 307 - "cuda: CpuExtremaInterp"
+### Community 352 - "domain: PeakConfig"
 Cohesion: 0.22
-Nodes (8): CpuExtremaInterp, haveMax, haveMin, mn, mx, n, y0, y1
+Nodes (9): clamp_peak_config(), PeakConfig, do_calculate_peaks, do_interpolate_peaks, eps_fixed_point, eps_interPeak_delta, eps_peak_delta, max_amount_of_peaks (+1 more)
 
-### Community 308 - "numerics: EmittedKernel"
-Cohesion: 0.22
-Nodes (7): EmittedKernel, body, comp, n_caps, n_comp, n_vars, size
-
-### Community 309 - "plotting: GpuLineSeriesSet3D"
-Cohesion: 0.25
-Nodes (3): GpuLineSeriesSet3D, bbox_data_, series_
-
-### Community 310 - "resources: NeuralFeedbackArgs"
+### Community 354 - "resources: NeuralFeedbackArgs"
 Cohesion: 0.22
 Nodes (9): NeuralFeedbackArgs, channels, cols, K, M, out, row, w (+1 more)
 
-### Community 311 - "resources: UcudaLyapClones"
-Cohesion: 0.22
-Nodes (9): UcudaLyapClones, active, Ec, F, Fc, nlo, rtol, y (+1 more)
+### Community 355 - "resources: UCUDA_HD"
+Cohesion: 0.53
+Nodes (7): ucuda_ad_advance_to(), ucuda_ad_eval(), ucuda_ad_init(), ucuda_ad_restart(), ucuda_ad_step(), ucuda_bdf_begin(), ucuda_bdf_sync()
 
-### Community 312 - "desktop: Flight"
+### Community 356 - "desktop: Flight"
 Cohesion: 0.25
 Nodes (8): Flight, dir, haze, n, off, s, seed, v
 
-### Community 313 - "domain: RegimeCounts"
+### Community 358 - "domain: AdaptiveCtrlInfo"
 Cohesion: 0.25
-Nodes (8): RegimeCounts, data, fp, gen, osc, size, stopped, unb
+Nodes (8): AdaptiveCtrlInfo, body, id, name, npar, par, prep, tip
 
-### Community 314 - "equations: CdKind"
+### Community 359 - "domain: AdaptiveCtrlResolved"
+Cohesion: 0.25
+Nodes (8): AdaptiveCtrlResolved, body, def, hairer_rules, id, par, tip, user
+
+### Community 360 - "domain: NetNode"
+Cohesion: 0.25
+Nodes (7): NetNode, initial_conditions, label, param_values, symmetry_s, ui_x, ui_y
+
+### Community 361 - "equations: CdKind"
 Cohesion: 0.25
 Nodes (8): CdKind, Cx, Cx4, Cx4s3, Cx4s4, Cx4ss01, Cx4ss10, Real
 
-### Community 315 - "plotting: PointMarker"
+### Community 362 - "plotting: PointMarker"
 Cohesion: 0.25
 Nodes (8): PointMarker, Circle, Cross, Diamond, Plus, Square, TriangleDown, TriangleUp
 
-### Community 316 - "plotting: prefs_write_all"
-Cohesion: 0.36
-Nodes (5): prefs_default(), prefs_read_line(), prefs_read_open(), prefs_write_all(), legend_placement_default()
+### Community 363 - "storage: copy_precision"
+Cohesion: 0.43
+Nodes (6): autosave_precision(), copy_precision(), copy_precision_file(), copy_precision_inputs(), with_suffix(), main()
 
-### Community 317 - "ui: BifurcationPointGrid"
+### Community 364 - "ui: SplitMemo"
 Cohesion: 0.25
-Nodes (8): BifurcationPointGrid, columns, hi, lo, log, nodes, reverse, swap_axes
+Nodes (7): assign_chain(), split_memo(), SplitMemo, c0, c1, len, ratio
 
-### Community 318 - "resources: NeuralLyapArgs"
+### Community 365 - "ui: TreeColumn"
+Cohesion: 0.25
+Nodes (8): TreeColumn, AddColumn, CloseColumn, DuplicateColumn, LevelColumn, NodeColumn, PowerColumn, TreeColumnCount
+
+### Community 366 - "tools: precision_scope"
+Cohesion: 0.25
+Nodes (4): precision_scope, flags, hi, lo
+
+### Community 367 - "resources: NeuralLyapArgs"
 Cohesion: 0.25
 Nodes (8): NeuralLyapArgs, dist, groupStart, nGroups, nNodes, scale, state, neuralLyapKernel()
 
-### Community 320 - "analysis: tree_leaf_window_key"
-Cohesion: 0.33
-Nodes (5): TreeSession::leaf_window_visible(), TreeSession::open_or_add_leaf_window(), TreeSession::remove_extra_view(), TreeSession::show_leaf_window(), tree_leaf_window_key()
+### Community 370 - "desktop: .next_tab"
+Cohesion: 0.29
+Nodes (3): ModeButton, label, mode
 
-### Community 321 - "application: PendingScreenshot"
+### Community 371 - "analysis: Stream"
+Cohesion: 0.38
+Nodes (3): mix64(), Stream, s
+
+### Community 372 - "application: PendingScreenshot"
 Cohesion: 0.29
 Nodes (7): PendingScreenshot, active, frames_left, max_x, max_y, min_x, min_y
 
-### Community 322 - "application: ThemeColorSlot"
+### Community 373 - "application: ThemeColors"
+Cohesion: 0.33
+Nodes (3): ThemeColors, rgb, set
+
+### Community 374 - "application: ThemeColorSlot"
 Cohesion: 0.29
 Nodes (7): ThemeColorSlot, kThemeAccent, kThemeBg, kThemeColorCount, kThemeFrame, kThemePlotBg, kThemeText
 
-### Community 323 - "cuda: engine_fastsync.cpp"
-Cohesion: 0.71
-Nodes (4): put_fs_global(), set_fs_anderson_params(), set_fs_cpl_obs(), set_fs_err_var()
-
-### Community 324 - "domain: CircuitMultiplier"
+### Community 375 - "domain: CircuitMultiplier"
 Cohesion: 0.29
 Nodes (7): CircuitMultiplier, out, x1, x2, y1, y2, z
 
-### Community 325 - "domain: GridInfo"
+### Community 376 - "domain: GridInfo"
 Cohesion: 0.29
 Nodes (7): GridInfo, height, width, x_max, x_min, y_max, y_min
 
-### Community 326 - "plotting: PlotShowItems"
+### Community 377 - "plotting: PlotShowItems"
 Cohesion: 0.29
 Nodes (7): PlotShowItems, PlotShowAxes2D, PlotShowAxes3D, PlotShowColorbar, PlotShowGrid, PlotShowLegend, PlotShowSmooth
 
-### Community 327 - "plotting: PlotRenderer::PlotRenderer"
+### Community 378 - "plotting: PlotRenderer::PlotRenderer"
 Cohesion: 0.29
 Nodes (3): PlotRenderer::ensure_fbo(), PlotRenderer::ensure_polyline_aux(), PlotRenderer::PlotRenderer()
 
-### Community 328 - "plotting: ImU32"
-Cohesion: 0.62
-Nodes (6): plot_col_axis(), plot_col_border(), plot_col_grid(), plot_col_text(), plot_contrast_active(), plot_light_theme()
+### Community 379 - "storage: session_to_json_dft1d_windows"
+Cohesion: 0.57
+Nodes (4): session_from_json_dft1d_windows(), session_from_json_fastsync_windows(), session_to_json_dft1d_windows(), session_to_json_fastsync_windows()
 
-### Community 329 - "ui: dock_layout_menu"
-Cohesion: 0.38
-Nodes (6): dock_layout_menu(), file_stem(), has_file(), layouts_dir(), mode_dir(), refresh_saved()
+### Community 380 - "ui: string"
+Cohesion: 0.43
+Nodes (5): id_of(), label_of(), Matcher, avail, tree_windows
 
-### Community 330 - "resources: lyapunov_adaptive_part.cu"
+### Community 381 - "resources: lle1dContinuationKernel"
+Cohesion: 0.48
+Nodes (5): curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, lle1dContinuationKernel()
+
+### Community 382 - "resources: lyapunov_adaptive_part.cu"
 Cohesion: 0.38
 Nodes (4): lyapunovLLEAdContCUDA(), lyapunovLLEAdCUDA(), lyapunovLSAdContCUDA(), lyapunovLSAdCUDA()
 
-### Community 331 - "desktop: .next_tab"
-Cohesion: 0.33
-Nodes (3): ModeButton, label, mode
+### Community 383 - "resources: NeuralWeightArgs"
+Cohesion: 0.29
+Nodes (7): NeuralWeightArgs, arcs, n, out, pad, w, neuralWeightKernel()
 
-### Community 332 - "analysis: ClassSteps"
+### Community 384 - "tests: NgVec"
+Cohesion: 0.29
+Nodes (7): NgVec, v_compdata, v_flags, v_length, v_name, v_realdata, v_type
+
+### Community 386 - "ui: dock_unhide_all_on_modifier"
+Cohesion: 0.33
+Nodes (4): dock_unhide_all_on_modifier(), set_tab_bars_hidden(), unhide_requested(), window_menu()
+
+### Community 387 - "analysis: ClassSteps"
 Cohesion: 0.33
 Nodes (6): ClassSteps, bin, bins, cycle, rest, stim
 
-### Community 334 - "application: OcrState"
+### Community 388 - "application: OcrState"
 Cohesion: 0.33
 Nodes (5): OcrState, Done, Failed, Idle, Running
 
-### Community 335 - "domain: AdaptiveAxisKind"
+### Community 389 - "cuda: PhaseCompilation"
+Cohesion: 0.33
+Nodes (3): PhaseCompilation, module, program
+
+### Community 390 - "domain: computePhasePortraitCPU_adaptive"
+Cohesion: 0.33
+Nodes (4): UcudaCtrlCustomFn, UcudaCtrlPrepFn, computePhasePortraitCPU_adaptive(), int_scheme_supports_adaptive()
+
+### Community 391 - "domain: TreeLSLayer"
+Cohesion: 0.33
+Nodes (6): TreeLSLayer, Class, Expansion, Hyper, Pseudo, Speed
+
+### Community 392 - "domain: AdaptiveAxisKind"
 Cohesion: 0.33
 Nodes (6): AdaptiveAxisKind, kAdAxisAtol, kAdAxisCtrl, kAdAxisRtol, kAdAxisSystem, kAdAxisTol
 
-### Community 336 - "numerics: Inductor"
+### Community 393 - "numerics: DopriTable"
+Cohesion: 0.33
+Nodes (5): dopri_table(), DopriTable, B, M, step_dopri78()
+
+### Community 394 - "numerics: Inductor"
 Cohesion: 0.33
 Nodes (6): Inductor, a, b, name, p, row
 
-### Community 337 - "plotting: GpuLineSeries3D"
-Cohesion: 0.33
-Nodes (4): GpuLineSeries3D, point_count, vbo, vbo_val
+### Community 395 - "storage: tree_state_to_json"
+Cohesion: 0.60
+Nodes (3): read_shared_cfg(), tree_state_from_json(), tree_state_to_json()
 
-### Community 339 - "plotting: InkBox"
-Cohesion: 0.33
-Nodes (6): InkBox, skew, top, top_center, x0, x1
-
-### Community 340 - "ui: DockLayoutPreset"
+### Community 396 - "ui: DockLayoutPreset"
 Cohesion: 0.33
 Nodes (6): DockLayoutPreset, kDockColumns, kDockGrid, kDockPresetCount, kDockRows, kDockTabs
 
-### Community 341 - "resources: lle1dContinuationKernel"
-Cohesion: 0.60
-Nodes (5): curand_init(), curand_uniform(), curandState_t, curandStateXORWOW_t, lle1dContinuationKernel()
-
-### Community 342 - "?: main"
-Cohesion: 0.40
-Nodes (3): main(), read(), rt()
-
-### Community 343 - "desktop: ShipDef"
+### Community 397 - "desktop: ShipDef"
 Cohesion: 0.40
 Nodes (5): ShipDef, off, s, seed, v
 
-### Community 344 - "domain: OrderStatus"
+### Community 399 - "domain: OrderStatus"
 Cohesion: 0.40
 Nodes (5): OrderStatus, ORDER_ST_DIVERGED, ORDER_ST_FLOOR, ORDER_ST_NOCONTRACT, ORDER_ST_OK
 
-### Community 345 - "numerics: ErkTable"
-Cohesion: 0.40
-Nodes (4): ErkTable, B, M, S
-
-### Community 347 - "plotting: SeriesPaletteId"
+### Community 401 - "plotting: SeriesPaletteId"
 Cohesion: 0.40
 Nodes (5): SeriesPaletteId, kSeriesPaletteCount, kSeriesPaletteDeep, kSeriesPaletteGem12, kSeriesPaletteGlow12
 
-### Community 348 - "plotting: ToolbarMenuEntry"
+### Community 402 - "resources: UcudaLyapClones #2"
 Cohesion: 0.40
-Nodes (4): set_screenshot_request_sink(), ToolbarMenuEntry, frame, items
+Nodes (5): UcudaLyapClones, active, C, ws, y
 
-### Community 349 - "plotting: MathMark"
+### Community 403 - "tests: PhaseModule"
 Cohesion: 0.40
-Nodes (5): MathMark, r, x0, x1, y
+Nodes (5): PhaseModule, engine, ready, setup_ms, step
 
-### Community 350 - "plotting: Style"
-Cohesion: 0.40
-Nodes (5): Style, italic, script, tex, upright
+### Community 404 - "tools: advance"
+Cohesion: 0.80
+Nodes (3): advance(), error2(), wide_sync()
 
-### Community 351 - "ui: SplitMemo"
-Cohesion: 0.40
-Nodes (5): SplitMemo, c0, c1, len, ratio
-
-### Community 352 - "application: LibraryEditMode"
+### Community 405 - "application: LibraryEditMode"
 Cohesion: 0.50
 Nodes (4): LibraryEditMode, AddNew, EditExisting, None
 
-### Community 353 - "application: InputMode"
+### Community 406 - "application: InputMode"
 Cohesion: 0.50
 Nodes (4): InputMode, Image, Latex, Plain
 
-### Community 354 - "equations: ImplicitKind"
+### Community 409 - "equations: ImplicitKind"
 Cohesion: 0.50
 Nodes (4): ImplicitKind, ComplexEuler, Euler, Midpoint
 
-### Community 355 - "equations: SchemeRow"
+### Community 411 - "numerics: Edge"
 Cohesion: 0.50
-Nodes (4): SchemeRow, name, order, symmetric
+Nodes (4): Edge, a, b, name
 
-### Community 356 - "numerics: DopriTable"
-Cohesion: 0.50
-Nodes (3): DopriTable, B, M
-
-### Community 357 - "plotting: MathExtent"
-Cohesion: 0.50
-Nodes (4): MathExtent, ascent, descent, width
-
-### Community 359 - "tests: AnalysisCase"
-Cohesion: 0.50
-Nodes (4): AnalysisCase, cpu, gpu, name
-
-### Community 360 - "vcpkg.json: vcpkg.json"
+### Community 415 - "vcpkg.json: vcpkg.json"
 Cohesion: 0.50
 Nodes (3): dependencies, name, version-string
 
-### Community 362 - "plotting: LogAxisTick"
+### Community 419 - "domain: AdaptiveUserCtrlKind"
+Cohesion: 0.67
+Nodes (3): AdaptiveUserCtrlKind, kUserCtrlBody, kUserCtrlFilter
+
+### Community 420 - "plotting: LogAxisTick"
 Cohesion: 0.67
 Nodes (3): LogAxisTick, major, value
 
-### Community 363 - "plotting: PrefsField"
-Cohesion: 0.67
-Nodes (3): PrefsField, key, PlotWindowPrefs
-
 ## Knowledge Gaps
-- **5902 isolated node(s):** `i`, `kv`, `order`, `name`, `var` (+5897 more)
-  These have ≤1 connection - possible missing edges. (Counts symbols only; 7000 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **27 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **6241 isolated node(s):** `light`, `veil`, `popup`, `text`, `frame` (+6236 more)
+  These have ≤1 connection - possible missing edges. (Counts symbols only; 7552 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **34 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `map` connect `domain: map` to `application: AppModel`, `ui: plot_widgets.cpp`, `ui: item_w`, `tests: compare`, `application: SystemEditor`, `?: algorithm`, `equations: adaptive_codegen.cpp`, `plotting: Plot3DView::render`, `ui: gui_common.h`, `tests: dae_test.cpp`, `ui: field_names.cpp`, `numerics: SpiceImportResult`, `domain: FastSyncConfig`, `ui: readable_text`, `application: BroadcastField`, `numerics: kicad_test.cpp`, `analysis: PhaseRunInputs`, `ui: widgets.cpp`, `domain: SystemRecord`, `domain: BifurcationDiagramConfig`, `domain: NetworkState`, `numerics: Builder`, `storage: record_from_json`, `application: app_queues.cpp`, `domain: OrderConfig`, `domain: CustomTabSharedConfig`, `domain: param_groups.h`, `plotting: plot_legend.cpp`, `equations: codegen_scheme`, `ui: gui_tree_state.h`, `application: string #2`, `plotting: plot_axis.cpp`, `analysis: custom_session.cpp`, `.agents: ucuda_run.cpp`, `domain: LSCurveConfig`, `analysis: TreeSession`, `equations: Parser`, `domain: BasinsConfig`, `tests: library_test.cpp`, `plotting: PlotWindowPrefs`, `analysis: tree_session.cpp`, `application: TrajTimeEstimator`, `tests: artifacts.h`, `domain: Dft1DConfig`, `domain: LLECurveConfig`, `domain: PhaseAnalysisState`, `numerics: Deck`, `domain: NeuralGraph`, `numerics: string`, `domain: SignalMetricsConfig`, `domain: BasinsAnalysisState`, `tests: spice_test.cpp`, `equations: DaeSystem`, `domain: NeuralSource`, `application: AppSettings`, `domain: NetworkConfig`, `analysis: network_session.cpp`, `storage: session_json.cpp`, `equations: sysparse.cpp`, `desktop: Sweep`, `storage: system_library.cpp`, `storage: JP`?**
-  _High betweenness centrality (0.192) - this node is a cross-community bridge._
-- **What connects `i`, `kv`, `order` to the rest of the system?**
-  _5902 weakly-connected nodes found - possible missing edges._
+- **Why does `AppModel` connect `application: AppModel` to `ui: item_w`, `domain: vector`, `analysis: BifurcationAnalysisSession`, `ui: plot_widgets.cpp`, `analysis: TreeSession`, `application: app_queues.cpp`, `ui: draw_projection_windows`, `ui: gui_common.h`, `analysis: OrderAnalysisSession`, `ui: GuiCallbacks`, `application: app_broadcast.cpp`, `ui: tree_tab.cpp`, `application: TrajTimeEstimator`, `ui: neural.cpp`, `ui: widgets.cpp`, `desktop: LiveUi`, `desktop: ui_test_script.cpp`, `analysis: NeuralSession`, `ui: draw_library_editor`, `domain: BifurcationAnalysisState`, `desktop: Bridge`, `cuda: EngineSources`, `analysis: needs_worker`, `analysis: CustomSession`, `domain: OrderPlotWindow`, `plotting: register_tests`, `desktop: .request`, `analysis: custom_session.cpp`, `analysis: BasinsAnalysisSession`, `analysis: neural_results_test.cpp`, `ui: draw_gui`, `ui: ParametricPlotWindow`, `application: BroadcastTab`, `tests: architecture_test.cpp`, `analysis: NetworkSession`, `application: NetworkViewState`, `ui: draw_fastsync_plot_cfg`, `analysis: FastSyncAnalysisSession`, `application: AppMode`, `tests: tree_test.cpp`, `application: app_model.cpp`, `domain: FastSyncPlotWindow`, `application: PrewarmWatch`, `application: PendingScreenshot`, `application: LibraryEditMode`?**
+  _High betweenness centrality (0.073) - this node is a cross-community bridge._
+- **Are the 53 inferred relationships involving `AppModel` (e.g. with `.dispatch()` and `.poll()`) actually correct?**
+  _`AppModel` has 53 INFERRED edges - model-reasoned connections that need verification._
+- **What connects `light`, `veil`, `popup` to the rest of the system?**
+  _6241 weakly-connected nodes found - possible missing edges._
 - **Should `application: AppModel` be split into smaller, more focused modules?**
-  _Cohesion score 0.01092896174863388 - nodes in this community are weakly interconnected._
-- **Why does `numb` connect `resources: numb` to `cuda: PeakStream`, `resources: neural.template.cu`, `resources: ucuda_adaptive.cuh`, `cuda: CpuMetricsAccum`, `domain: BasinsRequest`, `cuda: configCUDA.h`, `resources: ucuda_hp.h`, `resources: NeuralOrderArgs`, `resources: PeakStreamNU`, `cuda: EngineModuleBuilder::build_module`, `cuda: fail`, `resources: NeuralMeanArgs`, `resources: cudaLibrary.cuh`, `domain: FastSyncRequest`, `numerics: krs_cpu.cpp`, `cuda: KrsCpuStep`, `resources: NeuralObserveArgs`, `cuda: CpuExtremaInterp`, `resources: NeuralFeedbackArgs`, `resources: UcudaLyapClones`, `numerics: SystemEvaluator`, `resources: MetricsAccum`, `numerics: CpuAdaptiveKrs`, `cuda: fastsync.cuh`, `resources: NeuralLyapArgs`, `resources: NeuralSpikeArgs`, `resources: isinf`, `resources: lle1dContinuationKernel`, `analysis: order_session.cpp`, `cuda: NvrtcEngine::run_adaptive_endpoint`, `cuda: MetricsAxes`, `resources: NeuralStepArgs`, `resources: UcudaCtlConst`, `resources: NeuralStdpRule`, `domain: Config`?**
-  _High betweenness centrality (0.087) - this node is a cross-community bridge._
+  _Cohesion score 0.010753768844221105 - nodes in this community are weakly interconnected._
+- **Why does `PlotRenderer` connect `plotting: PlotRenderer` to `ui: item_w`, `domain: vector`, `ui: plot_widgets.cpp`, `ui: GuiCallbacks`, `plotting: HeatmapView::render`, `ui: neural.cpp`, `plotting: plot_renderer.cpp`, `ui: BasinsPlotViews`, `ui: LeafViews`, `ui: draw_fastsync_plot_cfg`, `plotting: GLuint`, `plotting: PlotRenderer::PlotRenderer`, `plotting: PlotRenderer::draw_line_capsules_2d`?**
+  _High betweenness centrality (0.032) - this node is a cross-community bridge._
 - **Should `cuda: EngineModuleCache` be split into smaller, more focused modules?**
-  _Cohesion score 0.016016160450183968 - nodes in this community are weakly interconnected._
-- **Why does `AppModel` connect `application: AppModel` to `ui: item_w`, `analysis: TrajWork`, `domain: FastSyncPlotWindow`, `domain: map`, `application: BroadcastField`, `application: app_queues.cpp`, `application: PrewarmWatch`, `analysis: BasinsAnalysisSession`, `ui: ParametricPlotWindow`, `application: ParametricQueueItem`, `analysis: TreeSession`, `application: NetworkViewState`, `application: TrajTimeEstimator`, `application: PendingScreenshot`, `domain: Kind`, `domain: OrderPlotWindow`, `analysis: FastSyncAnalysisSession`, `analysis: LLEAnalysisSession`, `analysis: LyapunovSpectrumAnalysisSession`, `analysis: CustomSession`, `application: AppMode`, `application: NeuralViewState`, `analysis: BifurcationAnalysisSession`, `analysis: Dft1DAnalysisSession`, `application: LibraryEditMode`, `analysis: SignalMetricsAnalysisSession`, `application: BasinsQueueItem`, `application: Dft1DQueueItem`, `application: FastSyncQueueItem`, `application: NetworkQueueItem`, `application: OrderQueueItem`, `analysis: OrderAnalysisSession`?**
-  _High betweenness centrality (0.071) - this node is a cross-community bridge._
-- **Should `ui: plot_widgets.cpp` be split into smaller, more focused modules?**
-  _Cohesion score 0.04047583420619482 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.0170917225950783 - nodes in this community are weakly interconnected._
+- **Why does `TreeWorkspaceTab` connect `domain: AnalysisTree` to `domain: vector`, `domain: TreeNodeKind`?**
+  _High betweenness centrality (0.031) - this node is a cross-community bridge._

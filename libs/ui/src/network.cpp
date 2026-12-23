@@ -444,7 +444,8 @@ void draw_network_controls(AppModel& model, SystemLibrary& lib) {
     if (!s.monolithic_error.empty()) draw_error_box("##net_monolithic_error", s.monolithic_error);
 
     draw_scheme_combo("scheme", c.scheme, s.custom_schemes, {}, &s.enabled_builtin_schemes,
-                      nullptr, s.sys.is_map, &s.wrapper_schemes);
+                      nullptr, s.sys.is_map, &s.wrapper_schemes, true, false);
+    draw_numeric_precision(c.numeric_precision, c.result.precision_output, true);
 
     IntegrationFields f;
     f.h           = &c.h_text;

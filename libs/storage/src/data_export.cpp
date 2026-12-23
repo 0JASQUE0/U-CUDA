@@ -4,10 +4,108 @@
 #include "ucuda/domain/configCUDA.h"         // set_precision
 
 #include <iomanip>
+#include <filesystem>
 #include <cstddef>
 #include <cmath>
 
 namespace data_export {
+
+namespace {
+namespace fs = std::filesystem;
+
+fs::path with_suffix(fs::path base, const std::string& suffix)
+{
+    base += suffix;
+    return base;
+}
+
+void copy_precision_file(const fs::path& src, const fs::path& dest)
+{
+    std::error_code ec;
+    if (fs::equivalent(src, dest, ec)) return;
+    fs::copy_file(src, dest, fs::copy_options::overwrite_existing);
+}
+
+void copy_precision_inputs(const fs::path& dir, const fs::path& base)
+{
+    const auto job = dir / "job.txt";
+    copy_precision_file(job, with_suffix(base, "_job.txt"));
+    copy_precision_file(dir / "meta.json", with_suffix(base, "_meta.json"));
+    // The job contains the actual parameters before conversion to display doubles.
+    std::ifstream input(job);
+    std::ofstream config(with_suffix(base, "_config.csv"));
+    config << "key,value\n";
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto sep = line.find('=');
+        if (sep == std::string::npos) throw std::runtime_error("Invalid job.txt");
+        config << line.substr(0, sep) << ',' << std::quoted(line.substr(sep + 1), '"', '"') << '\n';
+    }
+    config.close();
+    if (!input.eof() || !config) throw std::runtime_error("Cannot export " + base.u8string() + "_config.csv");
+}
+
+void copy_precision(const fs::path& src, fs::path dest, const std::vector<std::string>& additional_ics = {})
+{
+    if (fs::is_directory(dest)) dest /= with_suffix(src.parent_path().filename(), ".csv");
+    if (dest.extension().empty()) dest += ".csv";
+    if (!fs::is_regular_file(src)) throw std::runtime_error("Missing original CSV");
+    const bool replacing = fs::exists(dest);
+    if (replacing && fs::equivalent(src, dest)) return;
+    auto check_inputs = [&](const fs::path& dir) {
+        if (replacing && fs::equivalent(dir, fs::absolute(dest).parent_path()))
+            throw std::runtime_error("Cannot overwrite files in the original job directory");
+        if (!fs::is_regular_file(dir / "job.txt") || !fs::is_regular_file(dir / "meta.json"))
+            throw std::runtime_error("Missing worker inputs or metadata");
+    };
+    check_inputs(src.parent_path());
+    for (const auto& dir : additional_ics) check_inputs(fs::u8path(dir));
+    copy_precision_file(src, dest);
+    dest.replace_extension();
+    // Keep diagnostics and classification tables alongside the full-precision values.
+    const char* peaks = src.filename() == "trajectories.csv" ? "trajectory_peaks.csv" : "peaks.csv";
+    const char* adaptive = src.filename() == "trajectories.csv" ? "trajectory_adaptive.csv" : "adaptive.csv";
+    for (const char* name : {"steps.csv", "errors.csv", "error_summary.csv", "network.csv",
+                             "adaptive_performance.csv", "classification.csv", "populations.csv", "synchrony.csv",
+                             "body.cpp", "ref_body.cpp", "adaptive_source.cpp", "ref_adaptive_source.cpp", peaks, adaptive}) {
+        const auto side = src.parent_path() / name;
+        if (fs::exists(side)) copy_precision_file(side, with_suffix(dest, std::string("_") + name));
+    }
+    copy_precision_inputs(src.parent_path(), dest);
+    for (size_t i = 0; i < additional_ics.size(); ++i)
+        copy_precision_inputs(fs::u8path(additional_ics[i]), with_suffix(dest, "_ic" + std::to_string(i + 1)));
+}
+
+bool export_precision_files(const std::string& source, const std::string& path,
+                            const std::vector<std::string>& additional_ics)
+{
+    try {
+        // The Windows save dialog returns CP_ACP, while the worker's source is UTF-8.
+        copy_precision(fs::u8path(source), fs::path(path), additional_ics);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+} // namespace
+
+bool export_precision(const std::string& source, const std::string& path)
+{
+    return export_precision_files(source, path, {});
+}
+
+void autosave_precision(PrecisionOutput& output, const std::string& utf8_path)
+{
+    output.save_error.clear();
+    try {
+        copy_precision(fs::u8path(output.csv), fs::u8path(utf8_path));
+    } catch (const fs::filesystem_error& e) {
+        const auto& file = e.path2().empty() ? e.path1() : e.path2();
+        output.save_error = file.u8string() + " (error " + std::to_string(e.code().value()) + ")";
+    } catch (const std::exception& e) {
+        output.save_error = utf8_path + ": " + e.what();
+    }
+}
 
 // Провенанс арифметики (см. Bif1DSnapshot::gpu_fmad). Одна строка в каждом
 // _config.csv: без неё нельзя отличить файл, посчитанный с FMA-контракцией, от
@@ -110,6 +208,7 @@ void write_bif1d_rows(std::ofstream& out,
 
 bool export_bif1d(const Bifurcation1DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_bif1d_config(cfg, res.snapshot);
@@ -200,6 +299,7 @@ void write_dft1d_matrix(std::ofstream& out, const double* matrix,
 
 bool export_dft1d(const Dft1DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_dft1d_config(cfg, res.snapshot);
@@ -268,6 +368,7 @@ void write_lle1d_row(std::ofstream& out, double param, double lyapunov)
 
 bool export_lle1d(const LLE1DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_lle1d_config(cfg, res.snapshot);
@@ -353,6 +454,7 @@ static bool write_classified(std::ofstream& out, int n, int ne, const std::vecto
 
 bool export_ls1d(const LS1DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_ls1d_config(cfg, res.snapshot);
@@ -456,6 +558,7 @@ void write_bif2d_grid(std::ofstream& out, int n_pts, const double* values)
 
 bool export_bif2d(const Bifurcation2DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_bif2d_config(cfg, res.snapshot);
@@ -494,6 +597,7 @@ void write_lle2d_grid(std::ofstream& out, int n_pts, const double* values)
 
 bool export_lle2d(const LLE2DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_lle2d_config(cfg, res.snapshot);
@@ -545,6 +649,7 @@ void write_ls2d_cells(std::ofstream& out, int n_pts, int n_exponents,
 
 bool export_ls2d(const LS2DResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_ls2d_config(cfg, res.snapshot);
@@ -635,6 +740,7 @@ void write_basins_grid_double(std::ofstream& out, int n_pts, const double* value
 
 bool export_basins(const BasinsResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_basins_config(cfg, res.snapshot);
@@ -1056,6 +1162,8 @@ bool export_rqa(const rqa::Result& r, const rqa::Config& cfg, int ic,
 bool export_phase(const AnalysisResult& res, const PhaseSnapshot& snapshot,
                   const std::string& path)
 {
+    if (!res.precision_output.csv.empty())
+        return export_precision_files(res.precision_output.csv, path, res.additional_ic_dirs);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_phase_config(cfg, snapshot);
@@ -1097,6 +1205,7 @@ bool export_phase(const AnalysisResult& res, const PhaseSnapshot& snapshot,
 
 bool export_fastsync(const FastSyncResult& res, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_fastsync_config(cfg, res.snapshot);
@@ -1233,6 +1342,7 @@ static void write_order_config(std::ofstream& out, const OrderSnapshot& s, bool 
 
 bool export_order(const OrderResult& res, const OrderSnapshot& snap, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_order_config(cfg, snap, /*perf*/ false);
@@ -1314,6 +1424,7 @@ static void write_stability_config(std::ofstream& out, const StabilityResult& r,
 bool export_stability(const StabilityResult& res, const OrderSnapshot& snap,
                       const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_stability_config(cfg, res, snap);
@@ -1386,6 +1497,7 @@ bool export_stability_bounds(const std::vector<StabBoundExport>& items, const st
 
 bool export_errt(const ErrTimeResult& res, const OrderSnapshot& snap, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     OrderSnapshot s = snap;
@@ -1433,6 +1545,7 @@ bool export_errt(const ErrTimeResult& res, const OrderSnapshot& snap, const std:
 
 bool export_perf(const PerfResult& res, const OrderSnapshot& snap, const std::string& path)
 {
+    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_order_config(cfg, snap, /*perf*/ true);

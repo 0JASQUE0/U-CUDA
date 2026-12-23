@@ -274,6 +274,15 @@ inline bool partial_result_worth_showing(bool ok, const std::vector<int>& flags)
     return false;
 }
 
+// Only the screen copy is rounded to double. These files retain the computed values.
+struct PrecisionOutput {
+    std::string mode;
+    std::string csv;
+    bool compiled = false;  // Full-width vector CSV layout
+    bool cuda = false;      // Integration actually ran on the device
+    std::string save_error;  // Optional CSV copy failed, original remains available.
+};
+
 struct Bifurcation1DResult {
     bool ok = false;
     bool cancelled = false;
@@ -311,6 +320,7 @@ struct Bifurcation1DResult {
     // header on right-click export from the GUI. Filled by engine in
     // run_bif1d() before any CSV write; consumed by data_export::export_bif1d.
     data_export::Bif1DSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // 1D DFT — параметрическое дискретное преобразование Фурье. Для каждой точки свипа (параметр или
@@ -408,6 +418,7 @@ struct Dft1DResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::Dft1DSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // LLE (Largest Lyapunov Exponent) 1D — свип параметра, λ(param).
@@ -508,6 +519,7 @@ struct LLE1DResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::LLE1DSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // LS (Lyapunov Spectrum) 1D — на каждую точку параметра N экспонент (по числу
@@ -583,6 +595,7 @@ struct LS1DResult {
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::LS1DSnapshot snapshot;
     std::vector<double> classification;  // LSPlane-major, same cell order as the spectrum
+    PrecisionOutput precision_output;
 };
 
 // LLE 2D — λ(p1, p2) на квадратной сетке n_pts × n_pts. Алгоритм тот же (LLEKernelCUDA): kernel
@@ -676,6 +689,7 @@ struct LLE2DResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::LLE2DSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // Bifurcation 2D — «период»(p1, p2) на квадратной сетке n_pts × n_pts. Порт bifurcation2D из
@@ -781,6 +795,7 @@ struct Bifurcation2DResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::Bif2DSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // LS 2D — полный спектр N экспонент в каждой ячейке сетки n_pts × n_pts. Алгоритм тот же
@@ -864,6 +879,7 @@ struct LS2DResult {
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::LS2DSnapshot snapshot;
     std::vector<double> classification;  // LSPlane-major, same cell order as the spectrum
+    PrecisionOutput precision_output;
 };
 
 // Basins of Attraction — карта классификации траекторий на сетке n_pts × n_pts начальных условий
@@ -932,6 +948,8 @@ struct BasinsResult {
     // Узлы осей НУ, посчитанные ядром (ucudaBasinsAxisNodes), по n_pts на ось: ровно те значения,
     // с которых стартовали ячейки. Пусто, если ядро их не отдало: тогда — basins_grid_value.
     std::vector<double> axis_x_nodes, axis_y_nodes;
+    // Keep the worker's coordinates for the nested Phase run. Display nodes can lose low bits.
+    std::vector<std::string> axis_x_text, axis_y_text;
 
     // Все four-поля размер n_pts² row-major (iy*n + ix):
     std::vector<int>    basin_idx;       // ≥1 = Osc cluster; ≤-1 = FP cluster; 0 = Unbound
@@ -948,6 +966,7 @@ struct BasinsResult {
 
     // Snapshot for right-click GUI export — see Bifurcation1DResult::snapshot.
     data_export::BasinsSnapshot snapshot;
+    PrecisionOutput precision_output;
 };
 
 // Basins recluster — DBSCAN-only прогон поверх кэшированных фич (avg_peaks / avg_intervals /
@@ -1171,6 +1190,7 @@ struct FastSyncResult {
 
     // Ответ на запрос с trace_point >= 0 (остальные поля тогда пусты).
     FastSyncTrace trace;
+    PrecisionOutput precision_output;
 };
 
 // ---------------------------------------------------------------------------
@@ -1287,6 +1307,7 @@ struct OrderResult {
     double p_min = 0.0,  p_max = 0.0;
     double e1_min = 0.0, e1_max = 0.0;
     double eref_min = 0.0, eref_max = 0.0;
+    PrecisionOutput precision_output;
 };
 
 // ---------------------------------------------------------------------------
@@ -1392,6 +1413,7 @@ struct PerfResult {
     double    ref_err = 0.0;              // оценка ошибки эталона (разность N и 2N шагов)
     long long ref_steps = 0;              // шагов эталона
     int       ref_prec = 0;               // PerfRequest::end_ref_prec
+    PrecisionOutput precision_output;
 };
 
 // ---------------------------------------------------------------------------
@@ -1469,6 +1491,7 @@ struct StabilityResult {
     int n_stable = 0;                 // ячеек с rho <= 1
     double rho_min = 0.0, rho_max = 0.0;   // только по ячейкам со status OK
     double err_min = 0.0, err_max = 0.0;   // только по конечным err ячеек со status OK
+    PrecisionOutput precision_output;
 };
 
 // ---------------------------------------------------------------------------
@@ -1538,6 +1561,7 @@ struct ErrTimeResult {
 
     bool   diverged = false;                  // траектория улетела; данные до t_end
     double t_end = 0.0;
+    PrecisionOutput precision_output;
 };
 
 // Ячейка области предпочтительности: посчитана, устойчива (rho <= 1) и
@@ -1634,6 +1658,7 @@ struct NetworkResult {
     // Диапазоны по переменной, по КОНЕЧНЫМ значениям — для автоскейла кривых
     // и раскраски графа.
     std::vector<double> vmin, vmax;
+    PrecisionOutput precision_output;
 };
 
 // Signal metrics — числовые характеристики записанного сигнала writable_var на
@@ -1808,6 +1833,7 @@ struct SignalMetricsResult {
     // Автошкала по конечным значениям каждой метрики (обе 0, если таких нет).
     double min_val[SIGM_COUNT] = {};
     double max_val[SIGM_COUNT] = {};
+    PrecisionOutput precision_output;
 };
 
 // --- Оценка времени счёта траекторий (см. time_estimate.h) ---------------------------------

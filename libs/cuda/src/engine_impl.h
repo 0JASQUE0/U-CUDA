@@ -3,15 +3,76 @@
 #include <chrono>
 #include <thread>
 #include <type_traits>
+#ifdef _WIN32
+#include "ucuda/platform/precision_worker.h"
+using platform::precision::BatchControl;
+#else
+struct BatchControl {
+    template<class R> BatchControl(const R&, const char*, double=0) {}
+    void boundary(double,bool,double=100) {}
+    void clustering() {}
+};
+#endif
 using namespace ucuda::cuda_detail;
 // Ключ кэша модуля по телу КРС и размерности (engine_runtime.cpp).
 std::string hash_key(const std::string& krs_body, int amountOfX);
+
+// The optional TLFloat package promotes the state in fixed-step GPU kernels
+// only. Never let a request silently switch to a different precision.
+template<class Request>
+const char* trajectory_error(TrajectoryPrecision precision, const Request& req) {
+    if (precision == TrajectoryPrecision::Double) return nullptr;
+    if (precision != TrajectoryPrecision::Quad && precision != TrajectoryPrecision::Octuple)
+        return "UCUDA_TRAJECTORY_PRECISION must be double, quad or octuple";
+    if constexpr (std::is_same_v<Request, BasinsReclusterRequest>) return nullptr; // no trajectory
+    if (req.amountOfX < 1 || req.amountOfX > 8) return "supports 1 to 8 state variables";
+    if (step_body_uses_time(req.krs_body)) return "explicit time is unsupported";
+    if constexpr (std::is_same_v<Request, Bifurcation1DRequest> || std::is_same_v<Request, LLE1DRequest>
+               || std::is_same_v<Request, LS1DRequest> || std::is_same_v<Request, Dft1DRequest>
+               || std::is_same_v<Request, SignalMetricsRequest>) {
+        if (req.use_cpu || req.continuation) return "choose independent GPU points without continuation";
+    }
+    if constexpr (std::is_same_v<Request, Bifurcation1DRequest> || std::is_same_v<Request, Bifurcation2DRequest>
+               || std::is_same_v<Request, LLE1DRequest> || std::is_same_v<Request, LLE2DRequest>
+               || std::is_same_v<Request, LS1DRequest> || std::is_same_v<Request, LS2DRequest>
+               || std::is_same_v<Request, BasinsRequest> || std::is_same_v<Request, SignalMetricsRequest>) {
+        if (req.adaptive.enabled) return "choose a fixed-step scheme";
+    }
+    if constexpr (std::is_same_v<Request, OrderRequest> || std::is_same_v<Request, StabilityRequest>
+               || std::is_same_v<Request, PerfRequest>) {
+        if (req.cpu_prec != 0) return "choose the GPU backend";
+    }
+    if constexpr (std::is_same_v<Request, PerfRequest>) {
+        if (req.adaptive || req.end_ref_prec) return "requires fixed steps and GPU reference";
+    }
+    if constexpr (std::is_same_v<Request, FastSyncRequest>) {
+        if (req.mode != 0 || req.method != 0 || req.pid || req.anderson_m || req.trace_point >= 0)
+            return "FastSync requires On Attractor, P coupling, no Anderson acceleration or point trace";
+        const auto w = req.window / req.h, t = req.t_max / req.h;
+        if (!(w > 0 && w <= 8192 && t > 0 && t <= 8192) || int(w) + int(t) > 8192)
+            return "FastSync master trajectory plus window must fit in 8192 samples";
+    }
+    if constexpr (std::is_same_v<Request, NetworkRequest>) {
+        if (req.n_nodes > 128) return "Network supports up to 128 nodes";
+    }
+    if constexpr (std::is_same_v<Request, NeuralRequest>) {
+        if (req.schedule != NeuralSchedule::Stage || req.n_nodes > 8192
+            || req.devices.states || !req.instance_start.empty() || !req.reset_at.empty()
+            || req.lyapunov.enabled || req.resume || req.keep_checkpoint || req.input.channels
+            || req.feedback.from_row >= 0)
+            return "Neural requires one Stage network (up to 8192 nodes), no external input, devices, resets, Lyapunov or checkpoint";
+    }
+    return nullptr;
+}
 
 // Takes this run's turn on the engine (see EngineModuleCache::run_mu); Stop while waiting
 // returns "cancelled, nothing computed".
 #define UCUDA_RUN_TURN(Result, req) \
     auto ucuda_turn = impl_->exclusive_run(req); \
-    if (!ucuda_turn.owns_lock()) { Result ucuda_stopped; ucuda_stopped.cancelled = true; return ucuda_stopped; }
+    if (!ucuda_turn.owns_lock()) { Result ucuda_stopped; ucuda_stopped.cancelled = true; return ucuda_stopped; } \
+    if (const char* reason = trajectory_error(impl_->trajectory_precision, req)) { \
+        Result rejected; rejected.error = std::string("TLFloat trajectory: ") + reason; return rejected; \
+    }
 
 // ParametricEngine::Impl собран из слоёв (имена членов те же, порядок создания тот же):
 // EngineContext <- EngineSources <- EngineModuleCache <- EngineModuleBuilder <- Impl.
@@ -129,6 +190,9 @@ struct EngineContext {
 
 // Тексты шаблонов и заголовков NVRTC, их загрузка и снимок для сборки.
 struct EngineSources : EngineContext {
+    // Set once at engine construction. Source and module caches are instance-local.
+    TrajectoryPrecision trajectory_precision = TrajectoryPrecision::Double;
+    std::string trajectory_ptx;
     // Закэшированные тексты NonLinAnal headers (читаются один раз)
     std::string src_cudaLibrary_cu;
 

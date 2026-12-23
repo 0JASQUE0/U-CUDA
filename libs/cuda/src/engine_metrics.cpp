@@ -295,7 +295,9 @@ SignalMetricsResult ParametricEngine::Impl::run_signal_metrics(const SignalMetri
         std::vector<numb> h_row(chunk);
         std::vector<int>  h_flags(chunk);
 
+        BatchControl control(req,"Signal metrics");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             SIGM_CANCEL_CHECK();
             if (req.progress) req.progress->store((float)((double)(chunk * iter) * ticksPerCell / ticksTotal), std::memory_order_relaxed);

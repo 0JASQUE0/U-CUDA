@@ -407,6 +407,11 @@ public:
     // Перекластеризация бассейнов листа по уже посчитанным фичам (как Clustering во вкладке Basins).
     bool recluster_tree_basins(int leaf_id);
     void clear_all_queues();
+    size_t pending_job_count() const {
+        return parametric_queue_.size() + dft1d_queue_.size() + basins_queue_.size()
+             + fastsync_queue_.size() + order_queue_.size() + network_queue_.size()
+             + neural_queue_.size() + custom_queue_.size() + tree_queue_.size();
+    }
 
     // Чтение очередей (размер для подписей, содержимое для тестов).
     const std::deque<ParametricQueueItem>& parametric_queue() const { return parametric_queue_; }

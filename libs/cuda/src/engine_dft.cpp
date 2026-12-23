@@ -301,7 +301,9 @@ Dft1DResult ParametricEngine::Impl::run_dft1d_hsweep_gpu(const Dft1DRequest& req
 
         const size_t amountOfIteration = (size_t)std::ceil((double)nPts / (double)nPtsLimiter);
 
+        BatchControl control(req,"DFT");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             DH_CANCEL_CHECK();
             if (req.progress) req.progress->store(float(iter) / float(amountOfIteration), std::memory_order_relaxed);
@@ -649,7 +651,9 @@ Dft1DResult ParametricEngine::Impl::run_dft1d_classical(const Dft1DRequest& req)
         res.ak_cos.assign((size_t)nPts * (size_t)nFreq, std::numeric_limits<double>::quiet_NaN());
         res.bk_sin.assign((size_t)nPts * (size_t)nFreq, std::numeric_limits<double>::quiet_NaN());
 
+        BatchControl control(req,"DFT");
         for (size_t iter = 0; iter < amountOfIteration; ++iter) {
+            control.boundary(double(iter)/amountOfIteration,iter+1<amountOfIteration);
             if (iter > 0 && cancel_requested(req.cancel)) break;   // Stop: отдаём посчитанное
             DFT_CANCEL_CHECK();
             // Тик-шкала, а не доля чанков: иначе на стыке бар дёргается назад (см. wait_with_signals).
