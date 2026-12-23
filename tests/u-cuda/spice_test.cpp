@@ -882,6 +882,68 @@ static void circuit_regressions() {
     std::printf("  circuit regressions: RC, scopes, PULSE, Watch, storage and Phase passed\n");
 }
 
+// Exercise native DC + consistency in the same order as the circuit editor.
+static Imported operating_point(const std::string& net) {
+    Imported m;
+    std::string err;
+    if (!spice_import(net, {}, m.r, &err)) throw std::runtime_error(err);
+    const auto d = parse_dae(m.r.plain_text, m.r.vars_text, m.r.alg_text, m.r.params_text);
+    m.sys = d.as_codegen_system();
+    m.a = { 0.5 };
+    for (const auto& k : d.params) m.a.push_back(parse_num(m.r.param_values.at(k), 0.));
+    m.a = tail(m.a);
+    m.X.resize(m.sys.vars.size());
+    if (!dae_dc_operating_point(m.sys, m.a.data(), (int)m.a.size(), 0., m.X.data(), nullptr, &err))
+        throw std::runtime_error("DC: " + err);
+    if (!dae_consistent_z(m.sys, m.a.data(), (int)m.a.size(), 0., m.X.data(), &err))
+        throw std::runtime_error("initial constraints: " + err);
+    return m;
+}
+
+static void physical_circuits() {
+    // At 100 mA the laser junction is well above 40 thermal voltages.
+    auto laser = operating_point("* laser\nI1 0 x 0.1\nD1 x 0 ld\n.model ld D(IS=1e-22 RS=6 N=1.5 CJO=50p)\n");
+    ut::approx(laser.X[laser.idx("v_x")], .6 + 1.5*kVt*std::log(1e21), 1e-8, "laser I-V");
+    auto q = operating_point("* high injection\nV1 c 0 2\nV2 b 0 0.7\nQ1 c b 0 nt\n"
+                             ".model nt NPN(IS=1e-14 IKF=1m IKR=2m TF=400p TR=6.9n CJE=80p CJC=20p)\n");
+    const double forward = 1e-14*std::expm1(.7/kVt);
+    ut::approx(-q.X[q.idx("i_v1")], 2*forward/(1 + std::sqrt(1 + 4*forward/.001)), 1e-9, "BJT roll-off");
+    ut::require(q.r.param_values.count("nt_tf") && q.r.param_values.count("nt_tr"), "missing transit times");
+    for (int sign : { 1, -1 }) {
+        const std::string s = sign > 0 ? "" : "-";
+        auto mos = operating_point("* power MOS\nV1 d 0 " + s + "1\nV2 g 0 " + s +
+            "5\nM1 d g 0 pw\n.model pw VDMOS " + (sign > 0 ? "NCHAN" : "PCHAN") + " KP=2 VTO=" + s + "3\n");
+        ut::approx(-sign*mos.X[mos.idx("i_v1")], 3., 1e-7, "VDMOS channel and polarity");
+    }
+    auto mult = operating_point("* multiplier\nV1 a 0 2\nV2 b 0 -3\nA1 [a b] out mul\n.model mul mult\nR1 out 0 1k\n");
+    ut::approx(mult.X[mult.idx("v_out")], -6., 1e-10, "XSPICE mult");
+    auto loop = operating_point("* C loop\nV1 a 0 sin(0 1 1k)\nC1 a 0 1p\nC2 a 0 1u\nR1 a 0 1G\n");
+    ut::approx(loop.X[loop.idx("ic_c2")], 6.283185307179586e-3, 1e-11, "capacitor loop derivative");
+    auto xf = operating_point("* ideal pair\nV1 in 0 1\nR1 in a 1\nL1 a 0 1m\nL2 b 0 4m\nR2 b 0 1\nK1 L1 L2 1\n");
+    ut::approx(xf.X[xf.idx("il_l1")], 1., 1e-10, "ideal transformer operating point");
+    auto temp = operating_point("* temp\n.temp 30\nV1 in 0 1\nR1 in 0 {10*TEMP}\nC1 in 0 1n\n");
+    ut::approx(temp.X[temp.idx("i_v1")], -1./300, 1e-10, "TEMP expression");
+    auto ratio = operating_point("* nonfinite seed\nV1 a 0 2\nV2 b 0 1\nB1 x 0 V=abs(V(a))/abs(V(a)-V(b))\nR1 x 0 1k\nC1 b 0 1n\n");
+    ut::approx(ratio.X[ratio.idx("v_x")], 2., 1e-10, "nonfinite seed recovery");
+    auto table = operating_point("* IBIS\nV1 x 0 0\nA1 %vd(x 0) %id(out 0) clamp\nR1 out 0 10\n"
+                                 ".model clamp pwl(x_array=[-1 0 1]\n+ y_array=[0 0 1] input_domain=0.1 fraction=true)\nC1 x 0 1n\n");
+    ut::approx(table.X[table.idx("v_out")], -.25, 1e-10, "smoothed PWL knee");
+    auto noise = operating_point("* random\nV1 a 0 TRNOISE(0.1 1u 0 0)\nV2 b 0 TRRANDOM(1 5u 2u 2 0)\nR1 a 0 1k\nR2 b 0 1k\n");
+    const auto y = run(noise, DaeScheme::Radau5, 1e-7, 4e-6);
+    const auto z = run(noise, DaeScheme::Radau5, 5e-8, 4e-6);
+    ut::require(std::abs(y[noise.idx("v_b")]) <= 2 && y[noise.idx("v_b")] != 0, "bounded uniform sample");
+    ut::approx(y[noise.idx("v_a")], z[noise.idx("v_a")], 1e-9, "noise invariant under refinement");
+    for (const char* body : { "A1 %vd(a 0) %id(a 0) p\n.model p pwl(x_array=[0 0] y_array=[1 2])",
+                              "V1 a 0 TRNOISE(1 1u 1 0.2)", "V1 a 0 TRRANDOM(1 0 0 2)",
+                              "A1 [a b] x u\n.model u d_and", "M1 a b 0 p\n.model p VDMOS KSUBTHRES=0",
+                              "Q1 a b 0 q\n.model q NPN(TF=-1n)" }) {
+        SpiceImportResult result;
+        std::string err;
+        ut::require(!spice_import(std::string("* invalid\nC1 a 0 1n\n") + body + "\n", {}, result, &err),
+                    "unsupported or invalid device accepted");
+    }
+}
+
 int main() {
     return ut::run_main("spice", []() -> int {
         sources();
@@ -898,6 +960,7 @@ int main() {
         device_simplifications();
         si_prefixes();
         circuit_regressions();
+        physical_circuits();
         return 0;
     });
 }

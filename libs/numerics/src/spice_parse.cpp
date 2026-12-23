@@ -183,6 +183,7 @@ private:
         }
         if (id == "pi") return kPi;
         if (sc_.get(id, v)) return v;
+        if (id == "temp") return 27.;
         fail("unknown parameter '" + id + "'");
     }
     double call(const std::string& f, const std::vector<double>& a) {
@@ -430,6 +431,10 @@ struct Deck {
                 if (t[i + 1] != "=") fail(at + "bad .param");
                 global.v[lower(t[i])] = eval_value(t[i + 2], global);
             }
+        } else if (k == ".temp") {
+            if (t.size() != 2) fail(at + "temperature sweeps are not supported");
+            global.v["temp"] = eval_value(t[1], global);
+            if (global.v["temp"] != 27.) ignored.insert(".temp for built-in semiconductor models (fixed at 27 C)");
         } else if (k == ".tran") {
             if (t.size() < 3) fail(at + ".tran needs TSTEP TSTOP");
             tstep = eval_value(t[1], global);
@@ -453,7 +458,13 @@ struct Deck {
             m.name = t[1];
             m.type = lower(t[2]);
             for (size_t i = 3; i < t.size();) {
-                if (i + 2 < t.size() && t[i + 1] == "=") { m.raw[lower(t[i])] = t[i + 2]; i += 3; }
+                if (i + 2 < t.size() && t[i + 1] == "=") {
+                    auto& value = m.raw[lower(t[i])];
+                    value = t[i + 2];
+                    i += 3;
+                    if (m.type == "pwl" && !value.empty() && value.front() == '[')
+                        while (i < t.size() && value.back() != ']') value += " " + t[i++];
+                }
                 else m.flags.insert(lower(t[i++]));   // nchan / pchan у VDMOS, скобки сняты токенизатором
             }
         } else if (k == ".include" || k == ".inc" || k == ".lib") {
@@ -619,7 +630,7 @@ struct Builder {
     // Индуктивности (для K): строка x_rhs, узлы, параметр L; связи K — после всех элементов (couple()).
     struct Inductor { size_t row; int a, b; std::string p, name; };
     std::map<std::string, Inductor> inductors;
-    struct Coupling { std::string name, at, k; std::vector<std::string> inductors; };
+    struct Coupling { std::string name, at, k; double value = 0.; std::vector<std::string> inductors; };
     std::vector<Coupling> couplings;
     std::set<size_t> l_dc_edges;   // номера ветвей индуктивностей в dc_edges (сечения L-I в loops())
 
@@ -639,6 +650,35 @@ struct Builder {
                         mutual[cp.inductors[i]].push_back({ cp.inductors[j], cp.k });
                     }
         }
+        // An isolated perfectly coupled pair has one independent flux. With
+        // no element ICs keep both winding currents observable as algebraic
+        // variables, and integrate flux/L1. Changing |K| would change rank.
+        std::set<size_t> drop;
+        if (!deck.uic && !any_ic) for (const auto& cp : couplings) {
+            if (std::fabs(cp.value) != 1. || cp.inductors.size() != 2) continue;
+            const auto& a = cp.inductors[0];
+            const auto& b = cp.inductors[1];
+            if (mutual.at(a).size() != 1 || mutual.at(b).size() != 1) continue;
+            const auto& primary = inductors.at(a);
+            const auto& secondary = inductors.at(b);
+            const std::string ratio = (cp.value < 0 ? "(-sqrt(" : "(sqrt(") + secondary.p + "/" + primary.p + "))";
+            const std::string flux = uniq("flux_" + sanitize(cp.name));
+            const auto i1 = xs[primary.row], i2 = xs[secondary.row];
+            zs.push_back(i1);
+            zs.push_back(i2);
+            gs.push_back(i1 + " + " + ratio + "*" + i2 + " - " + flux);
+            gs.push_back(lin(secondary.a, secondary.b) + " - " + ratio + "*" + vdiff(primary.a, primary.b));
+            xs[primary.row] = flux;  // primary derivative is already v1/L1
+            icgroups[primary.row].first = flux;
+            ic[flux] = "0";
+            drop.insert(secondary.row);
+            mutual.erase(a);
+            mutual.erase(b);
+            params.erase(std::find(params.begin(), params.end(), cp.k));
+            pvals.erase(cp.k);
+            pgroups.erase(std::remove_if(pgroups.begin(), pgroups.end(), [&](const auto& g) { return g.first == cp.k; }), pgroups.end());
+            notes.push_back(cp.name + ": ideal transformer reduced to one flux state; reimport to change K");
+        }
         std::map<std::string, std::string> dl;
         for (const auto& kv : mutual) {
             const Inductor& L = inductors.at(kv.first);
@@ -656,11 +696,23 @@ struct Builder {
             }
             gs.push_back(g);
         }
-        notes.push_back(std::to_string(couplings.size()) + " mutual inductance(s) K: inductor derivatives are "
+        for (auto i = drop.rbegin(); i != drop.rend(); ++i) {
+            xs.erase(xs.begin() + *i);
+            x_rhs.erase(x_rhs.begin() + *i);
+            icgroups.erase(icgroups.begin() + *i);
+        }
+        if (!mutual.empty()) notes.push_back(std::to_string(couplings.size() - drop.size()) + " mutual inductance(s) K: inductor derivatives are "
                         "algebraic variables dl_* (index 1)");
     }
 
-    struct Edge { int a, b; std::string name; };
+    struct Edge {
+        int a, b;
+        std::string name;
+        size_t row = 0;
+        std::string voltage;
+        bool capacitor = false;
+    };
+    std::map<std::string, std::string> fixed_rails;
     std::vector<Edge> v_edges;                        // C и ветви, заданные напряжением
 
     int n_r = 0, n_c = 0, n_l = 0, n_src = 0, n_ctl = 0, n_nullor = 0, n_b = 0, n_x = 0;
@@ -864,6 +916,7 @@ struct Builder {
             if (id == "time") emit("t");
             else if (id == "pi") emit(fmt(kPi));
             else if (c.scope->get(id, v)) emit("(" + fmt(v) + ")");
+            else if (id == "temp") emit("27");
             else fail(at + "unknown symbol '" + id + "'");
             i = j;
         }
@@ -909,14 +962,52 @@ struct Builder {
                 kind = l == "sine" ? "sin" : l;
                 a = nums;
             }
-            else if (l == "trnoise" || l == "trrandom")
-                fail(at + l + ": noise / random sources are not supported (the DAE is deterministic)");
+            else if (l == "trnoise" || l == "trrandom") {
+                kind = l;
+                a = nums;
+            }
             else fail(at + l + " sources are not supported");
         }
         auto arg = [&](size_t k, double def) { return k < a.size() ? a[k] : def; };
         const double tstep = deck.tstep, tstop = deck.tstop;
         auto clamp = [](const std::string& u) { return "min(max(" + u + ", 0), 1)"; };
         if (kind.empty()) return param(name, dc);
+        if (kind == "trnoise" || kind == "trrandom") {
+            // Counter-based samples: adaptive retries and CPU/GPU evaluate
+            // the same path without mutating RNG state. All modular products
+            // stay within the exact integer range of a double.
+            const bool white = kind == "trnoise";
+            if (a.size() < 2 || !(a[1] > 0) || !std::isfinite(a[1]))
+                fail(at + kind + " needs a positive sampling interval");
+            if (white && (a.size() > 7 || a[0] < 0 || std::any_of(a.begin() + 2, a.end(), [](double v) { return v != 0; })))
+                fail(at + "only white Gaussian TRNOISE is supported (no flicker or RTS)");
+            if (!white && (a.size() > 5 || (a[0] != 1 && a[0] != 2) || arg(2, 0) < 0 || arg(3, 1) < 0))
+                fail(at + "TRRANDOM supports uniform (1) or Gaussian (2) samples with nonnegative delay and scale");
+            unsigned seed = 0;
+            for (unsigned char ch : lower(name)) seed = (seed * 131u + ch) % 16777213u;
+            auto mod = [](const std::string& x) { return "(" + x + " - 16777213*floor((" + x + ")/16777213))"; };
+            auto uniform = [&](const std::string& index, unsigned salt) {
+                auto k = mod(index + " + " + std::to_string(seed + salt));
+                for (int c0 : { 19531, 71237 }) k = mod(k + "^2 + " + std::to_string(c0));
+                return "((" + k + " + 0.5)/16777213)";
+            };
+            auto normal = [&](const std::string& i) {
+                return "(sqrt(-2*log(" + uniform(i, 0) + "))*cos(" + fmt(2*kPi) + "*" + uniform(i, 8230177) + "))";
+            };
+            const std::string delay = fmt(white ? 0 : arg(2, 0));
+            const std::string x = "(max(t - " + delay + ", 0)/" + fmt(a[1]) + ")";
+            const std::string i = "floor(" + x + ")";
+            ++n_noise;
+            notes.push_back(name + ": " + kind + " reproducible samples, source-name seed, period 16777213 samples; not ngspice RNG");
+            if (!white) {
+                const auto random = a[0] == 1 ? "(2*" + uniform(i, 0) + " - 1)" : normal(i);
+                return "(" + fmt(dc) + " + (0.5 + 0.5*copysign(1, t - " + delay + "))*("
+                     + fmt(arg(4, 0)) + " + " + fmt(arg(3, 1)) + "*" + random + "))";
+            }
+            const auto frac = "(" + x + " - " + i + ")";
+            return "(" + fmt(dc) + " + " + fmt(a[0]) + "*((1 - " + frac + ")*min(" + i + ", 1)*"
+                 + normal(i) + " + " + frac + "*" + normal("(" + i + " + 1)") + "))";
+        }
         if (kind == "sin") {
             if (a.size() < 2) fail(at + "SIN needs at least VO and VA");
             double f = arg(2, 0.0);
@@ -1031,7 +1122,7 @@ struct Builder {
         gs.push_back(lin(a, b) + " - " + u);
         current(a, b, i);
         branch[key] = i;
-        v_edges.push_back({ a, b, name });
+        v_edges.push_back({ a, b, name, gs.size() - 1, u });
         vsrc_edges.push_back({ a, b, name });
         conduct(a, b);
         return i;
@@ -1074,7 +1165,7 @@ struct Builder {
         }
         if (has_ic) any_ic = true;
         ic[x] = fmt_short(v0);
-        v_edges.push_back({ a, b, name });
+        v_edges.push_back({ a, b, name, gs.size() - 1, x, true });
         touch(a);
         touch(b);
     }
@@ -1098,8 +1189,7 @@ struct Builder {
         const Model& src = *found;
         const std::string& ty = src.type;
         const std::string k = kind;
-        if (ty == "vdmos") fail(at + "model " + name + ": VDMOS (power MOSFET) models are not supported");
-        const bool ok = k == "d" ? ty == "d" : k == "npn" ? (ty == "npn" || ty == "pnp")
+        const bool ok = k == "vdmos" ? ty == k : k == "d" ? ty == "d" : k == "npn" ? (ty == "npn" || ty == "pnp")
                       : k == "nmos" ? (ty == "nmos" || ty == "pmos") : (ty == "njf" || ty == "pjf");
         if (!ok) fail(at + "model " + name + " has type " + ty);
         const std::string key = (src.in_subckt ? c.prefix : std::string()) + lower(name);
@@ -1188,7 +1278,7 @@ struct Builder {
     std::vector<Edge> vsrc_edges;
     std::set<int> solid;
     bool any_ic = false;
-    int n_dev = 0;
+    int n_dev = 0, n_mult = 0, n_noise = 0;
     void touch(int n) { if (n >= 0) solid.insert(n); }
     void conduct(int a, int b) { dc_edges.push_back({ a, b }); touch(a); touch(b); }
 
@@ -1210,6 +1300,113 @@ struct Builder {
         if (i >= r.size() || r[i] != '=') return false;
         r = r.substr(i + 1);
         return true;
+    }
+
+    // Three-pin, isothermal power MOSFET. The body diode is connected to
+    // the external drain and has a separate series path to the source.
+    void power_mos(const Model& m, int d, int g, int s, const std::string& name, const std::string& at) {
+        const bool p = m.flags.count("pchan") != 0;
+        if (m.flags.size() > 1 || (!m.flags.empty() && !p && !m.flags.count("nchan")))
+            fail(at + "VDMOS: unknown or conflicting polarity");
+        const std::vector<std::string> keys = {
+            "vto","kp","ksubthres","lambda","theta","mtriode","subshift","rd","rs","rg","rb","rds",
+            "cgs","cgdmin","cgdmax","a","is","n","cjo","vj","m","fc","tt"
+        };
+        for (const auto& kv : m.raw)
+            if (std::find(keys.begin(), keys.end(), kv.first) == keys.end() && kv.first != "mfg" && kv.first != "vds")
+                fail(at + "unsupported VDMOS parameter " + kv.first);
+        const auto& mp = model_params(m, keys, {
+            p ? -3. : 3., p ? 10. : 20., .1, 0, 0, 1, 0, 0, 0, 0, 0, 1e15,
+            1.4e-9, 2e-11, 2e-9, 1, 1e-14, 1, 5e-10, .8, .5, .5, 0
+        }, {});
+        for (const auto* k : { "kp", "ksubthres", "mtriode", "rds", "n", "vj", "is" })
+            if (!(mpv(m, k, 1) > 0)) fail(at + "nonpositive VDMOS " + k);
+        for (const auto* k : { "rs", "rd", "rg", "rb", "cgs", "cgdmin", "cgdmax", "cjo", "tt" })
+            if (mpv(m, k, 0) < 0) fail(at + "negative VDMOS " + k);
+        if (mpv(m, "fc", .5) >= 1 || mpv(m, "fc", .5) < 0) fail(at + "invalid VDMOS FC");
+        auto pin = [&](int n, const char* r) { return internal(n, pd(mp, r, ""), name, r, 1.); };
+        const int nd = pin(d, "rd"), ns = pin(s, "rs"), ng = pin(g, "rg"), body = pin(s, "rb");
+        auto v = [&](int a, int b) { return p ? vdiff(b, a) : vdiff(a, b); };
+        const auto ds = v(nd, ns), slope = mp.at("ksubthres");
+        const auto gate = "(max(" + v(ng, ns) + ", " + v(ng, nd) + ")" + (p ? " + " : " - ") + mp.at("vto") + ")";
+        const auto u = "((" + gate + " - " + pd(mp, "subshift", "0") + ")/" + slope + ")";
+        const auto over = "(" + slope + "*(max(" + u + ", 0) + log(1 + exp(-abs(" + u + ")))))";
+        const auto channel = "min(abs(" + ds + ")*" + mp.at("mtriode") + ", " + over + ")";
+        std::string beta = mp.at("kp");
+        if (mp.count("lambda")) beta += "*(1 + " + mp.at("lambda") + "*" + ds + ")";
+        if (mp.count("theta")) beta += "/(1 + " + mp.at("theta") + "*max(" + gate + ", 0))";
+        // Odd extension with finite small-signal conductance even at Vds = 0.
+        const auto drop = "min(max(" + ds + "*" + mp.at("mtriode") + ", -" + over + "), " + over + ")";
+        current(p ? ns : nd, p ? nd : ns, beta + "*" + drop + "*(" + over + " - 0.5*" + channel + ")");
+        current(d, s, vdiff(d, s) + "/" + mp.at("rds"));
+        current(p ? d : body, p ? body : d, diode_current(v(body, d), mp.at("is"), mp.at("n")));
+        conduct(nd, ns);
+        conduct(body, d);
+        if (opt.no_junction_caps) { ++n_nocap; return; }
+        const std::string voltage = p ? "(-@V)" : "@V";
+        if (mpv(m, "cgs", 1) > 0) capacitor(name + "_cgs", ng, ns, mp.at("cgs"), false, 0.);
+        if (mpv(m, "cgdmax", 2e-9) > 0) {
+            const auto arg = "(" + mp.at("a") + "*" + voltage + ")";
+            const auto span = "((" + mp.at("cgdmax") + " - " + mp.at("cgdmin") + ")/" + fmt(1 + kPi / 2) + ")";
+            const auto cgd = "(" + mp.at("cgdmax") + " + " + span + "*(atan(min(" + arg
+                + ", 0)) + tanh(max(" + arg + ", 0)) - 1))";
+            capacitor(name + "_cgd", ng, nd, cgd, false, 0.);
+        }
+        if (mpv(m, "cjo", 1) > 0 || mp.count("tt")) {
+            auto cj = junction_capacitance(voltage, mp.at("cjo"), mp.at("vj"), mp.at("m"), mp.at("fc"));
+            if (mp.count("tt")) {
+                const auto vt = "(" + mp.at("n") + "*" + fmt(kDeviceVt) + ")";
+                cj = "(" + cj + " + " + mp.at("tt") + "*(" + mp.at("is") + "*exp(min(" + voltage
+                    + "/" + vt + ", 40))/" + vt + " + " + fmt(kDeviceGmin) + "))";
+            }
+            capacitor(name + "_body", body, d, cj, false, 0.);
+        }
+    }
+
+    // KiCad IBIS caches use differential voltage-controlled PWL current ports.
+    // Sum changes of slope at each knot; a quadratic corner joins both tangents.
+    std::string pwl_port(const Model& m, const Ctx& c, const std::string& input, const std::string& at) {
+        const auto& scope = m.in_subckt ? *c.scope : deck.global;
+        if (!m.flags.empty()) fail(at + "invalid PWL model");
+        for (const auto& kv : m.raw)
+            if (kv.first != "x_array" && kv.first != "y_array" && kv.first != "input_domain"
+                && kv.first != "fraction" && !(kv.first == "limit" && lower(kv.second) == "false"))
+                fail(at + "unsupported PWL parameter " + kv.first);
+        auto array = [&](const char* key) {
+            if (!m.raw.count(key)) fail(at + "missing PWL " + key);
+            const auto& s = m.raw.at(key);
+            if (s.size() < 2 || s.front() != '[' || s.back() != ']') fail(at + "bad PWL array");
+            std::vector<double> data;
+            for (const auto& item : tokenize(s.substr(1, s.size() - 2))) {
+                const double val = eval_value(item, scope);
+                if (!std::isfinite(val)) fail(at + "nonfinite PWL point");
+                data.push_back(val);
+            }
+            return data;
+        };
+        const auto x = array("x_array"), y = array("y_array");
+        if (x.size() < 2 || x.size() != y.size()) fail(at + "inconsistent PWL arrays");
+        const auto fraction = lower(pd(m.raw, "fraction", "true"));
+        if (fraction != "true" && fraction != "false") fail(at + "invalid PWL fraction");
+        const double domain = eval_value(pd(m.raw, "input_domain", "0.01"), scope);
+        if (!(domain >= 0)) fail(at + "negative PWL input_domain");
+        auto slope = [&](size_t i) {
+            if (!(x[i+1] > x[i])) fail(at + "PWL x_array must increase");
+            return (y[i+1] - y[i]) / (x[i+1] - x[i]);
+        };
+        double previous = slope(0);
+        std::string result = "(" + fmt(y[0]) + " + (" + fmt(previous) + ")*(" + input + " - (" + fmt(x[0]) + "))";
+        for (size_t i = 1; i + 1 < x.size(); ++i) {
+            const double next = slope(i), span = std::min(x[i] - x[i-1], x[i+1] - x[i]);
+            const double w = fraction == "true" ? domain*span : domain;
+            if (2*w > span) fail(at + "overlapping PWL corners");
+            const auto d = "(" + input + " - (" + fmt(x[i]) + "))";
+            auto hinge = "max(" + d + " - " + fmt(w) + ", 0)";
+            if (w > 0) hinge += " + min(max(" + d + " + " + fmt(w) + ", 0), " + fmt(2*w) + ")^2/" + fmt(4*w);
+            result += " + (" + fmt(next - previous) + ")*(" + hinge + ")";
+            previous = next;
+        }
+        return result + ")";
     }
 
     void element(const Card& cd, const Ctx& c) {
@@ -1301,6 +1498,9 @@ struct Builder {
             auto sc = [&](const std::string& p) { return area == 1.0 ? p : "(" + fmt(area) + "*" + p + ")"; };
             const bool caps = !opt.no_junction_caps;
             int j = a;
+            // Keep the tangent above the operating range even for laser diodes with IS ~ 1e-22 A.
+            const double isat = mpv(m, "is", 1e-14);
+            const int limit = isat > 0 ? (int)std::clamp(std::ceil(std::log(100.) - std::log(isat)), 40., 100.) : 40;
             std::map<std::string, std::string> mp;
             if (opt.ideal_diodes) {   // порог и Ron (касательная при 10 мА), RS — в Ron, без внутреннего узла
                 const IdealJunction f = ideal_junction_fit(mpv(m, "is", 1e-14), mpv(m, "n", 1), mpv(m, "rs", 0));
@@ -1311,17 +1511,25 @@ struct Builder {
                                             { "is", "n", "rs", "bv", "ibv", "tt", "eg", "xti", "kf", "af" });
                 ++n_ideal_d;
             } else {
-                mp = caps ? model_params(m, { "is", "n", "rs", "cjo", "vj", "m", "fc" }, { 1e-14, 1, 0, 0, 0, 0, 0 },
-                                         { "bv", "ibv", "tt", "eg", "xti", "kf", "af" })
+                if (mpv(m, "tt", 0) < 0) fail(at + "negative diode TT");
+                mp = caps ? model_params(m, { "is", "n", "rs", "cjo", "vj", "m", "fc", "tt" }, { 1e-14, 1, 0, 0, 0, 0, 0, 0 },
+                                         { "bv", "ibv", "eg", "xti", "kf", "af" })
                           : model_params(m, { "is", "n", "rs" }, { 1e-14, 1, 0 },
                                          { "cjo", "vj", "m", "fc", "bv", "ibv", "tt", "eg", "xti", "kf", "af" });
                 j = internal(a, mp.count("rs") ? mp.at("rs") : std::string(), name, "a", area);
-                current(j, k, diode_current(vdiff(j, k), sc(mp.at("is")), mp.at("n")));
+                current(j, k, diode_current(vdiff(j, k), sc(mp.at("is")), mp.at("n"), limit));
             }
             conduct(j, k);
-            if (caps && mp.count("cjo"))
-                capacitor(name + "_cj", j, k, junction_capacitance("@V", sc(mp.at("cjo")), pd(mp, "vj", "1"),
-                                                                   pd(mp, "m", "0.5"), pd(mp, "fc", "0.5")), false, 0.0);
+            if (caps && (mp.count("cjo") || mp.count("tt"))) {
+                auto cj = mp.count("cjo") ? junction_capacitance("@V", sc(mp.at("cjo")), pd(mp, "vj", "1"),
+                                                                  pd(mp, "m", "0.5"), pd(mp, "fc", "0.5")) : "0";
+                if (mp.count("tt")) {
+                    const auto vt = "(" + mp.at("n") + "*" + fmt(kDeviceVt) + ")";
+                    cj = "(" + cj + " + " + mp.at("tt") + "*(" + sc(mp.at("is")) + "*exp(min(@V/"
+                        + vt + ", " + std::to_string(limit) + "))/" + vt + " + " + fmt(kDeviceGmin) + "))";
+                }
+                capacitor(name + "_cj", j, k, cj, false, 0.0);
+            }
             if (!caps && m.p.count("cjo")) ++n_nocap;
             ++n_dev;
             break;
@@ -1337,19 +1545,25 @@ struct Builder {
             const double area = t.size() > mi + 1 && t[mi + 1] != "=" && lower(t[mi + 1]) != "off"
                               ? eval_value(lower(t[mi + 1]) == "area" && t.size() > mi + 3 ? t[mi + 3] : t[mi + 1], *c.scope) : 1.0;
             const bool caps = !opt.no_junction_caps, ideal = opt.ideal_bjts;
-            static const std::vector<std::string> kQIgn = { "ikf", "ikr", "tf", "tr",
+            static const std::vector<std::string> kQIgn = {
                 "xtf", "itf", "vtf", "ptf", "eg", "xti", "xtb", "irb", "rbm", "cjs", "kf", "af", "nk", "iss", "ns", "bvcbo" };
             // ise / isc / ne / nc — нулевое умолчание: параметр a[] только если модель его задала (NE, NC без
             // ISE / ISC не нужны; не заданные NE / NC — литералы SPICE 1.5 / 2).
             static const std::vector<std::string> kQDc = { "is", "bf", "br", "nf", "nr", "vaf", "var", "rb", "rc", "re",
-                "ise", "ne", "isc", "nc" };
+                "ise", "ne", "isc", "nc", "ikf", "ikr" };
             static const std::vector<std::string> kQCap = { "cje", "cjc", "vje", "vjc", "mje", "mjc", "fc" };
             std::vector<std::string> keys, ign = kQIgn;
             std::vector<double> defs;
-            if (!ideal) { keys = kQDc; defs = { 1e-16, 100, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; }
+            if (!ideal) { keys = kQDc; defs = { 1e-16, 100, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }; }
             else ign.insert(ign.end(), kQDc.begin(), kQDc.end());
             if (caps) { keys.insert(keys.end(), kQCap.begin(), kQCap.end()); defs.insert(defs.end(), kQCap.size(), 0.0); }
             else ign.insert(ign.end(), kQCap.begin(), kQCap.end());
+            if (caps && !ideal) {
+                keys.insert(keys.end(), { "tf", "tr" });
+                defs.insert(defs.end(), { 0., 0. });
+            } else ign.insert(ign.end(), { "tf", "tr" });
+            for (const char* k : { "ikf", "ikr", "tf", "tr" })
+                if (!ideal && mpv(m, k, 0) < 0) fail(at + "negative BJT parameter " + k);
             const auto& mp = model_params(m, keys, defs, ign);
             auto sc = [&](const std::string& p) { return area == 1.0 ? p : "(" + fmt(area) + "*" + p + ")"; };
             auto opt_p = [&](const char* k) { return mp.count(k) ? mp.at(k) : std::string(); };
@@ -1376,19 +1590,72 @@ struct Builder {
                 q = bjt_currents(v1, v2, sc(mp.at("is")), mp.at("bf"), mp.at("br"), mp.at("nf"),
                                  mp.at("nr"), inv("vaf"), inv("var"),
                                  mp.count("ise") ? sc(mp.at("ise")) : std::string(), pd(mp, "ne", "1.5"),
-                                 mp.count("isc") ? sc(mp.at("isc")) : std::string(), pd(mp, "nc", "2"));
+                                 mp.count("isc") ? sc(mp.at("isc")) : std::string(), pd(mp, "nc", "2"),
+                                 mp.count("ikf") ? sc(mp.at("ikf")) : std::string(),
+                                 mp.count("ikr") ? sc(mp.at("ikr")) : std::string());
             if (pnp) { current(ne, nc, q.ic); current(ne, nb, q.ib); }
             else     { current(nc, ne, q.ic); current(nb, ne, q.ib); }
             conduct(nc, ne);
             conduct(nb, ne);
             // Напряжение на ёмкости — vb - ve (vb - vc); прямое смещение перехода у PNP — обратного знака.
             const std::string vj = pnp ? "(-@V)" : "@V", fc = pd(mp, "fc", "0.5");
-            if (caps && mp.count("cje"))
-                capacitor(name + "_cje", nb, ne, junction_capacitance(vj, sc(mp.at("cje")), pd(mp, "vje", "0.75"),
-                                                                     pd(mp, "mje", "0.33"), fc), false, 0.0);
-            if (caps && mp.count("cjc"))
-                capacitor(name + "_cjc", nb, nc, junction_capacitance(vj, sc(mp.at("cjc")), pd(mp, "vjc", "0.75"),
-                                                                     pd(mp, "mjc", "0.33"), fc), false, 0.0);
+            auto depletion = [&](const char* cj, const char* v, const char* mj) {
+                return mp.count(cj) ? junction_capacitance(vj, sc(mp.at(cj)), pd(mp, v, "0.75"),
+                                                          pd(mp, mj, "0.33"), fc) : std::string("0");
+            };
+            const std::string ce = depletion("cje", "vje", "mje"), cc = depletion("cjc", "vjc", "mjc");
+            if (mp.count("tf") || mp.count("tr")) {
+                // Qbc = TR*Ir, Qbe = TF*If/Qb. Differentiate both charges, including the
+                // dependence of Qb on Vbc. The two capacitor equations are triangular.
+                const std::string is = sc(mp.at("is"));
+                auto u = [&](const std::string& v, const char* n) { return v + "/(" + mp.at(n) + "*" + fmt(kDeviceVt) + ")"; };
+                auto slope = [&](const std::string& v, const char* n) {
+                    return "(" + is + "*exp(min(" + u(v, n) + ", 40))/(" + mp.at(n) + "*" + fmt(kDeviceVt) + "))";
+                };
+                std::string bc = v2, dbc;
+                if (mp.count("cjc") || mp.count("tr")) {
+                    const std::string diffusion = mp.count("tr") ? " + " + mp.at("tr") + "*(" + slope(vj, "nr")
+                        + " + " + fmt(kDeviceGmin) + ")" : "";
+                    capacitor(name + "_cjc", nb, nc, "(" + cc + diffusion + ")", false, 0.);
+                    bc = pnp ? "(-" + xs.back() + ")" : xs.back();
+                    dbc = x_rhs.back();
+                }
+                if (!mp.count("tf")) {
+                    if (mp.count("cje")) capacitor(name + "_cje", nb, ne, ce, false, 0.);
+                } else {
+                    const std::string f = "(" + is + "*(" + dev_explim(u(vj, "nf")) + " - 1))";
+                    std::string w = "(1", roll = "(1";
+                    if (mp.count("var")) w += " - " + vj + "/" + mp.at("var");
+                    if (mp.count("vaf")) w += " - " + bc + "/" + mp.at("vaf");
+                    if (mp.count("ikf")) roll += " + 4*" + f + "/" + sc(mp.at("ikf"));
+                    if (mp.count("ikr")) roll += " + 4*" + is + "*(" + dev_explim(u(bc, "nr")) + " - 1)/" + sc(mp.at("ikr"));
+                    const std::string root = "sqrt(max(" + roll + "), " + fmt(1e-30) + "))";
+                    const std::string den = "(1 + " + root + ")", iq = "(2*" + w + ")/" + den + ")";
+                    auto derivative = [&](bool be) {
+                        const char* early = be ? "var" : "vaf";
+                        const char* knee = be ? "ikf" : "ikr";
+                        const std::string g = be ? slope(vj, "nf") : slope(bc, "nr");
+                        std::string d = be ? g + "*" + iq : "0";
+                        if (mp.count(early)) d += " - 2*" + f + "/(" + mp.at(early) + "*" + den + ")";
+                        if (mp.count(knee)) d += " - " + f + "*" + iq + "*2*" + g + "/(" + sc(mp.at(knee)) + "*" + den + "*" + root + ")";
+                        return "(" + d + ")";
+                    };
+                    const std::string self = derivative(true);
+                    capacitor(name + "_cje", nb, ne, "(" + ce + " + " + mp.at("tf") + "*(" + self
+                              + " + " + fmt(kDeviceGmin) + "))", false, 0.);
+                    if (mp.count("vaf") || mp.count("ikr")) {
+                        if (dbc.empty()) notes.push_back(at + "TF cross-charge omitted without CJC or TR");
+                        else {
+                            std::string cross = derivative(false);
+                            for (size_t pos; (pos = cross.find("@V")) != std::string::npos;) cross.replace(pos, 2, xs.back());
+                            x_rhs.back().replace(0, zs.back().size(), "(" + zs.back() + " - " + mp.at("tf") + "*" + cross + "*(" + dbc + "))");
+                        }
+                    }
+                }
+            } else {
+                if (caps && mp.count("cje")) capacitor(name + "_cje", nb, ne, ce, false, 0.);
+                if (caps && mp.count("cjc")) capacitor(name + "_cjc", nb, nc, cc, false, 0.);
+            }
             if (!caps && (m.p.count("cje") || m.p.count("cjc"))) ++n_nocap;
             ++n_dev;
             break;
@@ -1419,7 +1686,10 @@ struct Builder {
         case 'v': {
             need(3);
             const int a = node_of(t[1], c), b = node_of(t[2], c);
-            vbranch(key, name, a, b, source_expr(cd, 3, c, name, at));
+            const auto u = source_expr(cd, 3, c, name, at);
+            vbranch(key, name, a, b, u);
+            if (a >= 0 && b < 0) fixed_rails[V(a)] = "(" + u + ")";
+            if (b >= 0 && a < 0) fixed_rails[V(b)] = "(-(" + u + "))";
             ++n_src;
             break;
         }
@@ -1529,7 +1799,17 @@ struct Builder {
             break;
         }
         case 'm': {
-            if (t.size() == 5 && find_model(t[4], c)) model(t[4], "nmos", at, c);   // 3 вывода: VDMOS — его отказ
+            if (t.size() >= 5) {
+                const auto* device = find_model(t[4], c);
+                if (device && device->type == "vdmos") {
+                    if (t.size() != 5) fail(at + "VDMOS: expected drain gate source model, no thermal or instance options");
+                    const auto& m = model(t[4], "vdmos", at, c);
+                    const int d = node_of(t[1], c), g = node_of(t[2], c), s = node_of(t[3], c);
+                    power_mos(m, d, g, s, name, at);
+                    ++n_dev;
+                    break;
+                }
+            }
             need(6);
             // M d g s b model [L=..] [W=..] [M=..] [AD= AS= PD= PS= NRD= NRS= OFF IC=]: level 1
             const Model& m = model(t[5], "nmos", at, c);
@@ -1592,14 +1872,50 @@ struct Builder {
             // напряжения обмоток связаны алгебраически — индекс 2 (Radau IIA / BDF его держат).
             if (std::fabs(kv) == 1.0)
                 notes.push_back(name + ": k = 1 (ideal coupling): the inductance matrix is singular - index 2");
+            cp.value = kv;
             cp.k = param(name, kv);
             couplings.push_back(cp);
             break;
         }
         case 'z':
             fail(at + "MESFET is not supported yet");
-        case 'a':
-            fail(at + "XSPICE code models (A elements: digital, potentiometer, ...) are not supported");
+        case 'a': {
+            need(4);
+            const auto* m = find_model(t.back(), c);
+            if (m && m->type == "pwl") {
+                if (t.size() != 8 || lower(t[1]) != "%vd" || lower(t[4]) != "%id")
+                    fail(at + "XSPICE PWL requires %vd(in+ in-) %id(out+ out-)");
+                const int ip = node_of(t[2], c), im = node_of(t[3], c);
+                const int op = node_of(t[5], c), om = node_of(t[6], c);
+                current(op, om, pwl_port(*m, c, vdiff(ip, im), at));
+                if ((op == ip && om == im) || (op == im && om == ip)) conduct(op, om);
+                ++n_b;
+                break;
+            }
+            if (!m || m->type != "mult")
+                fail(at + "unsupported XSPICE code model " + (m ? m->type : t.back()));
+            if (!m->raw.empty() || !m->flags.empty())
+                fail(at + "XSPICE mult: only default gains and offsets are supported");
+            const auto open = cd.text.find('['), close = cd.text.find(']');
+            if (open == std::string::npos || close == std::string::npos || close <= open)
+                fail(at + "expected Aname [inputs] output model");
+            std::istringstream inputs(cd.text.substr(open + 1, close - open - 1));
+            std::istringstream outputs(cd.text.substr(close + 1));
+            std::string node, product, out, model_name, extra;
+            if (!(outputs >> out >> model_name) || outputs >> extra || model_name != t.back()
+                || rest_after_words(cd.text.substr(0, open), 1) != "" || out.find_first_of("%[]") != std::string::npos)
+                fail(at + "only single-ended XSPICE mult voltage ports are supported");
+            while (inputs >> node) {
+                if (node.find_first_of("%[],") != std::string::npos) fail(at + "unsupported mult input port");
+                if (!product.empty()) product += "*";
+                product += vdiff(node_of(node, c), -1);
+            }
+            if (product.empty()) fail(at + "mult requires inputs");
+            vbranch(key, name, node_of(out, c), -1, product);
+            ++n_mult;
+            ++n_b;
+            break;
+        }
         default:
             fail(at + "element type '" + std::string(1, type) + "' is not supported");
         }
@@ -1680,6 +1996,60 @@ struct Builder {
     std::vector<std::unique_ptr<Scope>> scopes;
 
     // Контур из конденсаторов и ветвей, заданных напряжением, — индекс 2.
+    // Express each redundant capacitor voltage through the voltage tree. This
+    // exposes KVL as a state constraint for dae_consistent_hidden, without
+    // changing the dynamics, branch currents or adding parasitic resistances.
+    void expose_voltage_loops() {
+        struct Link { int to; const Edge* edge; };
+        std::vector<std::vector<Link>> tree(node_keys.size() + 1);
+        std::vector<int> parent(tree.size());
+        for (size_t i = 0; i < tree.size(); ++i) parent[i] = (int)i;
+        auto root = [&](int n) {
+            while (parent[n] != n) { parent[n] = parent[parent[n]]; n = parent[n]; }
+            return n;
+        };
+        // A spanning tree containing all voltage sources leaves only C chords.
+        for (bool cap : { false, true }) for (const auto& e : v_edges) {
+            if (e.capacitor != cap) continue;
+            const int a = e.a + 1, b = e.b + 1;
+            const int ra = root(a), rb = root(b);
+            if (ra != rb) {
+                parent[ra] = rb;
+                tree[a].push_back({ b, &e });
+                tree[b].push_back({ a, &e });
+                continue;
+            }
+            if (!cap) continue;  // rejected by loops()
+            std::vector<Link> prev(tree.size(), { -1, nullptr });
+            std::vector<int> queue{ a };
+            prev[a].to = a;
+            for (size_t j = 0; j < queue.size() && prev[b].to < 0; ++j) {
+                const int from = queue[j];
+                for (auto link : tree[from]) if (prev[link.to].to < 0) {
+                    prev[link.to] = { from, link.edge };
+                    queue.push_back(link.to);
+                }
+            }
+            std::string loop = "-" + e.voltage;
+            for (int n = b; n != a; n = prev[n].to) {
+                const auto& branch = *prev[n].edge;
+                loop += (branch.b + 1 == n ? " + (" : " - (");
+                const auto& v = branch.voltage;
+                for (size_t i = 0; i < v.size();) {
+                    if (!ident_start(v[i])) { loop += v[i++]; continue; }
+                    size_t j = i + 1;
+                    while (j < v.size() && ident_char(v[j])) ++j;
+                    auto id = v.substr(i, j - i);
+                    const auto it = fixed_rails.find(id);
+                    loop += it == fixed_rails.end() ? id : it->second;
+                    i = j;
+                }
+                loop += ")";
+            }
+            gs[e.row] = loop;
+        }
+    }
+
     void loops() {
         std::vector<int> par(node_keys.size() + 1);
         for (size_t i = 0; i < par.size(); ++i) par[i] = (int)i;
@@ -1740,6 +2110,7 @@ struct Builder {
     void finish(SpiceImportResult& r) {
         couple();
         loops();
+        expose_voltage_loops();
         std::ostringstream eq;
         for (size_t i = 0; i < xs.size(); ++i) eq << xs[i] << "' = " << resolve(x_rhs[i]) << "\n";
         for (size_t n = 0; n < node_keys.size(); ++n) {
@@ -1842,6 +2213,16 @@ bool spice_import(const std::string& netlist, const SpiceImportOptions& opt,
         top.scope = &deck.global;
         for (const Card& c : deck.top) b.element(c, top);
         if (b.node_keys.empty()) throw SpiceError("the netlist has no elements");
+        if (b.xs.empty() && (b.n_mult || b.n_noise)) {
+            // Zero storage: retain the algebraic circuit, no fictitious R or C.
+            // An auxiliary differential state is required by the DAE API.
+            const auto v = b.uniq("aux_static");
+            b.xs.push_back(v);
+            b.x_rhs.push_back("-" + v);
+            b.ic[v] = "0";
+            b.icgroups.push_back({ v, "Auxiliary" });
+            b.notes.push_back("algebraic circuit: auxiliary zero state");
+        }
         if (b.xs.empty()) throw SpiceError("the circuit has no capacitors or inductors - nothing to integrate");
         out = SpiceImportResult{};
         b.finish(out);
