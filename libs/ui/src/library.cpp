@@ -72,7 +72,7 @@ void draw_library_editor(AppModel& model, SystemLibrary& lib,
             ImGui::SameLine();
             ImGui::Checkbox("Watch##dae_circuit", &cst.circuit_watch);
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Re-import when the file is saved (checked once a second).");
+                ImGui::SetTooltip("Re-import when the source or a SPICE include changes (checked once a second).");
             // ОУ: как есть (их .subckt из netlist'а) или идеальные; копия на идеальных — отдельной записью.
             if (ImGui::Checkbox("Ideal op-amps##dae_circuit", &buf.circuit_ideal_opamps) && !buf.circuit_source.empty())
                 cst.circuit_import_now = true;
@@ -147,11 +147,7 @@ void draw_library_editor(AppModel& model, SystemLibrary& lib,
                 const double now = ImGui::GetTime();
                 if (now - cst.circuit_poll_t > 1.0) {
                     cst.circuit_poll_t = now;
-                    const long long mt = circuit_file_mtime(buf.circuit_source);
-                    if (cst.circuit_path != buf.circuit_source) {   // новый путь: только запомнить время
-                        cst.circuit_path = buf.circuit_source;
-                        cst.circuit_mtime = mt;
-                    } else if (mt >= 0 && mt != cst.circuit_mtime) cst.circuit_import_now = true;
+                    if (buf.poll_circuit_files()) cst.circuit_import_now = true;
                 }
             }
             if (cst.circuit_import_now && !buf.circuit_source.empty()) {
@@ -159,9 +155,11 @@ void draw_library_editor(AppModel& model, SystemLibrary& lib,
                 std::string rep, e;
                 if (buf.import_circuit(&rep, &e)) { cst.circuit_report = rep; cst.circuit_error.clear(); }
                 else cst.circuit_error = "Import failed: " + e;
-                cst.circuit_path = buf.circuit_source;
-                cst.circuit_mtime = circuit_file_mtime(buf.circuit_source);
+                if (!cst.circuit_error.empty()) buf.poll_circuit_files(true);
             }
+            if (!add_new && model.edit_original_name == model.loaded_name && buf.circuit_reimported)
+                ImGui::TextWrapped("Save updates Phase parameters, the first initial condition set and transient "
+                                   "timing. Other analyses keep their own settings.");
             if (ImGui::Button("DC operating point##dae")) {
                 std::string rep, e;
                 if (buf.dae_operating_point(&rep, &e)) { cst.circuit_report = rep; cst.circuit_error.clear(); }

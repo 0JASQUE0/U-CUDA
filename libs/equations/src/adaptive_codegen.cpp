@@ -119,13 +119,49 @@ bool dae_deriv_array(const System& s, std::vector<std::vector<PN>>& lv, std::str
 
 namespace ucuda::equations_detail {
 bool dense_solve(std::vector<double> A, std::vector<double>& b, int n) {
-        double amax = 0;
-        for (double v : A) amax = std::fmax(amax, std::fabs(v));
-        if (!(amax <= 1e300)) return false;
+        // Eliminate fixed potentials first. Otherwise a term like
+        // d(Vout/(Vout-Vadj))/dVout near 0 V can dwarf the actual unknown
+        // even though Vout and Vadj are both fixed by capacitor states.
+        std::vector<bool> fixed(n);
+        for (int i = 0; i < n; ++i) {
+            int pivot = -1;
+            for (int j = 0; j < n; ++j) if (A[(size_t)i * n + j] != 0.) {
+                if (pivot != -1) { pivot = -1; break; }
+                pivot = j;
+            }
+            if (pivot < 0 || fixed[pivot]) continue;
+            const double value = b[i] / A[(size_t)i * n + pivot];
+            if (!std::isfinite(value) || !std::isfinite(A[(size_t)i * n + pivot])) return false;
+            fixed[pivot] = true;
+            for (int j = 0; j < n; ++j) if (i != j) {
+                auto& entry = A[(size_t)j * n + pivot];
+                b[j] -= entry * value;
+                entry = 0.;
+            }
+        }
+        // Derivatives of capacitor constraints can be ~1/C. Compare pivots in row units.
+        for (int i = 0; i < n; ++i) {
+            double scale = 0;
+            for (int j = 0; j < n; ++j) {
+                const double v = std::fabs(A[(size_t)i * n + j]);
+                if (!(v <= 1e300)) return false;
+                scale = std::fmax(scale, v);
+            }
+            if (!(scale > 0)) return false;
+            for (int j = 0; j < n; ++j) A[(size_t)i * n + j] /= scale;
+            b[(size_t)i] /= scale;
+            if (!std::isfinite(b[(size_t)i])) return false;
+        }
+        std::vector<double> column(n);
+        for (int j = 0; j < n; ++j) {
+            for (int i = 0; i < n; ++i) column[j] = std::fmax(column[j], std::fabs(A[(size_t)i * n + j]));
+            if (column[j] == 0) return false;
+            for (int i = 0; i < n; ++i) A[(size_t)i * n + j] /= column[j];
+        }
         for (int k = 0; k < n; ++k) {
             int p = k;
             for (int i = k + 1; i < n; ++i) if (std::fabs(A[(size_t)i * n + k]) > std::fabs(A[(size_t)p * n + k])) p = i;
-            if (!(std::fabs(A[(size_t)p * n + k]) > 1e-13 * (amax > 0 ? amax : 1.0))) return false;
+            if (!(std::fabs(A[(size_t)p * n + k]) > 1e-13)) return false;
             if (p != k) { for (int j = 0; j < n; ++j) std::swap(A[(size_t)k * n + j], A[(size_t)p * n + j]); std::swap(b[(size_t)k], b[(size_t)p]); }
             for (int i = k + 1; i < n; ++i) {
                 const double m = A[(size_t)i * n + k] / A[(size_t)k * n + k];
@@ -137,6 +173,11 @@ bool dense_solve(std::vector<double> A, std::vector<double>& b, int n) {
             double v = b[(size_t)k];
             for (int j = k + 1; j < n; ++j) v -= A[(size_t)k * n + j] * b[(size_t)j];
             b[(size_t)k] = v / A[(size_t)k * n + k];
+            if (!std::isfinite(b[(size_t)k])) return false;
+        }
+        for (int j = 0; j < n; ++j) {
+            b[j] /= column[j];
+            if (!std::isfinite(b[j])) return false;
         }
         return true;
     }

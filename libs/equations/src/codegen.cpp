@@ -1,4 +1,5 @@
 ﻿#include "expression_internal.h"
+#include "ucuda/equations/dae_devices.h"
 using namespace ucuda::equations_detail;
 
 
@@ -1176,7 +1177,7 @@ bool dae_reduce_to_ode(const System& s, System& ode, std::vector<std::string>* z
 }
 
 
-bool dae_consistent_z(const System& s, const double* a, int na, double t0, double* X, std::string* why) {
+static bool solve_initial_z(const System& s, const double* a, int na, double t0, double* X, std::string* why) {
     const int N = (int)s.vars.size(), nx = s.dae_nx, nz = N - nx;
     if (nx < 0 || nz <= 0) return true;
     {
@@ -1205,7 +1206,10 @@ bool dae_consistent_z(const System& s, const double* a, int na, double t0, doubl
     auto gnorm = [&]() {
         ev.eval(X, ae.data(), F.data());
         double gn = 0;
-        for (int k = 0; k < nz; ++k) gn = std::fmax(gn, std::fabs(F[nx + k]));
+        for (int k = 0; k < nz; ++k) {
+            if (!std::isfinite(F[nx + k])) return HUGE_VAL;
+            gn = std::fmax(gn, std::fabs(F[nx + k]));
+        }
         return gn;
     };
     for (int it = 0; it < 100; ++it) {
@@ -1216,15 +1220,26 @@ bool dae_consistent_z(const System& s, const double* a, int na, double t0, doubl
         ev.eval_jacobian(X, ae.data(), J.data());
         for (int i = 0; i < nz; ++i)
             for (int j = 0; j < nz; ++j) A[(size_t)i * nz + j] = J[(size_t)(nx + i) * N + nx + j];
-        // Гаусс с выбором главного элемента; масштаб для порога вырожденности — max|A|.
-        double amax = 0;
+        // A single large conductance must not hide a valid pivot in another row.
         bool finite = true;
-        for (double v : A) { amax = std::fmax(amax, std::fabs(v)); finite = finite && (v == v) && std::fabs(v) <= 1e300; }
+        for (int i = 0; i < nz; ++i) {
+            double scale = 0;
+            for (int j = 0; j < nz; ++j) {
+                double v = std::fabs(A[(size_t)i * nz + j]);
+                finite = finite && v <= 1e300;
+                scale = std::fmax(scale, v);
+            }
+            if (scale > 0) {
+                for (int j = 0; j < nz; ++j) A[(size_t)i * nz + j] /= scale;
+                r[i] /= scale;
+                finite = finite && std::isfinite(r[i]);
+            }
+        }
         if (!finite) break;
         for (int k = 0; k < nz; ++k) {
             int p = k;
             for (int i = k + 1; i < nz; ++i) if (std::fabs(A[(size_t)i * nz + k]) > std::fabs(A[(size_t)p * nz + k])) p = i;
-            if (!(std::fabs(A[(size_t)p * nz + k]) > 1e-12 * (amax > 0 ? amax : 1.0))) {
+            if (!(std::fabs(A[(size_t)p * nz + k]) > 1e-12)) {
                 for (int q = 0; q < nz; ++q) X[nx + q] = z0[q];
                 if (why) *why = "dg/dz is singular (index >= 2): z0 kept as given";
                 return false;
@@ -1241,7 +1256,20 @@ bool dae_consistent_z(const System& s, const double* a, int na, double t0, doubl
             double v = r[k];
             for (int j = k + 1; j < nz; ++j) v -= A[(size_t)k * nz + j] * r[j];
             r[k] = v / A[(size_t)k * nz + k];
+            finite = finite && std::isfinite(r[k]);
             dn = std::fmax(dn, std::fabs(r[k]));
+        }
+        if (!finite) break;
+        // A DC solution can already satisfy g to roundoff even when a nearly
+        // floating node amplifies the last bits of the Newton correction.
+        if (gn <= 1e-9 && dn <= 1e-12 * (1.0 + zn)) {
+            bool roundoff = true;
+            for (int i = 0; i < nz; ++i) {
+                double scale = 1.;
+                for (int j = 0; j < N; ++j) scale += std::fabs(J[(size_t)(nx + i) * N + j] * X[j]);
+                if (std::fabs(F[nx + i]) > 1e-13 * scale) roundoff = false;
+            }
+            if (roundoff) return true;
         }
         // Демпфирование: шаг Ньютона делится пополам, пока max|g| не уменьшится. Без него
         // экспоненциальная связь (диод, sinh) из далёкого старта перелетала в cosh = inf.
@@ -1263,6 +1291,21 @@ bool dae_consistent_z(const System& s, const double* a, int na, double t0, doubl
     return false;
 }
 
+
+bool dae_consistent_z(const System& s, const double* a, int na, double t0, double* X, std::string* why) {
+    if (solve_initial_z(s, a, na, t0, X, why)) return true;
+    // In an autonomous circuit an isolated DC equilibrium is itself a
+    // consistent solution, even if the voltage constraints hide index 2.
+    // Never use this for time-dependent sources or move the requested x0.
+    if (system_uses_time(s)) return false;
+    const size_t n = s.vars.size();
+    std::vector<double> op(X, X + n);
+    if (!dae_dc_operating_point(s, a, na, t0, op.data(), nullptr, nullptr)) return false;
+    for (size_t i = 0; i < n; ++i)
+        if (!(std::fabs(X[i] - op[i]) <= 1e-12 * (1. + std::fabs(X[i])))) return false;
+    if (why) *why = "stationary solution verified against the full DC system";
+    return true;
+}
 
 AdaptiveCode codegen_adaptive_dae(const System& s, DaeScheme sch) {
     if (s.dae_nx < 0) throw std::runtime_error("adaptive DAE method on a system that is not a DAE");

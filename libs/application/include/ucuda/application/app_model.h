@@ -631,7 +631,7 @@ public:
     // custom-схемы или уравнений системы следующий Run в любом режиме подхватит свежее состояние
     // без переоткрытия вкладки. Phase'у дополнительно сбрасывается krs_code, чтобы regenerate_krs
     // пересчитался от актуального cs.body / sys.
-    void propagate_to_sessions();
+    void propagate_to_sessions(bool sync_circuit = false);
 
     // Кладёт value в одноимённое поле АКТИВНОГО конфига каждой расчётной
     // вкладки: Phase, Bifurcation, LLE, LS, DFT, Basins, FastSync, Custom

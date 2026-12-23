@@ -45,6 +45,10 @@ public:
     std::string dae_index_text;    // "x=1, lambda=3", см. SystemRecord
     bool dae_as_ode = false;       // ДАУ -> ОДУ подстановкой z (см. SystemRecord)
     std::string dae_stab_alpha = "10";   // уровень C: (d/dt + alpha)^m g = 0 (см. SystemRecord)
+    std::string circuit_t_stop;
+    std::vector<std::string> circuit_dependencies;
+    bool poll_circuit_files(bool reset = false);
+    bool circuit_reimported = false;  // runtime only, consumed when saving the edited system
     std::string circuit_source;    // ДАУ из схемы: путь к .kicad_sch / .cir (см. SystemRecord)
     std::string circuit_netlist;   // копия netlist'а на момент импорта
     bool circuit_ideal_opamps = false;   // ОУ — идеальные (см. SystemRecord)
@@ -287,8 +291,8 @@ public:
         int         latex_lines = 0;
         // Импорт схемы: отчёт / ошибка последнего импорта, слежение за файлом.
         std::string circuit_report, circuit_error;
-        std::string circuit_path;           // путь, для которого запомнен circuit_mtime
-        long long   circuit_mtime = -1;
+        std::string circuit_path;           // путь, для которого запомнены circuit_mtimes
+        std::map<std::string, long long> circuit_mtimes;
         double      circuit_poll_t = 0.0;   // ImGui::GetTime() последней проверки
         bool        circuit_watch = true;   // перечитывать при сохранении файла
         bool        circuit_import_now = false;

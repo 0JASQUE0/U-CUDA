@@ -9,6 +9,7 @@
 //     -> импорт в ДАУ -> траектория = CircuitSolver (идеальные ОУ).
 #include "ucuda/domain/num_parse.h"
 #include "test_util.h"
+#include "ucuda/application/app_model.h"
 #include "ucuda/numerics/spice_parse.h"
 #include "ucuda/numerics/circuit_netlist.h"
 #include "ucuda/numerics/circuit_solver.h"
@@ -92,7 +93,7 @@ double clamp01(double u) { return std::fmin(std::fmax(u, 0.0), 1.0); }
 void sources() {
     const double kPi = 3.14159265358979323846;
     {   // SIN: VO VA FREQ TD THETA PHASE
-        Imported m = import("* rc sin\nV1 in 0 SIN(0.5 1 50 0 0 30)\nR1 in out 1k\nC1 out 0 10u IC=0.2\n.tran 1e-5 0.05\n");
+        Imported m = import("* rc sin\nV1 in 0 SIN(0.5 1 50 0 0 30)\nR1 in out 1k\nC1 out 0 10u IC=0.2\n.tran 1e-5 0.05 UIC\n");
         ut::require(m.r.step_h == "1e-05" && m.r.t_stop == "0.05", ".tran read");
         ut::require(m.r.param_values.count("v1_f") && m.r.param_values.at("v1_f") == "50", "SIN frequency is a parameter");
         const double ref = ode_ref([&](double t, double y) {
@@ -100,7 +101,7 @@ void sources() {
         const auto y = run(m, DaeScheme::Radau5, 1e-4, 0.05);
         ut::approx(y[(size_t)m.idx("vc_c1")], ref, 1e-8, "SIN source, RC, Radau IIA");
     }
-    {   // PULSE с периодом: раскатан в импульсы до TSTOP
+    {   // PULSE с периодом: фаза внутри периода
         Imported m = import("* rc pulse\nV1 in 0 PULSE(0 1 0.2m 0.1m 0.1m 0.5m 1.5m)\nR1 in out 1k\nC1 out 0 1u\n"
                             ".tran 1e-5 4m\n");
         auto vs = [](double t) {
@@ -114,9 +115,7 @@ void sources() {
         const double ref = ode_ref([&](double t, double y) { return (vs(t) - y) / 1e-3; }, 0.0, 4e-3, 400000);
         const auto y = run(m, DaeScheme::Radau5, 1e-5, 4e-3);
         ut::approx(y[(size_t)m.idx("vc_c1")], ref, 1e-8, "periodic PULSE, RC");
-        bool note = false;
-        for (const auto& s : m.r.notes) note |= s.find("unrolled into 3 pulses") != std::string::npos;
-        ut::require(note, "PULSE unrolling is reported");
+        ut::require(m.r.plain_text.find("floor(") != std::string::npos, "PULSE uses periodic phase");
     }
     {   // PWL тока в R || C; I течёт из 0 через источник в out
         Imported m = import("* rc pwl\nI1 0 out PWL(0 0 1m 2m 3m -1m 5m 0)\nR1 out 0 1k\nC1 out 0 1u\n");
@@ -773,6 +772,178 @@ void device_simplifications() {
     ut::approx(vi, vf, 0.1 * vf, "ideal BJT: CE operating point within 10% of the full model");
 }
 
+// Минимальные схемы, для которых успешный разбор ещё не гарантирует верной модели.
+static void circuit_regressions() {
+    const std::string src = "* regression\nV1 in 0 5\n";
+    const std::string tran = ".tran 1u 1m UIC\n";
+    auto sample = [&](const std::string& elements, double expected) {
+        auto m = import(src + elements + tran);
+        auto y = run(m, DaeScheme::Radau5, 1e-6, 5e-4);
+        ut::require(std::abs(y[m.idx("v_x")] - expected) < 1e-8, "wrong RC voltage: " + elements);
+    };
+    auto rl = import("* RL\nV1 in 0 1\nL1 in x 2m m=2\nR1 x 0 1\n" + tran);
+    const auto rl_end = run(rl, DaeScheme::Radau5, 1e-6, 1e-3);
+    ut::require(std::abs(rl_end[rl.idx("v_x")] - (1 - std::exp(-1.0))) < 1e-8, "parallel inductance");
+    const double rc = 5 * (1 - std::exp(-0.25));
+    sample("R1 in x 1k\nC1 x 0 1u m=2\n", rc);
+    sample("R1 in x 4k M=2\nC1 x 0 1u\n", rc);
+    sample(".subckt branch p n params: base=1k resistance={base}\nR1 p n {resistance}\n.ends\n"
+           "X1 in x branch base=2k\nC1 x 0 1u\n", rc);
+    auto diodes = import(src +
+        ".subckt first p n\n.model localD D(Is=1e-14 N=1)\nD1 p n localD\n.ends\n"
+        ".subckt second p n\n.model localD D(Is=1e-9 N=1)\nD2 p n localD\n.ends\n"
+        "X1 x 0 first\nX2 y 0 second\nR1 in x 1k\nR2 in y 1k\nC1 x 0 100n\nC2 y 0 100n\n" + tran);
+    auto y = run(diodes, DaeScheme::Radau5, 1e-6, 5e-4);
+    ut::require(std::abs(y[diodes.idx("v_x")] - 0.6928875986) < 1e-4 &&
+                std::abs(y[diodes.idx("v_y")] - 0.3968150520) < 1e-4, "local .model scope (ngspice 47)");
+    auto pulse = [](const std::string& np, const std::string& stop) {
+        return import("* count\nV1 x 0 PULSE(0 1 10u 5u 5u 400u 1m" + np +
+                      ")\nR1 x out 1k\nC1 out 0 1u\n.tran 1u " + stop + " UIC\n");
+    };
+    auto two = pulse(" 2", "3m");
+    for (int i = 0; i < 3; ++i) {
+        const auto z = run(two, DaeScheme::Radau5, 1e-6, 0.00025 + i * 0.001);
+        ut::require(std::abs(z[two.idx("v_x")] - (i < 2 ? 1 : 0)) < 1e-9, "PULSE NP=2");
+    }
+    auto long_run = pulse("", "1000");
+    ut::require(long_run.r.plain_text == pulse("", "3m").r.plain_text, "PULSE expanded with TSTOP");
+    const auto late = run(long_run, DaeScheme::Radau5, 5e-6, 0.20125);
+    ut::require(std::abs(late[long_run.idx("v_x")] - 1) < 1e-9, "PULSE after 200 cycles");
+    const auto extras = import(src + "R1 in x 1k\nC1 x 0 1u\n.tran 1u 1m 200u 100n UIC\n");
+    bool start_note = false, max_note = false;
+    for (const auto& note : extras.r.notes) {
+        if (note.find("TSTART ignored") != std::string::npos) start_note = true;
+        if (note.find("TMAX ignored") != std::string::npos) max_note = true;
+    }
+    ut::require(extras.r.uic && start_note && max_note, "unsupported .tran options must be reported");
+    SpiceImportResult bad;
+    std::string err;
+    ut::require(!spice_import(src + "R1 in x 1k\nC1 x 0 1u m=0\n" + tran, {}, bad, &err),
+                "zero multiplicity must be diagnosed");
+    ut::require(!spice_import("* test\nV1 x 0 PULSE(0 1 0 1u 1u 1m 2m 1.5)\nC1 x 0 1u\n" + tran, {}, bad, &err)
+                && err.find("NP") != std::string::npos, "noninteger NP not diagnosed");
+
+    const auto dir = ut::fixture_library();
+    const auto path = dir / "reload.cir";
+    const auto part = dir / "component.inc";
+    SystemEditor editor(nullptr);
+    editor.name = "Circuit reload";
+    editor.circuit_source = path.u8string();
+    auto read = [&]() {
+        std::string report;
+        const bool ok = editor.import_circuit(&report, &err);
+        ut::require(ok, "editor import: " + err);
+        return parse_num(editor.init_conditions.at("vc_c1"), -1);
+    };
+    std::ofstream(path) << src << "R1 in x 1k\nC1 x 0 1u IC=0\n.tran 1u 1m\n";
+    ut::require(std::abs(read() - 5) < 1e-10, "IC= without UIC must start at the DC operating point");
+    std::ofstream(path) << src << "R1 in x 1k\nC1 x 0 1u IC=0\n.ic V(x)=3\n.tran 1u 1m\n";
+    ut::require(std::abs(read() - 3) < 1e-10, ".ic must hold node without UIC");
+    std::ofstream(dir / "outer.inc") << ".include component.inc\n";
+    std::ofstream(path) << src << ".include outer.inc\nC1 x 0 1u IC=1\n" << tran;
+    std::string report;
+    ut::require(!editor.import_circuit(&report, &err), "missing nested include must fail");
+    std::ofstream(part) << "R1 in x 1k\n";
+    ut::require(editor.poll_circuit_files(), "Watch must retry when a missing include appears");
+    ut::require(read() == 1 && !editor.poll_circuit_files(), "UIC or Watch baseline");
+    auto model = std::make_unique<AppModel>(nullptr);
+    model->from_record(editor.to_record());
+    auto& phase = model->phase_session;
+    phase.load_from_record(editor.to_record(), model->known_vars, model->known_params);
+    phase.add_ic();
+    phase.ic_sets[1].values["vc_c1"] = "7";
+    const auto stamp = std::filesystem::last_write_time(part);
+    std::ofstream(part) << "R1 in x 2k\n";
+    std::filesystem::last_write_time(part, stamp + std::chrono::seconds(2));
+    ut::require(editor.poll_circuit_files() && !editor.poll_circuit_files(), "nested .include must trigger Watch once");
+    ut::require(read() == 1 && parse_num(editor.param_values.at("r1"), 0) == 2000, "include reread");
+    std::ofstream(path) << src << ".include outer.inc\nC1 x 0 1u IC=2\n.tran 2u 4m UIC\n";
+    ut::require(read() == 2, "changed IC");
+    SystemLibrary lib(dir.u8string());
+    const auto saved = lib.load(lib.save(editor.to_record()));
+    ut::require(parse_num(saved.circuit_t_stop, 0) == 0.004, "TSTOP round trip");
+    model->from_record(saved);
+    const auto first_var = phase.vars.front();
+    const auto projection_id = phase.projections.front().runtime_id;
+    std::swap(phase.vars.front(), phase.vars.back());
+    phase.projections.front().axis_x = (int)phase.vars.size() - 1;
+    model->propagate_to_sessions(true);
+    ut::require(phase.projections.front().runtime_id == projection_id &&
+                phase.vars.at(phase.projections.front().axis_x) == first_var, "preserve projection across netlist reorder");
+    ut::require(parse_num(phase.param_values.at("r1"), 0) == 2000 &&
+                parse_num(phase.ic_sets[0].values.at("vc_c1"), 0) == 2 && phase.ic_sets[1].values.at("vc_c1") == "7" &&
+                parse_num(phase.step_h, 0) == 2e-6 && parse_num(phase.sim_time, 0) == 0.004 &&
+                phase.skip_time == "0", "stale Phase after reimport");
+    auto legacy = saved;
+    legacy.circuit_t_stop.clear();
+    auto old = lib.load(lib.save(legacy));
+    phase.load_from_record(old, model->known_vars, model->known_params);
+    ut::require(phase.sim_time == "50" && phase.skip_time == "10", "legacy timing");
+    std::printf("  circuit regressions: RC, scopes, PULSE, Watch, storage and Phase passed\n");
+}
+
+// Exercise native DC + consistency in the same order as the circuit editor.
+static Imported operating_point(const std::string& net) {
+    Imported m;
+    std::string err;
+    if (!spice_import(net, {}, m.r, &err)) throw std::runtime_error(err);
+    const auto d = parse_dae(m.r.plain_text, m.r.vars_text, m.r.alg_text, m.r.params_text);
+    m.sys = d.as_codegen_system();
+    m.a = { 0.5 };
+    for (const auto& k : d.params) m.a.push_back(parse_num(m.r.param_values.at(k), 0.));
+    m.a = tail(m.a);
+    m.X.resize(m.sys.vars.size());
+    if (!dae_dc_operating_point(m.sys, m.a.data(), (int)m.a.size(), 0., m.X.data(), nullptr, &err))
+        throw std::runtime_error("DC: " + err);
+    if (!dae_consistent_z(m.sys, m.a.data(), (int)m.a.size(), 0., m.X.data(), &err))
+        throw std::runtime_error("initial constraints: " + err);
+    return m;
+}
+
+static void physical_circuits() {
+    // At 100 mA the laser junction is well above 40 thermal voltages.
+    auto laser = operating_point("* laser\nI1 0 x 0.1\nD1 x 0 ld\n.model ld D(IS=1e-22 RS=6 N=1.5 CJO=50p)\n");
+    ut::approx(laser.X[laser.idx("v_x")], .6 + 1.5*kVt*std::log(1e21), 1e-8, "laser I-V");
+    auto q = operating_point("* high injection\nV1 c 0 2\nV2 b 0 0.7\nQ1 c b 0 nt\n"
+                             ".model nt NPN(IS=1e-14 IKF=1m IKR=2m TF=400p TR=6.9n CJE=80p CJC=20p)\n");
+    const double forward = 1e-14*std::expm1(.7/kVt);
+    ut::approx(-q.X[q.idx("i_v1")], 2*forward/(1 + std::sqrt(1 + 4*forward/.001)), 1e-9, "BJT roll-off");
+    ut::require(q.r.param_values.count("nt_tf") && q.r.param_values.count("nt_tr"), "missing transit times");
+    for (int sign : { 1, -1 }) {
+        const std::string s = sign > 0 ? "" : "-";
+        auto mos = operating_point("* power MOS\nV1 d 0 " + s + "1\nV2 g 0 " + s +
+            "5\nM1 d g 0 pw\n.model pw VDMOS " + (sign > 0 ? "NCHAN" : "PCHAN") + " KP=2 VTO=" + s + "3\n");
+        ut::approx(-sign*mos.X[mos.idx("i_v1")], 3., 1e-7, "VDMOS channel and polarity");
+    }
+    auto mult = operating_point("* multiplier\nV1 a 0 2\nV2 b 0 -3\nA1 [a b] out mul\n.model mul mult\nR1 out 0 1k\n");
+    ut::approx(mult.X[mult.idx("v_out")], -6., 1e-10, "XSPICE mult");
+    auto loop = operating_point("* C loop\nV1 a 0 sin(0 1 1k)\nC1 a 0 1p\nC2 a 0 1u\nR1 a 0 1G\n");
+    ut::approx(loop.X[loop.idx("ic_c2")], 6.283185307179586e-3, 1e-11, "capacitor loop derivative");
+    auto xf = operating_point("* ideal pair\nV1 in 0 1\nR1 in a 1\nL1 a 0 1m\nL2 b 0 4m\nR2 b 0 1\nK1 L1 L2 1\n");
+    ut::approx(xf.X[xf.idx("il_l1")], 1., 1e-10, "ideal transformer operating point");
+    auto temp = operating_point("* temp\n.temp 30\nV1 in 0 1\nR1 in 0 {10*TEMP}\nC1 in 0 1n\n");
+    ut::approx(temp.X[temp.idx("i_v1")], -1./300, 1e-10, "TEMP expression");
+    auto ratio = operating_point("* nonfinite seed\nV1 a 0 2\nV2 b 0 1\nB1 x 0 V=abs(V(a))/abs(V(a)-V(b))\nR1 x 0 1k\nC1 b 0 1n\n");
+    ut::approx(ratio.X[ratio.idx("v_x")], 2., 1e-10, "nonfinite seed recovery");
+    auto table = operating_point("* IBIS\nV1 x 0 0\nA1 %vd(x 0) %id(out 0) clamp\nR1 out 0 10\n"
+                                 ".model clamp pwl(x_array=[-1 0 1]\n+ y_array=[0 0 1] input_domain=0.1 fraction=true)\nC1 x 0 1n\n");
+    ut::approx(table.X[table.idx("v_out")], -.25, 1e-10, "smoothed PWL knee");
+    auto noise = operating_point("* random\nV1 a 0 TRNOISE(0.1 1u 0 0)\nV2 b 0 TRRANDOM(1 5u 2u 2 0)\nR1 a 0 1k\nR2 b 0 1k\n");
+    const auto y = run(noise, DaeScheme::Radau5, 1e-7, 4e-6);
+    const auto z = run(noise, DaeScheme::Radau5, 5e-8, 4e-6);
+    ut::require(std::abs(y[noise.idx("v_b")]) <= 2 && y[noise.idx("v_b")] != 0, "bounded uniform sample");
+    ut::approx(y[noise.idx("v_a")], z[noise.idx("v_a")], 1e-9, "noise invariant under refinement");
+    for (const char* body : { "A1 %vd(a 0) %id(a 0) p\n.model p pwl(x_array=[0 0] y_array=[1 2])",
+                              "V1 a 0 TRNOISE(1 1u 1 0.2)", "V1 a 0 TRRANDOM(1 0 0 2)",
+                              "A1 [a b] x u\n.model u d_and", "M1 a b 0 p\n.model p VDMOS KSUBTHRES=0",
+                              "Q1 a b 0 q\n.model q NPN(TF=-1n)" }) {
+        SpiceImportResult result;
+        std::string err;
+        ut::require(!spice_import(std::string("* invalid\nC1 a 0 1n\n") + body + "\n", {}, result, &err),
+                    "unsupported or invalid device accepted");
+    }
+}
+
 int main() {
     return ut::run_main("spice", []() -> int {
         sources();
@@ -788,6 +959,8 @@ int main() {
         ic_without_uic();
         device_simplifications();
         si_prefixes();
+        circuit_regressions();
+        physical_circuits();
         return 0;
     });
 }

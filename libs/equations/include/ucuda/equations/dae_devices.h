@@ -7,10 +7,9 @@
 //   BJT — Эберс–Молл в транспортной форме с эффектом Эрли (Гуммель–Пун при IKF = IKR = inf,
 //   ISE = ISC = 0):  Ict = IS (e^(Vbe/(NF Vt)) - e^(Vbc/(NR Vt))) (1 - Vbc/VAF - Vbe/VAR),
 //   Ic = Ict - IS/BR (e^(Vbc/(NR Vt)) - 1),  Ib = IS/BF (e^(Vbe/(NF Vt)) - 1) + IS/BR (e^(Vbc/(NR Vt)) - 1).
-// Экспонента — с линейным продолжением выше 40 (dev_explim): Ньютон с далёкого старта иначе
-// уходит в inf (у SPICE ту же роль играет pnjlim). Ёмкости переходов CJO / CJE / CJC / CGS / CGD —
-// барьерные, от напряжения (junction_capacitance); TT, BV, IKF, ISE и прочее не моделируются —
-// импорт перечисляет их в отчёте. MOSFET — level 1 (mosfet_drain_current).
+// Экспонента имеет линейное продолжение после 40, для диодов с малым IS порог выше.
+// Импорт учитывает IKF, IKR, ISE, ISC и добавляет к барьерным ёмкостям диффузионные
+// (TT, TF, TR). Пропущенные параметры, например BV, перечисляются в отчёте.
 
 #include <string>
 #include "ucuda/equations/codegen.hpp"
@@ -23,7 +22,7 @@ constexpr double kDeviceGmin = 1e-12;
 std::string dev_explim(const std::string& u);
 
 // Ток диода от анода к катоду. vd, is, n — выражения (имена параметров a[] или числа).
-std::string diode_current(const std::string& vd, const std::string& is, const std::string& n);
+std::string diode_current(const std::string& vd, const std::string& is, const std::string& n, int limit = 40);
 
 // Упрощённые («идеальные») приборы импорта (SpiceImportOptions::ideal_diodes / ideal_bjts): переход —
 // порог vf и сопротивление ron, излом сглажен на kIdealVs:
@@ -48,7 +47,8 @@ BjtCurrents bjt_currents(const std::string& vbe, const std::string& vbc,
                          const std::string& nf, const std::string& nr,
                          const std::string& vaf_inv, const std::string& var_inv,
                          const std::string& ise = {}, const std::string& ne = {},
-                         const std::string& isc = {}, const std::string& nc = {});
+                         const std::string& isc = {}, const std::string& nc = {},
+                         const std::string& ikf = {}, const std::string& ikr = {});
 
 // Ток стока N-JFET (Шихман–Ходжес, SPICE level 1), втекает в сток: при vds >= 0
 //   Id = BETA vm (2 vov - vm)(1 + LAMBDA vds), vov = max(vgs - VTO, 0), vm = min(vds, vov)

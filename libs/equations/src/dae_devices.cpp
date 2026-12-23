@@ -21,12 +21,15 @@ std::string num(double v) {
 
 }  // namespace
 
-std::string dev_explim(const std::string& u) {
-    return "exp(min(" + u + ", 40))*(1 + max(" + u + " - 40, 0))";
+static std::string limited_exp(const std::string& u, int limit) {
+    const auto l = std::to_string(limit);
+    return "exp(min(" + u + ", " + l + "))*(1 + max(" + u + " - " + l + ", 0))";
 }
 
-std::string diode_current(const std::string& vd, const std::string& is, const std::string& n) {
-    return "(" + is + "*(" + dev_explim(vd + "/(" + n + "*" + num(kDeviceVt) + ")") + " - 1) + "
+std::string dev_explim(const std::string& u) { return limited_exp(u, 40); }
+
+std::string diode_current(const std::string& vd, const std::string& is, const std::string& n, int limit) {
+    return "(" + is + "*(" + limited_exp(vd + "/(" + n + "*" + num(kDeviceVt) + ")", limit) + " - 1) + "
          + num(kDeviceGmin) + "*" + vd + ")";
 }
 
@@ -50,7 +53,8 @@ BjtCurrents bjt_currents(const std::string& vbe, const std::string& vbc,
                          const std::string& nf, const std::string& nr,
                          const std::string& vaf_inv, const std::string& var_inv,
                          const std::string& ise, const std::string& ne,
-                         const std::string& isc, const std::string& nc) {
+                         const std::string& isc, const std::string& nc,
+                         const std::string& ikf, const std::string& ikr) {
     const std::string ebe = dev_explim(vbe + "/(" + nf + "*" + num(kDeviceVt) + ")");
     const std::string ebc = dev_explim(vbc + "/(" + nr + "*" + num(kDeviceVt) + ")");
     std::string q;
@@ -58,6 +62,13 @@ BjtCurrents bjt_currents(const std::string& vbe, const std::string& vbc,
     if (!var_inv.empty()) q += " - " + vbe + "*" + var_inv;
     std::string ict = is + "*(" + ebe + " - " + ebc + ")";
     if (!q.empty()) ict += "*(1" + q + ")";
+    if (!ikf.empty() || !ikr.empty()) {
+        // Gummel-Poon high-level injection. IKF/IKR and IS are all scaled by AREA.
+        std::string roll;
+        if (!ikf.empty()) roll += " + " + is + "*(" + ebe + " - 1)/" + ikf;
+        if (!ikr.empty()) roll += " + " + is + "*(" + ebc + " - 1)/" + ikr;
+        ict += "*2/(1 + sqrt(max(1 + 4*(0" + roll + "), 0)))";
+    }
     const std::string g = num(kDeviceGmin);
     BjtCurrents c;
     c.ic = "(" + ict + " - " + is + "/" + br + "*(" + ebc + " - 1) - " + g + "*" + vbc + ")";
@@ -131,80 +142,141 @@ bool dae_dc_operating_point(const System& s, const double* a, int na, double t0,
         }
         return m;
     };
+    const std::vector<double> initial(X, X + N);
     double fn = fnorm(X, F.data());
-    if (!(fn < HUGE_VAL)) { if (why) *why = "the start point gives inf/NaN"; return false; }
-    for (int it = 1; it <= 200; ++it) {
-        if (iters) *iters = it;
-        ev.eval_jacobian(X, ae.data(), J.data());
-        for (int i = 0; i < N; ++i) dx[i] = -F[i];
-        // Строки — к max|.| = 1: у схемы в одной матрице 1/C ~ 1e9 и 1/R ~ 1e-6, общий порог
-        // вырожденности по max|J| принял бы проводимость за ноль.
-        for (int i = 0; i < N; ++i) {
-            double rm = 0;
-            for (int j = 0; j < N; ++j) rm = std::fmax(rm, std::fabs(J[(size_t)i * N + j]));
-            if (!(rm > 0)) {
-                if (why) *why = "equation " + std::to_string(i + 1) + " does not depend on any variable at the start point";
-                return false;
-            }
-            for (int j = 0; j < N; ++j) J[(size_t)i * N + j] /= rm;
-            dx[i] /= rm;
+    const bool reseed = !(fn < HUGE_VAL);
+    if (reseed) {
+        // Some macromodels evaluate e.g. V(out)/(V(out)-V(adj)) at the all-zero seed.
+        // Perturb only the trial voltages, never the device equations or final residual.
+        for (int i = 0; i < N; ++i)
+            if (s.vars[i].rfind("v_", 0) == 0 && X[i] == 0.) X[i] = (i + 1.) * 1e-2 / N;
+        fn = fnorm(X, F.data());
+        if (!(fn < HUGE_VAL)) {
+            std::copy(initial.begin(), initial.end(), X);
+            if (why) *why = "the start point gives inf/NaN";
+            return false;
         }
-        // LU с выбором главного по столбцу (строки целиком: решение здесь же, без повтора перестановок)
-        const double amax = 1.0;
-        for (int k = 0; k < N; ++k) {
-            int p = k;
-            for (int i = k + 1; i < N; ++i)
-                if (std::fabs(J[(size_t)i * N + k]) > std::fabs(J[(size_t)p * N + k])) p = i;
-            if (!(std::fabs(J[(size_t)p * N + k]) > 1e-14 * (amax > 0 ? amax : 1.0))) {
-                if (why) *why = "singular Jacobian at " + s.vars[(size_t)k] + ": a node without a DC path to ground, "
-                                "a loop of voltage sources, or a non-isolated equilibrium";
-                return false;
-            }
-            if (p != k) {
-                for (int j = 0; j < N; ++j) std::swap(J[(size_t)k * N + j], J[(size_t)p * N + j]);
-                std::swap(dx[k], dx[p]);
-            }
-            for (int i = k + 1; i < N; ++i) {
-                const double m = J[(size_t)i * N + k] / J[(size_t)k * N + k];
-                if (m == 0.0) continue;
-                for (int j = k; j < N; ++j) J[(size_t)i * N + j] -= m * J[(size_t)k * N + j];
-                dx[i] -= m * dx[k];
-            }
-        }
-        for (int k = N - 1; k >= 0; --k) {
-            double r = dx[k];
-            for (int j = k + 1; j < N; ++j) r -= J[(size_t)k * N + j] * dx[j];
-            dx[k] = r / J[(size_t)k * N + k];
-        }
-        // Ограничение поправки: напряжения на p-n переходах дальше 1 В за шаг не прыгают.
-        double dmax = 0, xmax = 0;
-        for (int i = 0; i < N; ++i) {
-            if (!(std::fabs(dx[i]) <= 1e300)) {   // fmax пропустил бы NaN мимо ограничения шага
-                if (why) *why = "the Newton correction is not finite at " + s.vars[(size_t)i] + " (iteration "
-                                + std::to_string(it) + ")";
-                return false;
-            }
-            dmax = std::fmax(dmax, std::fabs(dx[i]));
-            xmax = std::fmax(xmax, std::fabs(X[i]));
-        }
-        double lam = dmax > 1.0 + xmax ? (1.0 + xmax) / dmax : 1.0;
-        double fnt = HUGE_VAL;
-        // 13 попыток от стартового lam (оно уже может быть мало: почти вырожденный якобиан даёт
-        // огромную поправку, и порог по абсолютному lam не дал бы сделать ни одной).
-        for (int tr = 0; tr < 13; ++tr, lam *= 0.5) {
-            for (int i = 0; i < N; ++i) Xt[i] = X[i] + lam * dx[i];
-            fnt = fnorm(Xt.data(), Ft.data());
-            if (fnt <= (1.0 - 1e-4 * lam) * fn || fnt <= 1e-13) break;
-        }
-        if (!(fnt < HUGE_VAL)) { if (why) *why = "Newton step leads to inf/NaN"; return false; }
-        std::copy(Xt.begin(), Xt.end(), X);
-        F = Ft;
-        fn = fnt;
-        double xn = 0;
-        for (int i = 0; i < N; ++i) xn = std::fmax(xn, std::fabs(X[i]));
-        if (lam * dmax <= 1e-12 * (1.0 + xn) && fn <= 1e-9) return true;
-        if (fn <= 1e-13) return true;
     }
-    if (why) *why = "Newton did not converge in 200 iterations (max |F| = " + num(fn) + ")";
+    const std::vector<double> seed(X, X + N), bias = F;
+    auto solve = [&](double remaining) {
+        auto residual = [&](const double* x, double* f) {
+            const double n = fnorm(x, f);
+            if (!remaining || !std::isfinite(n)) return n;
+            double m = 0;
+            for (int i = 0; i < N; ++i) {
+                f[i] -= remaining * bias[i];
+                m = std::fmax(m, std::fabs(f[i]));
+            }
+            return m;
+        };
+        fn = residual(X, F.data());
+        for (int it = 1; it <= 200; ++it) {
+            if (iters) *iters = it;
+            ev.eval_jacobian(X, ae.data(), J.data());
+            for (int i = 0; i < N; ++i) dx[i] = -F[i];
+            // Строки — к max|.| = 1: у схемы в одной матрице 1/C ~ 1e9 и 1/R ~ 1e-6, общий порог
+            // вырожденности по max|J| принял бы проводимость за ноль.
+            for (int i = 0; i < N; ++i) {
+                double rm = 0;
+                for (int j = 0; j < N; ++j) rm = std::fmax(rm, std::fabs(J[(size_t)i * N + j]));
+                if (!(rm > 0)) {
+                    if (why) *why = "equation " + std::to_string(i + 1) + " does not depend on any variable at the start point";
+                    return false;
+                }
+                for (int j = 0; j < N; ++j) J[(size_t)i * N + j] /= rm;
+                dx[i] /= rm;
+            }
+            // LU с выбором главного по столбцу (строки целиком: решение здесь же, без повтора перестановок)
+            const double amax = 1.0;
+            for (int k = 0; k < N; ++k) {
+                int p = k;
+                for (int i = k + 1; i < N; ++i)
+                    if (std::fabs(J[(size_t)i * N + k]) > std::fabs(J[(size_t)p * N + k])) p = i;
+                if (!(std::fabs(J[(size_t)p * N + k]) > 1e-14 * (amax > 0 ? amax : 1.0))) {
+                    if (why) *why = "singular Jacobian at " + s.vars[(size_t)k] + ": a node without a DC path to ground, "
+                                    "a loop of voltage sources, or a non-isolated equilibrium";
+                    return false;
+                }
+                if (p != k) {
+                    for (int j = 0; j < N; ++j) std::swap(J[(size_t)k * N + j], J[(size_t)p * N + j]);
+                    std::swap(dx[k], dx[p]);
+                }
+                for (int i = k + 1; i < N; ++i) {
+                    const double m = J[(size_t)i * N + k] / J[(size_t)k * N + k];
+                    if (m == 0.0) continue;
+                    for (int j = k; j < N; ++j) J[(size_t)i * N + j] -= m * J[(size_t)k * N + j];
+                    dx[i] -= m * dx[k];
+                }
+            }
+            for (int k = N - 1; k >= 0; --k) {
+                double r = dx[k];
+                for (int j = k + 1; j < N; ++j) r -= J[(size_t)k * N + j] * dx[j];
+                dx[k] = r / J[(size_t)k * N + k];
+            }
+            // Ограничение поправки: напряжения на p-n переходах дальше 1 В за шаг не прыгают.
+            double dmax = 0, xmax = 0;
+            for (int i = 0; i < N; ++i) {
+                if (!(std::fabs(dx[i]) <= 1e300)) {   // fmax пропустил бы NaN мимо ограничения шага
+                    if (why) *why = "the Newton correction is not finite at " + s.vars[(size_t)i] + " (iteration "
+                                    + std::to_string(it) + ")";
+                    return false;
+                }
+                dmax = std::fmax(dmax, std::fabs(dx[i]));
+                xmax = std::fmax(xmax, std::fabs(X[i]));
+            }
+            double lam = dmax > 1.0 + xmax ? (1.0 + xmax) / dmax : 1.0;
+            double fnt = HUGE_VAL;
+            // 13 попыток от стартового lam (оно уже может быть мало: почти вырожденный якобиан даёт
+            // огромную поправку, и порог по абсолютному lam не дал бы сделать ни одной).
+            for (int tr = 0; tr < 13; ++tr, lam *= 0.5) {
+                for (int i = 0; i < N; ++i) Xt[i] = X[i] + lam * dx[i];
+                fnt = residual(Xt.data(), Ft.data());
+                if (fnt <= (1.0 - 1e-4 * lam) * fn || fnt <= 1e-13) break;
+            }
+            if (!(fnt < HUGE_VAL)) { if (why) *why = "Newton step leads to inf/NaN"; return false; }
+            std::copy(Xt.begin(), Xt.end(), X);
+            F = Ft;
+            fn = fnt;
+            double xn = 0;
+            for (int i = 0; i < N; ++i) xn = std::fmax(xn, std::fabs(X[i]));
+            if (lam * dmax <= 1e-12 * (1.0 + xn) && fn <= 1e-9) return true;
+            if (fn <= 1e-13) return true;
+        }
+        if (why) *why = "Newton did not converge in 200 iterations (max |F| = " + num(fn) + ")";
+        return false;
+    };
+    if (solve(0.)) return true;
+    const auto message = why ? *why : std::string();
+    if (reseed) {
+        // The arbitrary ordering of the first seed can put |Va - Vb| on
+        // the wrong side of zero. Seed directly constrained node voltages.
+        std::copy(seed.begin(), seed.end(), X);
+        ev.eval_jacobian(X, ae.data(), J.data());
+        for (int i = 0; i < N; ++i) {
+            int col = -1;
+            for (int j = 0; j < N; ++j) if (J[(size_t)i * N + j] != 0.) {
+                if (col != -1) { col = -1; break; }
+                col = j;
+            }
+            if (col >= 0 && s.vars[col].rfind("v_", 0) == 0)
+                X[col] = seed[col] - bias[i] / J[(size_t)i * N + col];
+        }
+        if (fnorm(X, F.data()) < HUGE_VAL && solve(0.)) { if (why) why->clear(); return true; }
+    }
+    // Residual continuation F(x) = (1-s) F(seed), with rollback on failed steps.
+    // Only the last solve of the original, unmodified equations may succeed.
+    std::vector<double> last = seed;
+    double s0 = 0., step = .125;
+    for (int attempt = 0; attempt < 64 && step >= 1e-6; ++attempt) {
+        const double next = std::min(1., s0 + step);
+        std::copy(last.begin(), last.end(), X);
+        if (!solve(1. - next)) { step *= .5; continue; }
+        if (next == 1.) { if (why) why->clear(); return true; }
+        s0 = next;
+        step *= 1.6;
+        last.assign(X, X + N);
+    }
+    std::copy(initial.begin(), initial.end(), X);
+    if (why) *why = message;
     return false;
 }
