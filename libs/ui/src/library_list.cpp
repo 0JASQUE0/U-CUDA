@@ -114,6 +114,17 @@ void library_editor_save(AppModel& model, SystemLibrary& lib) {
         return;
     }
     buf.name = name;
+    const bool sync_circuit = buf.circuit_reimported && buf.is_dae && !buf.circuit_source.empty() &&
+        model.library_edit_mode == AppModel::LibraryEditMode::EditExisting &&
+        !model.loaded_name.empty() && model.edit_original_name == model.loaded_name;
+    if (sync_circuit && (model.phase_session.in_flight || model.phase_session.continuation_active)) {
+        model.edit_error = "Finish the Phase calculation or stop continuation before applying a circuit update.";
+        return;
+    }
+    if (sync_circuit && !buf.refresh_symbols()) {
+        model.edit_error = buf.error_message;
+        return;
+    }
 
     try {
         if (model.library_edit_mode == AppModel::LibraryEditMode::EditExisting) {
@@ -154,7 +165,7 @@ void library_editor_save(AppModel& model, SystemLibrary& lib) {
             // Push live custom_schemes / sys / vars / params into every session
             // so the next Run in Parametric/Basins/FastSync/Phase picks up the
             // edited state without reopening the tab.
-            model.propagate_to_sessions();
+            model.propagate_to_sessions(sync_circuit);
             model.generate();
         }
 

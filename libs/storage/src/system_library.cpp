@@ -106,6 +106,7 @@ std::string record_to_json(const SystemRecord& r) {
         kv(o, "dae_stab_alpha", r.dae_stab_alpha);
         if (!r.circuit_source.empty()) kv(o, "circuit_source", r.circuit_source);
         if (!r.circuit_netlist.empty()) kv(o, "circuit_netlist", r.circuit_netlist);
+        if (!r.circuit_t_stop.empty()) kv(o, "circuit_t_stop", r.circuit_t_stop);
         if (r.circuit_ideal_opamps) kv(o, "circuit_ideal_opamps", "1");   // строкой — см. "kind"
         if (r.circuit_no_jcaps) kv(o, "circuit_no_jcaps", "1");
         if (r.circuit_ideal_diodes) kv(o, "circuit_ideal_diodes", "1");
@@ -364,6 +365,7 @@ SystemRecord record_from_json(const std::string& json) {
             else if (key == "dae_stab_alpha") r.dae_stab_alpha = val;
             else if (key == "circuit_source") r.circuit_source = val;
             else if (key == "circuit_netlist") r.circuit_netlist = val;
+            else if (key == "circuit_t_stop") r.circuit_t_stop = val;
             else if (key == "circuit_ideal_opamps") r.circuit_ideal_opamps = (val == "1" || val == "true");
             else if (key == "circuit_no_jcaps") r.circuit_no_jcaps = (val == "1" || val == "true");
             else if (key == "circuit_ideal_diodes") r.circuit_ideal_diodes = (val == "1" || val == "true");

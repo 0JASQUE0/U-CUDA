@@ -63,6 +63,7 @@ struct SystemRecord {
     // импорта — запись воспроизводится и без исходного файла. Пусто — уравнения введены руками.
     std::string circuit_source;
     std::string circuit_netlist;
+    std::string circuit_t_stop;  // .tran TSTOP, seconds; absent in legacy records
     bool        circuit_ideal_opamps = false;   // ОУ — идеальные нуллоры, а не их .subckt (копия на идеальных)
     // Упрощения приборов при импорте (SpiceImportOptions): без ёмкостей переходов, идеальные диоды / LED,
     // идеальные биполярные транзисторы.

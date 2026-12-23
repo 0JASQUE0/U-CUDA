@@ -195,7 +195,7 @@ bool AppModel::start_tree_analysis() {
 }
 
 
-void AppModel::propagate_to_sessions() {
+void AppModel::propagate_to_sessions(bool sync_circuit) {
     // refresh_symbols может упасть, если в полях ещё что-то невалидное —
     // молча игнорим, оставим прежние vars/params, пользователь увидит ошибку
     // на следующем Run.
@@ -265,6 +265,66 @@ void AppModel::propagate_to_sessions() {
     // до следующего start_*_analysis.
     try {
         System built = build_system();
+        if (sync_circuit && is_dae && !circuit_source.empty()) {
+            auto& phase = phase_session;
+            const auto previous_vars = phase.vars;
+            phase.loaded_system_name = name;
+            phase.vars = built.vars;
+            phase.params = built.params;
+            phase.param_values = param_values;
+            if (phase.ic_sets.empty()) phase.add_ic();
+            phase.ic_sets.front().values = init_conditions;
+            // Дополнительные наборы НУ принадлежат пользователю.
+            for (size_t i = 1; i < phase.ic_sets.size(); ++i) {
+                auto values = init_conditions;
+                for (auto& kv : values) {
+                    const auto old = phase.ic_sets[i].values.find(kv.first);
+                    if (old != phase.ic_sets[i].values.end()) kv.second = old->second;
+                }
+                phase.ic_sets[i].values.swap(values);
+            }
+            if (!step_h.empty()) phase.step_h = step_h;
+            if (!circuit_t_stop.empty()) {
+                phase.sim_time = circuit_t_stop;
+                phase.skip_time = "0";
+            }
+            if (previous_vars != phase.vars) {
+                // KiCad может изменить порядок карточек без изменения самой схемы.
+                // Привязка осей по имени сохраняет выбранные окна и проекции.
+                auto remap = [&](int index, int fallback) {
+                    if (index >= 0 && index < (int)previous_vars.size()) {
+                        const auto it = std::find(phase.vars.begin(), phase.vars.end(), previous_vars[index]);
+                        if (it != phase.vars.end()) return (int)(it - phase.vars.begin());
+                    }
+                    return fallback;
+                };
+                for (auto& p : phase.projections) {
+                    p.axis_x = remap(p.axis_x, 0);
+                    p.axis_y = remap(p.axis_y, phase.vars.size() > 1 ? 1 : 0);
+                    p.axis_z = remap(p.axis_z, phase.vars.size() > 2 ? 2 : 0);
+                    p.rqa_var = remap(p.rqa_var, 0);
+                    std::vector<bool> show(phase.vars.size(), false);
+                    for (int i = 0; i < (int)p.show_var.size(); ++i) {
+                        const int j = remap(i, -1);
+                        if (j >= 0) show[j] = p.show_var[i];
+                    }
+                    p.show_var.swap(show);
+                    p.fit_pending = true;
+                }
+                if (phase.projections.empty()) phase.add_projection();
+                ++phase.layout_generation;
+            }
+            phase.observables.clear();
+            phase.obs_exprs.clear();
+            phase.result = AnalysisResult{};
+            phase.continuation_state.clear();
+            phase.continuation_peaks.clear();
+            ++phase.continuation_peaks_gen;
+            phase.continuation_first_frame = true;
+            phase.continuation_elapsed = 0;
+            phase.continuation_step = 0;
+            phase.fit_request = true;
+        }
         phase_session.sys       = built;
         bifurcation_session.sys = built;
         lle_session.sys         = built;

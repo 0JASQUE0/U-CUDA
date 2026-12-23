@@ -375,9 +375,12 @@ void records() {
     require(m.import_circuit(&rep, &err), "import_circuit: " + err);
     // значения R / C / L импорт пишет с приставками СИ (fmt_num_si): 1k
     require(m.is_dae && m.vars_text == "vc_c1" && parse_num(m.param_values.at("r1"), 0) == 1000.0 &&
-            m.init_conditions.at("vc_c1") == "1" && m.step_h == "0.001" &&
+            parse_num(m.init_conditions.at("vc_c1"), 0) == 5 && m.step_h == "0.001" && m.circuit_t_stop == "5" &&
             m.circuit_netlist.find("R1 in out 1k") != std::string::npos && m.note == "rc from a file",
-            "import_circuit fills the DAE fields: " + rep);
+            "import_circuit fills the DAE fields from DC without UIC: " + rep);
+    std::ofstream(cir, std::ios::binary) << "* rc with UIC\nV1 in 0 DC 5\nR1 in out 1k\nC1 out 0 1m IC=1\n.tran 1m 5 UIC\n";
+    require(m.import_circuit(&rep, &err) && m.init_conditions.at("vc_c1") == "1",
+            "UIC must retain element IC=1 on reimport");
     const DaeSystem s = parse_dae(m.plain_text, m.vars_text, m.alg_text, m.params_text);
     require(s.diff.size() == 1 && s.alg.size() == 4 && s.structural_index_hint == 1,
             "imported circuit parses as an index-1 DAE");

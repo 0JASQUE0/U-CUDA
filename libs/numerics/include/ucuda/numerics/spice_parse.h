@@ -72,6 +72,7 @@ struct SpiceImportResult {
     // vc_c1 -> vc_{C1}, il_l1 -> il_{L1}, i_v1 -> i_{V1}, переход vc_q1_cje -> vc_{Q1,cje}.
     std::map<std::string, std::string> field_labels;
     std::string step_h;       // из .tran (пусто — директивы нет)
+    std::vector<std::string> dependencies;  // resolved .include/.inc/.lib paths, including nested files
     std::string t_stop;
     bool uic = false;          // .tran ... UIC
     bool has_ic = false;       // в netlist'е есть IC= или .ic

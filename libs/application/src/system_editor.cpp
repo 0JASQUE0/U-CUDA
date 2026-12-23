@@ -218,6 +218,27 @@ bool SystemEditor::refresh_symbols() {
     }
 }
 
+bool SystemEditor::poll_circuit_files(bool reset) {
+    auto& state = dae_editor;
+    const bool changed_path = state.circuit_path != circuit_source;
+    // После открытия старой записи восстанавливаем пути только при первом Watch.
+    if (changed_path && !reset && !circuit_netlist.empty() && circuit_dependencies.empty()) {
+        SpiceImportOptions opt;
+        opt.base_dir = std::filesystem::u8path(circuit_source).parent_path().u8string();
+        opt.ideal_opamps = circuit_ideal_opamps;
+        SpiceImportResult parsed;
+        spice_import(circuit_netlist, opt, parsed, nullptr);
+        circuit_dependencies = parsed.dependencies;
+    }
+    std::map<std::string, long long> times;
+    times[circuit_source] = circuit_source_mtime(circuit_source);
+    for (const auto& file : circuit_dependencies) times[file] = circuit_source_mtime(file);
+    const bool changed = !reset && !changed_path && state.circuit_mtimes != times;
+    state.circuit_path = circuit_source;
+    state.circuit_mtimes.swap(times);
+    return changed;
+}
+
 bool SystemEditor::import_circuit(std::string* report, std::string* err) {
     if (circuit_source.empty()) { if (err) *err = "no circuit file"; return false; }
     std::string net, log;
@@ -229,7 +250,10 @@ bool SystemEditor::import_circuit(std::string* report, std::string* err) {
     o.ideal_diodes = circuit_ideal_diodes;
     o.ideal_bjts = circuit_ideal_bjts;
     SpiceImportResult r;
-    if (!spice_import(net, o, r, err)) return false;
+    const bool parsed = spice_import(net, o, r, err);
+    circuit_dependencies = r.dependencies;
+    poll_circuit_files(true);
+    if (!parsed) return false;
     // Схема — источник истины: уравнения, номиналы и НУ берутся из неё целиком.
     is_dae = true;
     mode = InputMode::Plain;
@@ -254,6 +278,8 @@ bool SystemEditor::import_circuit(std::string* report, std::string* err) {
     }
     if (!r.step_h.empty()) step_h = r.step_h;
     circuit_netlist = net;
+    circuit_t_stop = r.t_stop;
+    circuit_reimported = true;
     if (note.empty() && !r.title.empty()) note = r.title;
     // Без UIC и без НУ SPICE стартует переходный процесс из рабочей точки — так же и здесь.
     std::string op;
@@ -285,7 +311,6 @@ bool SystemEditor::import_circuit(std::string* report, std::string* err) {
             op = std::string("initial values: .ic as given; DC operating point: ") + e.what();
         }
     }
-    else if (r.has_ic) op = "initial values: IC= / .ic (no DC operating point)";
     else {
         std::string orep, oerr;
         op = dae_operating_point(&orep, &oerr) ? "initial values: " + orep
@@ -346,6 +371,7 @@ SystemRecord SystemEditor::to_record() const {
     r.dae_stab_alpha = dae_stab_alpha;
     r.circuit_source = circuit_source;
     r.circuit_netlist = circuit_netlist;
+    r.circuit_t_stop = circuit_t_stop;
     r.circuit_ideal_opamps = circuit_ideal_opamps;
     r.circuit_no_jcaps = circuit_no_jcaps;
     r.circuit_ideal_diodes = circuit_ideal_diodes;
@@ -428,6 +454,10 @@ void SystemEditor::from_record(const SystemRecord& r) {
     dae_stab_alpha = r.dae_stab_alpha;
     circuit_source = r.circuit_source;
     circuit_netlist = r.circuit_netlist;
+    circuit_t_stop = r.circuit_t_stop;
+    circuit_reimported = false;
+    circuit_dependencies.clear();
+    dae_editor.circuit_path.clear();
     circuit_ideal_opamps = r.circuit_ideal_opamps;
     circuit_no_jcaps = r.circuit_no_jcaps;
     circuit_ideal_diodes = r.circuit_ideal_diodes;
@@ -600,6 +630,10 @@ void SystemEditor::clear() {
     dae_stab_alpha = "10";
     circuit_source.clear();
     circuit_netlist.clear();
+    circuit_t_stop.clear();
+    circuit_reimported = false;
+    circuit_dependencies.clear();
+    dae_editor.circuit_path.clear();
     circuit_ideal_opamps = false;
     circuit_no_jcaps = circuit_ideal_diodes = circuit_ideal_bjts = false;
     param_groups.clear();

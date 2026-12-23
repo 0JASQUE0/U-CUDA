@@ -314,13 +314,6 @@ bool opamp_table(const std::string& name) {
     return t.count(lower(name)) > 0;
 }
 
-struct Subckt {
-    std::string name;
-    std::vector<std::string> pins;                         // в нижнем регистре
-    std::vector<std::pair<std::string, std::string>> defaults;
-    std::vector<Card> cards;
-};
-
 // Имя узла без префикса KiCad для неназванных цепей: "net-_led1-k_" (так kicad-cli пишет
 // Net-(LED1-K)) -> "_led1-k_", sanitize дальше даёт led1_k. Ключи — в нижнем регистре; префикс
 // подсхемы "x1." остаётся.
@@ -356,6 +349,14 @@ struct Model {
     bool in_subckt = false;
 };
 
+struct Subckt {
+    std::string name;
+    std::vector<std::string> pins;                         // в нижнем регистре
+    std::vector<std::pair<std::string, std::string>> defaults;
+    std::vector<Card> cards;
+    std::map<std::string, Model> models;
+};
+
 // Всё, что читает файл: подсхемы, модели, параметры, директивы. Общее для импорта в ДАУ
 // и для кругового теста.
 struct Deck {
@@ -366,9 +367,11 @@ struct Deck {
     bool uic = false;                           // .tran ... UIC: без рабочей точки
     Scope global;
     double tstep = 0.0, tstop = 0.0;
+    bool has_tstart = false, has_tmax = false;
     std::vector<std::pair<std::string, double>> ic_nodes;   // .ic V(узел) = ...
     std::set<std::string> ignored;
     std::string base_dir;
+    std::set<std::string>* dependencies = nullptr;  // shared by all included decks
     int include_depth = 0;
 
     void load(const std::string& text, bool title_line) {
@@ -406,12 +409,9 @@ struct Deck {
                 open.pop_back();
                 continue;
             }
-            // .model внутри .subckt (так пишут вендорские макромодели) — в общую таблицу моделей:
-            // область видимости по имени не различается.
             if (!open.empty()) {
                 if (k == ".model") {
-                    directive(c, k);
-                    if (c.tok.size() > 1) models[lower(c.tok[1])].in_subckt = true;
+                    directive(c, k, open.back());
                 }
                 else open.back()->cards.push_back(c);
                 continue;
@@ -422,7 +422,7 @@ struct Deck {
         if (!open.empty()) fail(".subckt " + open.back()->name + " has no .ends");
     }
 
-    void directive(const Card& c, const std::string& k) {
+    void directive(const Card& c, const std::string& k, Subckt* local = nullptr) {
         const auto& t = c.tok;
         const std::string at = "line " + std::to_string(c.line) + ": ";
         if (k == ".param") {
@@ -434,7 +434,12 @@ struct Deck {
             if (t.size() < 3) fail(at + ".tran needs TSTEP TSTOP");
             tstep = eval_value(t[1], global);
             tstop = eval_value(t[2], global);
-            for (size_t i = 3; i < t.size(); ++i) if (lower(t[i]) == "uic") uic = true;
+            for (size_t i = 3; i < t.size(); ++i) {
+                if (lower(t[i]) == "uic") uic = true;
+                else if (i == 3) has_tstart = true;
+                else if (i == 4) has_tmax = true;
+                else ignored.insert(".tran " + t[i]);
+            }
         } else if (k == ".ic") {
             for (size_t i = 1; i + 3 < t.size(); i += 4) {
                 if (lower(t[i]) != "v" || t[i + 2] != "=") fail(at + ".ic expects V(node)=value");
@@ -442,8 +447,9 @@ struct Deck {
             }
         } else if (k == ".model") {
             if (t.size() < 3) fail(at + ".model needs a name and a type");
-            Model& m = models[lower(t[1])];
+            Model& m = (local ? local->models : models)[lower(t[1])];
             m = Model{};
+            m.in_subckt = local != nullptr;
             m.name = t[1];
             m.type = lower(t[2]);
             for (size_t i = 3; i < t.size();) {
@@ -454,6 +460,8 @@ struct Deck {
             if (t.size() < 2) fail(at + k + " without a file");
             std::filesystem::path p = std::filesystem::u8path(t[1]);
             if (p.is_relative() && !base_dir.empty()) p = std::filesystem::u8path(base_dir) / p;
+            // Keep the missing path too, so Watch retries when it appears.
+            if (dependencies) dependencies->insert(std::filesystem::absolute(p).lexically_normal().u8string());
             std::ifstream f(p, std::ios::binary);
             if (!f) fail(at + "cannot open " + p.u8string());
             if (++include_depth > 16) fail(at + ".include nested too deep");
@@ -463,6 +471,7 @@ struct Deck {
             sub.base_dir = p.parent_path().u8string();
             sub.include_depth = include_depth;
             sub.global.v = global.v;
+            sub.dependencies = dependencies;
             sub.load(ss.str(), false);
             for (auto& kv : sub.subckts) subckts[kv.first] = kv.second;
             for (auto& kv : sub.models) models[kv.first] = kv.second;
@@ -673,6 +682,7 @@ struct Builder {
         std::string prefix;                           // "x1." внутри подсхемы
         std::map<std::string, std::string> pins;      // вывод подсхемы -> ключ внешнего узла
         const Scope* scope = nullptr;
+        const Subckt* definition = nullptr;
         int depth = 0;
         std::string group;                            // группа параметров подсхемы "OPA2134/XU1"
     };
@@ -945,21 +955,27 @@ struct Builder {
             if (tr <= 0.0) tr = dflt;
             if (tf <= 0.0) tf = dflt;
             const double pw = arg(5, tstop > 0.0 ? tstop : 1e30), per = arg(6, 0.0);
-            int n = 1;
-            if (per > 0.0 && tstop > td) n = (int)std::ceil((tstop - td) / per);
-            if (per > 0.0 && tstop <= 0.0)
-                notes.push_back(name + ": periodic PULSE without .tran - only the first pulse is kept");
-            if (n > 200) fail(at + "PULSE has " + std::to_string(n) + " periods up to TSTOP (limit 200); use PWL "
-                              "or a shorter .tran");
-            if (n > 1) notes.push_back(name + ": PULSE unrolled into " + std::to_string(n)
-                                       + " pulses up to TSTOP; past TSTOP the source stays at V1");
-            std::string sum;
-            for (int k = 0; k < n; ++k) {
-                const double s0 = td + k * per;
-                sum += (k ? " + " : "") + clamp("(t - " + fmt(s0) + ")/" + fmt(tr)) + " - "
-                     + clamp("(t - " + fmt(s0 + tr + pw) + ")/" + fmt(tf));
+            if (a.size() > 8) fail(at + "PULSE supports V1 V2 TD TR TF PW PER NP");
+            const double count = arg(7, 0.0);
+            if (!std::isfinite(count) || count < 0 || count != std::floor(count))
+                fail(at + "PULSE NP must be a nonnegative integer");
+            if (per < 0 || !std::isfinite(per) || pw < 0)
+                fail(at + "invalid PULSE period or width");
+            if (count > 1 && per == 0) fail(at + "repeated PULSE needs a period");
+            // Время внутри периода. Размер выражения не зависит от TSTOP или NP.
+            // Отрицательное время зажимаем до вычисления номера периода.
+            const std::string elapsed = "max(t - (" + fmt(td) + "), 0)";
+            std::string phase = elapsed, gate;
+            if (per > 0) {
+                const auto period = fmt(per);
+                const auto cycle = "floor(" + elapsed + "/" + period + ")";
+                phase = "(" + elapsed + " - " + period + "*" + cycle + ")";
+                if (count > 0) gate = "*" + clamp(fmt(count) + " - " + cycle);
+                notes.push_back(name + ": periodic PULSE, " + (count > 0 ? fmt_short(count) + " cycles" : "continuous"));
             }
-            return "(" + fmt(v1) + " + " + fmt(v2 - v1) + "*(" + sum + "))";
+            const auto up = clamp(phase + "/" + fmt(tr));
+            const auto down = clamp("(" + phase + " - " + fmt(tr + pw) + ")/" + fmt(tf));
+            return "(" + fmt(v1) + " + (" + fmt(v2 - v1) + ")*(" + up + " - " + down + ")" + gate + ")";
         }
         if (kind == "pwl") {
             if (a.size() < 2 || a.size() % 2) fail(at + "PWL needs time-value pairs");
@@ -1066,11 +1082,20 @@ struct Builder {
     // Модель прибора по имени и проверка типа: "d" — D, "npn" — NPN/PNP, "njf" — NJF/PJF.
     // Параметры вычисляются в области видимости элемента; модель из .subckt — своя у каждого экземпляра
     // (имя с префиксом экземпляра: параметры a[] тоже свои), общая — одна на весь netlist.
+    const Model* find_model(const std::string& name, const Ctx& c) const {
+        const auto key = lower(name);
+        if (c.definition) {
+            const auto it = c.definition->models.find(key);
+            if (it != c.definition->models.end()) return &it->second;
+        }
+        const auto it = deck.models.find(key);
+        return it == deck.models.end() ? nullptr : &it->second;
+    }
     std::map<std::string, Model> model_inst;
     const Model& model(const std::string& name, const char* kind, const std::string& at, const Ctx& c) {
-        auto it = deck.models.find(lower(name));
-        if (it == deck.models.end()) fail(at + "unknown model " + name);
-        const Model& src = it->second;
+        const Model* found = find_model(name, c);
+        if (!found) fail(at + "unknown model " + name);
+        const Model& src = *found;
         const std::string& ty = src.type;
         const std::string k = kind;
         if (ty == "vdmos") fail(at + "model " + name + ": VDMOS (power MOSFET) models are not supported");
@@ -1083,7 +1108,7 @@ struct Builder {
         Model m = src;
         if (src.in_subckt) m.name = c.prefix + src.name;
         for (const auto& kv : src.raw) {
-            try { m.p[kv.first] = eval_value(kv.second, *c.scope); }
+            try { m.p[kv.first] = eval_value(kv.second, src.in_subckt ? *c.scope : deck.global); }
             catch (const std::exception&) { m.bad.insert(kv.first); }
         }
         return model_inst[key] = m;
@@ -1203,8 +1228,34 @@ struct Builder {
         };
         auto ic_of = [&](double* v) {
             for (size_t i = 3; i + 2 < t.size(); ++i)
-                if (lower(t[i]) == "ic" && t[i + 1] == "=") { *v = eval_value(t[i + 2], *c.scope); return true; }
+                if (lower(t[i]) == "ic" && t[i + 1] == "=") {
+                    if (!deck.uic) {
+                        notes.push_back(at + "element IC= ignored without .tran UIC; using the DC operating point");
+                        return false;
+                    }
+                    *v = eval_value(t[i + 2], *c.scope);
+                    return true;
+                }
             return false;
+        };
+        // Эквивалент параллельных ветвей. В редактор передаётся итоговый номинал.
+        auto multiplicity = [&]() {
+            double m = 1.0;
+            const size_t start = t.size() > 5 && t[4] == "=" && lower(t[3]) == std::string(1, type) ? 6 : 4;
+            for (size_t i = start; i < t.size();) {
+                const auto k = lower(t[i]);
+                const bool assigned = i + 2 < t.size() && t[i + 1] == "=";
+                if (k == "m") {
+                    if (!assigned) fail(at + "missing multiplier m");
+                    m = eval_value(t[i + 2], *c.scope);
+                    if (!std::isfinite(m) || m <= 0) fail(at + "m must be finite and positive");
+                } else if (!(assigned && k == "ic" && type != 'r')) {
+                    notes.push_back(at + "ignored parameter " + t[i]);
+                }
+                i += assigned ? 3 : 1;
+            }
+            if (m != 1.0) notes.push_back(at + "m=" + fmt_short(m) + " folded into equivalent value");
+            return m;
         };
         switch (type) {
         case 'r': {
@@ -1216,15 +1267,16 @@ struct Builder {
             double r = 0.0;
             bool num_ok = true;
             try { r = eval_value(rv, *c.scope); } catch (const std::exception&) { num_ok = false; }
+            const double m = multiplicity();
             if (!num_ok) {
-                current(a, b, vdiff(a, b) + "/" + translate(rv, c, at));
+                current(a, b, vdiff(a, b) + "/" + translate(rv, c, at) + (m == 1 ? "" : "*" + fmt(m)));
                 conduct(a, b);
                 notes.push_back(name + ": resistance is an expression (" + rv + ")");
                 ++n_r;
                 break;
             }
             if (r == 0.0) fail(at + "zero resistance");
-            current(a, b, vdiff(a, b) + "/" + elem_param(name, r));
+            current(a, b, vdiff(a, b) + "/" + elem_param(name, r / m));
             conduct(a, b);
             ++n_r;
             break;
@@ -1232,7 +1284,7 @@ struct Builder {
         case 'c': {
             need(4);
             const int a = node_of(t[1], c), b = node_of(t[2], c);
-            const double cv = value_at(3, "c");
+            const double cv = value_at(3, "c") * multiplicity();
             if (cv == 0.0) fail(at + "zero capacitance");
             double v0 = 0.0;
             const bool has = ic_of(&v0);
@@ -1278,7 +1330,7 @@ struct Builder {
             need(5);
             // Q c b e [s] model [area]
             size_t mi = 4;
-            if (!deck.models.count(lower(t[4])) && t.size() > 5) mi = 5;
+            if (!find_model(t[4], c) && t.size() > 5) mi = 5;
             const Model& m = model(t[mi], "npn", at, c);
             const bool pnp = m.type == "pnp";
             if (!pnp && m.type != "npn") fail(at + "model " + m.name + " is not NPN/PNP");
@@ -1344,7 +1396,7 @@ struct Builder {
         case 'l': {
             need(4);
             const int a = node_of(t[1], c), b = node_of(t[2], c);
-            const double lv = value_at(3, "l");
+            const double lv = value_at(3, "l") / multiplicity();
             if (lv == 0.0) fail(at + "zero inductance");
             const std::string p = elem_param(name, lv);
             const std::string x = uniq("il_" + sanitize(name));
@@ -1477,7 +1529,7 @@ struct Builder {
             break;
         }
         case 'm': {
-            if (t.size() == 5 && deck.models.count(lower(t[4]))) model(t[4], "nmos", at, c);   // 3 вывода: VDMOS — его отказ
+            if (t.size() == 5 && find_model(t[4], c)) model(t[4], "nmos", at, c);   // 3 вывода: VDMOS — его отказ
             need(6);
             // M d g s b model [L=..] [W=..] [M=..] [AD= AS= PD= PS= NRD= NRS= OFF IC=]: level 1
             const Model& m = model(t[5], "nmos", at, c);
@@ -1603,8 +1655,12 @@ struct Builder {
         for (size_t k = 0; k < nodes.size(); ++k) node_of(nodes[k], c);
         auto sc = std::make_unique<Scope>();
         sc->parent = &deck.global;
-        for (const auto& kv : s.defaults) sc->v[kv.first] = eval_value(kv.second, *sc);
+        in.definition = &s;
+        // Выражения экземпляра относятся к вызывающей схеме. Зависимые
+        // умолчания должны видеть уже подставленные аргументы экземпляра.
         for (const auto& kv : over) sc->v[kv.first] = eval_value(kv.second, *c.scope);
+        for (const auto& kv : s.defaults)
+            if (!sc->v.count(kv.first)) sc->v[kv.first] = eval_value(kv.second, *sc);
         in.scope = sc.get();
         // .param подсхемы — до её элементов: PSpice-модели (LM317) пишут .PARAM после строк, где он нужен
         for (const Card& e : s.cards)
@@ -1746,6 +1802,8 @@ struct Builder {
         if (deck.tstop > 0.0) r.t_stop = fmt_short(deck.tstop);
         for (size_t n = 0; n < node_keys.size(); ++n) r.node_vars.push_back({ node_disp[n], node_var[n] });
         r.notes = notes;
+        if (deck.has_tstart) r.notes.push_back(".tran TSTART ignored. Output starts at t=0.");
+        if (deck.has_tmax) r.notes.push_back(".tran TMAX ignored. The solver step is not capped by TMAX.");
         if (n_ideal_d) r.notes.push_back(std::to_string(n_ideal_d) + " diode(s) / LED(s) ideal: threshold Vf + Ron (tangent of "
                                          "the exponential at 10 mA, parameters <model>_vf / _ron)");
         if (n_ideal_q) r.notes.push_back(std::to_string(n_ideal_q) + " BJT(s) ideal: Ebers-Moll on Vf + Ron junctions "
@@ -1773,8 +1831,10 @@ struct Builder {
 
 bool spice_import(const std::string& netlist, const SpiceImportOptions& opt,
                   SpiceImportResult& out, std::string* err) {
+    std::set<std::string> dependencies;
     try {
         Deck deck;
+        deck.dependencies = &dependencies;
         deck.base_dir = opt.base_dir;
         deck.load(netlist, true);
         Builder b(opt, deck);
@@ -1785,8 +1845,10 @@ bool spice_import(const std::string& netlist, const SpiceImportOptions& opt,
         if (b.xs.empty()) throw SpiceError("the circuit has no capacitors or inductors - nothing to integrate");
         out = SpiceImportResult{};
         b.finish(out);
+        out.dependencies.assign(dependencies.begin(), dependencies.end());
         return true;
     } catch (const std::exception& e) {
+        out.dependencies.assign(dependencies.begin(), dependencies.end());
         if (err) *err = e.what();
         return false;
     }

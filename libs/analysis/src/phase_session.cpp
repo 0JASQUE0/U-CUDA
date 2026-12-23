@@ -35,8 +35,9 @@ void PhaseAnalysisSession::load_from_record(const SystemRecord& r,
     symmetry_s = r.symmetry_s.empty() ? "0.5" : r.symmetry_s;
     cd_fp_iters = r.cd_fp_iters.empty() ? std::string("4") : r.cd_fp_iters;
     newton = newton_from_record(r);
-    sim_time = "50";
-    skip_time = "10";
+    const bool transient = r.is_dae && !r.circuit_t_stop.empty();
+    sim_time = transient ? r.circuit_t_stop : "50";
+    skip_time = transient ? "0" : "10";
 
     param_values.clear();
     for (const auto& p : params) {

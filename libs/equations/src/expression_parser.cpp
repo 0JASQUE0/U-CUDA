@@ -481,8 +481,20 @@ PN pn_diff(const PN& n, const std::string& v) {
 }
 
 namespace ucuda::equations_detail {
+// Период источника зависит только от времени. Якобиан по состоянию
+// для такой ступеньки нулевой, разрывы по переменным по-прежнему запрещены.
+static bool only_time_and_numbers(const PN& n) {
+    if (!n) return true;
+    if (n->kind == Node::Sym) return n->name == "t";
+    if (!only_time_and_numbers(n->a) || !only_time_and_numbers(n->b)) return false;
+    for (const auto& a : n->args) if (!only_time_and_numbers(a)) return false;
+    return true;
+}
+
 void jac_check_differentiable(const PN& n) {
         if (!n) return;
+        if (n->kind == Node::Call && n->name == "floor" && n->args.size() == 1 &&
+            pn_contains_var(n, "t") && only_time_and_numbers(n)) return;
         if (n->kind == Node::Call &&
             (n->name == "fmod" || n->name == "floor" || n->name == "ceil"))
             throw std::runtime_error("Implicit scheme: function " + n->name +
