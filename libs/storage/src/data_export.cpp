@@ -10,31 +10,101 @@
 
 namespace data_export {
 
-bool export_precision(const std::string& source, const std::string& path)
+namespace {
+namespace fs = std::filesystem;
+
+fs::path with_suffix(fs::path base, const std::string& suffix)
 {
-    namespace fs = std::filesystem;
-    const auto src = fs::u8path(source);
-    auto dest = fs::u8path(path);
-    if (dest.extension().empty()) dest += ".csv";
+    base += suffix;
+    return base;
+}
+
+void copy_precision_file(const fs::path& src, const fs::path& dest)
+{
     std::error_code ec;
-    if (!fs::is_regular_file(src, ec)) return false;
-    if (fs::equivalent(src, dest, ec)) return true;
-    if (!fs::copy_file(src, dest, fs::copy_options::overwrite_existing, ec)) return false;
+    if (fs::equivalent(src, dest, ec)) return;
+    fs::copy_file(src, dest, fs::copy_options::overwrite_existing);
+}
+
+void copy_precision_inputs(const fs::path& dir, const fs::path& base)
+{
+    const auto job = dir / "job.txt";
+    copy_precision_file(job, with_suffix(base, "_job.txt"));
+    copy_precision_file(dir / "meta.json", with_suffix(base, "_meta.json"));
+    // The job contains the actual parameters before conversion to display doubles.
+    std::ifstream input(job);
+    std::ofstream config(with_suffix(base, "_config.csv"));
+    config << "key,value\n";
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto sep = line.find('=');
+        if (sep == std::string::npos) throw std::runtime_error("Invalid job.txt");
+        config << line.substr(0, sep) << ',' << std::quoted(line.substr(sep + 1), '"', '"') << '\n';
+    }
+    config.close();
+    if (!input.eof() || !config) throw std::runtime_error("Cannot export " + base.u8string() + "_config.csv");
+}
+
+void copy_precision(const fs::path& src, fs::path dest, const std::vector<std::string>& additional_ics = {})
+{
+    if (fs::is_directory(dest)) dest /= with_suffix(src.parent_path().filename(), ".csv");
+    if (dest.extension().empty()) dest += ".csv";
+    if (!fs::is_regular_file(src)) throw std::runtime_error("Missing original CSV");
+    const bool replacing = fs::exists(dest);
+    if (replacing && fs::equivalent(src, dest)) return;
+    auto check_inputs = [&](const fs::path& dir) {
+        if (replacing && fs::equivalent(dir, fs::absolute(dest).parent_path()))
+            throw std::runtime_error("Cannot overwrite files in the original job directory");
+        if (!fs::is_regular_file(dir / "job.txt") || !fs::is_regular_file(dir / "meta.json"))
+            throw std::runtime_error("Missing worker inputs or metadata");
+    };
+    check_inputs(src.parent_path());
+    for (const auto& dir : additional_ics) check_inputs(fs::u8path(dir));
+    copy_precision_file(src, dest);
+    dest.replace_extension();
     // Keep diagnostics and classification tables alongside the full-precision values.
     const char* peaks = src.filename() == "trajectories.csv" ? "trajectory_peaks.csv" : "peaks.csv";
     const char* adaptive = src.filename() == "trajectories.csv" ? "trajectory_adaptive.csv" : "adaptive.csv";
     for (const char* name : {"steps.csv", "errors.csv", "error_summary.csv", "network.csv",
-                             "adaptive_performance.csv", "classification.csv", peaks, adaptive}) {
+                             "adaptive_performance.csv", "classification.csv", "populations.csv", "synchrony.csv",
+                             "body.cpp", "ref_body.cpp", "adaptive_source.cpp", "ref_adaptive_source.cpp", peaks, adaptive}) {
         const auto side = src.parent_path() / name;
-        if (!fs::is_regular_file(side, ec)) continue;
-        auto out = dest;
-        out.replace_extension();
-        out += "_";
-        out += name;
-        if (!fs::equivalent(side, out, ec) &&
-            !fs::copy_file(side, out, fs::copy_options::overwrite_existing, ec)) return false;
+        if (fs::exists(side)) copy_precision_file(side, with_suffix(dest, std::string("_") + name));
     }
-    return true;
+    copy_precision_inputs(src.parent_path(), dest);
+    for (size_t i = 0; i < additional_ics.size(); ++i)
+        copy_precision_inputs(fs::u8path(additional_ics[i]), with_suffix(dest, "_ic" + std::to_string(i + 1)));
+}
+
+bool export_precision_files(const std::string& source, const std::string& path,
+                            const std::vector<std::string>& additional_ics)
+{
+    try {
+        // The Windows save dialog returns CP_ACP, while the worker's source is UTF-8.
+        copy_precision(fs::u8path(source), fs::path(path), additional_ics);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+} // namespace
+
+bool export_precision(const std::string& source, const std::string& path)
+{
+    return export_precision_files(source, path, {});
+}
+
+void autosave_precision(PrecisionOutput& output, const std::string& utf8_path)
+{
+    output.save_error.clear();
+    try {
+        copy_precision(fs::u8path(output.csv), fs::u8path(utf8_path));
+    } catch (const fs::filesystem_error& e) {
+        const auto& file = e.path2().empty() ? e.path1() : e.path2();
+        output.save_error = file.u8string() + " (error " + std::to_string(e.code().value()) + ")";
+    } catch (const std::exception& e) {
+        output.save_error = utf8_path + ": " + e.what();
+    }
 }
 
 // Провенанс арифметики (см. Bif1DSnapshot::gpu_fmad). Одна строка в каждом
@@ -1092,7 +1162,8 @@ bool export_rqa(const rqa::Result& r, const rqa::Config& cfg, int ic,
 bool export_phase(const AnalysisResult& res, const PhaseSnapshot& snapshot,
                   const std::string& path)
 {
-    if (!res.precision_output.csv.empty()) return export_precision(res.precision_output.csv, path);
+    if (!res.precision_output.csv.empty())
+        return export_precision_files(res.precision_output.csv, path, res.additional_ic_dirs);
     std::ofstream cfg(path + "_config.csv");
     if (!cfg.is_open()) return false;
     write_phase_config(cfg, snapshot);

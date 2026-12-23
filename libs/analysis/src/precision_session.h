@@ -4,6 +4,8 @@
 #include "ucuda/analysis/analysis_session.h"
 #include "ucuda/analysis/order_session.h"
 
+int order_perf_ref_substeps(const OrderConfig& c);
+
 namespace ucuda::full_precision {
 // Keep native double unless the session needs the dimension-independent
 // solver or a custom scheme with a step-doubling error estimate.

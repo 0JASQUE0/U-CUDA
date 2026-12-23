@@ -135,6 +135,14 @@ void phase(const fs::path& dir) {
     std::string header;
     check(std::getline(merged, header) && header == "ic,i,j,x,y,value,aux,class,third" &&
           fs::is_regular_file(dir/"merged_trajectory_peaks.csv"), "Multi-IC Phase CSV");
+    check(s.result.additional_ic_dirs.size()==1, "Missing second trajectory input");
+    const auto first_dir = fs::u8path(s.result.precision_output.csv).parent_path();
+    const auto second_dir = fs::u8path(s.result.additional_ic_dirs.front());
+    for (const char* name : {"job.txt","meta.json"}) {
+        check_csv_copy(first_dir/name, dir/(std::string("merged_")+name));
+        check_csv_copy(second_dir/name, dir/(std::string("merged_ic1_")+name));
+    }
+    check(fs::is_regular_file(dir/"merged_ic1_config.csv"), "Missing second trajectory configuration");
 
     const auto old_csv = s.result.precision_output.csv;
     const auto generation = s.data_generation;
@@ -353,7 +361,13 @@ void sweeps(ParametricEngine& engine, const fs::path& dir) {
     auto& b = sweep(bd, bd.diagrams);
     check(!bd.prewarm_task(0), "Worker sweep scheduled a native double prewarm");
     b.plot_all_iterates = true;
+    b.csv_save_enabled = true;
+    b.csv_output_path = (dir/"missing"/"result.csv").u8string();
     run(engine, bd, b);
+    check(b.result.error.empty() && !b.result.precision_output.save_error.empty(), "Lost CSV warning");
+    check(data_export::export_bif1d(b.result, (dir/"retry.csv").string()), "Retry after failed autosave");
+    check_csv_copy(fs::u8path(b.result.precision_output.csv), dir/"retry.csv");
+    b.csv_save_enabled = false;
     check(b.result.record_steps == 8, "Bifurcation samples");
     check_close(b.result.bifurcation_points.at(0).at(0), .875, "Bifurcation first");
     check_close(b.result.bifurcation_points.at(1).at(7), std::pow(.75, 8), "Bifurcation last");
@@ -361,6 +375,7 @@ void sweeps(ParametricEngine& engine, const fs::path& dir) {
     b.continuation=true;
     b.continuation_reverse=true;
     run(engine,bd,b);
+    check(b.result.precision_output.save_error.empty(), "Stale CSV warning");
     check(b.result.continuation_reverse,"Reverse continuation flag");
     check_close(b.result.bifurcation_points.at(1).front(),std::pow(.75,8)*.875,"Reverse sweep state");
 
@@ -385,6 +400,8 @@ void sweeps(ParametricEngine& engine, const fs::path& dir) {
 
     spectrum.classify=true;
     spectrum.lc.window=2; spectrum.lc.backtrans=1;
+    spectrum.csv_save_enabled=true;
+    spectrum.csv_output_path=(dir/"auto.csv").u8string();
     check(ls.run_async(engine,0),"CLV launch");
     finish(ls);
     check(spectrum.result.ok && spectrum.result.classification.size()==2*size_t(LSPlane::Count)
@@ -394,6 +411,10 @@ void sweeps(ParametricEngine& engine, const fs::path& dir) {
     check(data_export::export_ls1d(spectrum.result, dest.u8string()), "LS export failed");
     check_csv_copy(source, dest);
     check_csv_copy(source.parent_path() / "classification.csv", dir / "spectrum_classification.csv");
+    check(spectrum.result.precision_output.save_error.empty(), "LS autosave failed");
+    for (const char* suffix : {".csv","_classification.csv","_config.csv","_job.txt","_meta.json"})
+        check_csv_copy(dir/(std::string("spectrum")+suffix),dir/(std::string("auto")+suffix));
+    spectrum.csv_save_enabled=false;
     spectrum.classify=false;
     ls.sys.vars = ls.vars = {"x","y","z","w"};
     ls.sys.rhs = {"-rate*x","-rate*y","-rate*z","-rate*w"};

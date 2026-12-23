@@ -352,8 +352,16 @@ bool run_adaptive_phase(const PhaseRunInputs& in, int dim, int N,
 namespace ucuda::analysis_detail {
 
 
+template<class Phase>
+static bool phase_needs_worker(const Phase& in) {
+    // Fixed-step phase buffers are sized for the system on both CPU and GPU.
+    const bool adaptive = !in.sys.is_map && (in.adaptive.enabled || scheme_is_multistep(in.scheme));
+    if (in.numeric_precision == "double" && !adaptive) return false;
+    return ucuda::full_precision::needs_worker(in, in);
+}
+
 static AnalysisResult compute_phase_portrait_unchecked(const PhaseRunInputs& in) {
-    if (ucuda::full_precision::needs_worker(in,in)) return compute_precise_phase(in);
+    if (phase_needs_worker(in)) return compute_precise_phase(in);
     AnalysisResult result;
     auto _t0 = std::chrono::high_resolution_clock::now();
 
@@ -1005,7 +1013,7 @@ void PhaseAnalysisSession::prewarm_gpu() {
     // прогреть, настоящий Run просто скомпилирует синхронно.
     bool prewarm_busy = prewarm_future.valid() &&
         prewarm_future.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
-    if (!use_gpu || prewarm_busy || ucuda::full_precision::needs_worker(*this, *this)) return;
+    if (!use_gpu || prewarm_busy || phase_needs_worker(*this)) return;
     const int dim = (int)vars.size();
     if (adaptive.enabled && !sys.is_map) {
         // Тела и регулятор — как в run_adaptive_phase: ключ кэша ядра — ровно они и размерность.

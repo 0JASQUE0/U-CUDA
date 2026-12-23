@@ -5,6 +5,11 @@ commits in [TestDependencies.cmake](TestDependencies.cmake). The runner needs no
 Python and builds with `U_CUDA_BUILD_GUI=OFF`. CUDA Toolkit remains required.
 Optional OCR Python services are unrelated to these checks.
 
+Run `gpu_smoke.exe --benchmark-basins` for the fixed-step RK4 grids at 400² and 1000².
+For the 33-variable phase benchmark, set `UCUDA_BENCHMARK_PHASE_33=1` in the test
+environment and run `ucuda_benchmark.exe --benchmark_filter=phase_33_RK4`.
+These diagnostics run separately from the versioned performance baseline.
+
 For a separate build of the original main sources and direct CPU/GPU output
 comparison, see [upstream parity](parity/README.md) and its [results](parity/RESULTS.md).
 

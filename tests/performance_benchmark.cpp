@@ -1,5 +1,6 @@
 ﻿#include "ucuda/cuda/nvrtc_engine.h"
 #include "ucuda/cuda/parametric_engine.h"
+#include "ucuda/analysis/analysis_session.h"
 #include "ucuda/equations/codegen.hpp"
 #include "ucuda/numerics/integrator.h"
 #include "ucuda/numerics/krs_cpu.h"
@@ -95,6 +96,36 @@ int main(int argc, char** argv) {
     }
     for (bool gpu : {false,true}) {
         if (backend != "all" && backend != (gpu ? "gpu" : "cpu")) continue;
+        const auto phase_name = gpu ? "gpu_phase_33_RK4" : "cpu_phase_33_RK4";
+        // Keep this diagnostic workload separate from the versioned performance baseline.
+        if (std::getenv("UCUDA_BENCHMARK_PHASE_33")) benchmark::RegisterBenchmark(phase_name, [gpu](benchmark::State& state) {
+            PhaseAnalysisSession s;
+            s.use_gpu = gpu;
+            s.scheme = "RK4";
+            s.step_h = "0.0009765625"; s.sim_time = "1"; s.skip_time = "0";
+            s.ic_sets.resize(1);
+            for (int j=0; j<33; ++j) {
+                const auto var = "x" + std::to_string(j);
+                s.sys.vars.push_back(var);
+                s.sys.rhs.push_back("-" + var);
+                s.ic_sets[0].values[var] = "1";
+            }
+            s.vars = s.sys.vars;
+            auto valid = [&] {
+                const auto& tr = s.result.trajectories;
+                return s.result.ok && s.result.precision_output.csv.empty() && tr.size()==1 &&
+                       tr[0].size()==1024 && tr[0].back().size()==33 &&
+                       std::abs(tr[0].back()[32] - std::exp(-1023.0/1024)) < 1e-10;
+            };
+            s.recompute();
+            if (!valid()) { state.SkipWithError("Large phase warm-up failed"); return; }
+            for (auto _ : state) s.recompute();
+            if (!valid()) state.SkipWithError("Large phase decay failed");
+            state.counters["input_steps"] = 1023;
+            state.counters["input_dimension"] = 33;
+            state.counters["input_workload_version"] = 1;
+        })->UseRealTime()->Unit(benchmark::kMicrosecond);
+
         const auto name = std::string(gpu ? "gpu_" : "cpu_") + "lyap_short_blocks";
         benchmark::RegisterBenchmark(name.c_str(), [gpu,name](benchmark::State& state) {
             try {

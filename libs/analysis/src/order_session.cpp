@@ -12,6 +12,10 @@
 #include <limits>
 #include <thread>   // наблюдатель отмены адаптивного замера на CPU
 
+int order_perf_ref_substeps(const OrderConfig& c) {
+    return std::max(0, parse_num_int(c.perf_ref_substeps_text, 4));
+}
+
 namespace {
 
 double parse_d(const std::string& s, double def) { return parse_num(s, def); }
@@ -169,7 +173,7 @@ PerfRequest build_perf_request(const OrderAnalysisSession& s, const OrderConfig&
     req.endpoint_only      = o.endpoint_only;
     req.max_value          = o.max_value;
     req.cpu_prec           = o.cpu_prec;
-    req.ref_substeps       = std::max(0, parse_i(c.perf_ref_substeps_text, 4));
+    req.ref_substeps       = order_perf_ref_substeps(c);
     // Эталон собирается с тем же допуском Ньютона, что и испытуемая схема:
     // иначе неявный эталон упёрся бы в 1e-10 и E_ref мерил бы его решатель.
     if (req.ref_substeps > 0 && !c.perf_ref_scheme.empty())
@@ -1466,7 +1470,7 @@ static void apply_errt_result(OrderConfig& c, ErrTimeResult&& r) {
 bool OrderAnalysisSession::uses_precision_worker(const OrderConfig& c) const {
 #ifdef _WIN32
     if (scheme_is_multistep(c.scheme) ||
-        (c.calc_kind == kOrderCalcPerf && scheme_is_multistep(c.perf_ref_scheme)) ||
+        (c.calc_kind == kOrderCalcPerf && scheme_is_multistep(c.perf_ref_scheme) && order_perf_ref_substeps(c) > 0) ||
         (c.calc_kind == kOrderCalcErrT && c.errt_ref == kErrTimeRefScheme && scheme_is_multistep(c.errt_ref_scheme)))
         return true;
 #endif

@@ -1,18 +1,75 @@
 ﻿#include "ucuda/cuda/nvrtc_engine.h"
 #include "ucuda/cuda/parametric_engine.h"
 #include "ucuda/cuda/circuit_nvrtc.h"
+#include "ucuda/equations/codegen.hpp"
 #include "ucuda/platform/platform_paths.h"
 #include <cuda.h>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <memory>
 
 std::string exe_dir() { return platform::executable_dir(); }
-int main() {
+
+static bool basin_batches(bool benchmark) {
+    ParametricEngine engine(TrajectoryPrecision::Double);
+    System sys;
+    sys.vars = {"x", "y"};
+    sys.rhs = {"y", "-x"};
+    BasinsRequest q;
+    q.krs_body = codegen_scheme(sys, Scheme::RK4);
+    q.amountOfX = 2;
+    q.initial_conditions = {0, 0};
+    q.base_values = {.5, 4, 1e-12, 25, 0};
+    // More than 32768 + 8*32768 cells forces a third launch with a nonuniform offset.
+    q.n_pts = 545;
+    q.h = .01;
+    q.t_max = 20;
+    q.transient_time = 0;
+    // The single-launch run warms the module and supplies the exact grid oracle.
+    const auto single = engine.run_basins(q);
+    if (!single.ok) { std::cerr << single.error << '\n'; return false; }
+    q.cancel = std::make_shared<std::atomic<bool>>(false);
+    q.progress = std::make_shared<std::atomic<float>>(0.0f);
+    q.progress_phase = std::make_shared<std::atomic<int>>(0);
+    const auto split = engine.run_basins(q);
+    const size_t cells = size_t(q.n_pts) * q.n_pts;
+    auto equal_bits = [cells](const auto& a, const auto& b) {
+        return a.size() == cells && b.size() == cells &&
+               std::memcmp(a.data(), b.data(), cells * sizeof(a[0])) == 0;
+    };
+    if (!split.ok || q.progress_phase->load() != 2 || !std::isfinite(q.progress->load()) ||
+        !equal_bits(single.basin_idx, split.basin_idx) || !equal_bits(single.helpful_array, split.helpful_array) ||
+        !equal_bits(single.avg_peaks, split.avg_peaks) || !equal_bits(single.avg_intervals, split.avg_intervals)) {
+        std::cerr << "Basin batching changed the grid or progress: " << split.error << '\n';
+        return false;
+    }
+    q.cancel->store(true);
+    if (!engine.run_basins(q).cancelled) { std::cerr << "Basin cancellation ignored\n"; return false; }
+    if (benchmark) {
+        q.cancel->store(false);
+        // The engine reports simulation time, DBSCAN time and launch count separately.
+        constexpr int cases[][2] = {{400, 20}, {1000, 20}, {1000, 200}};
+        for (const auto& [n, t] : cases) {
+            q.n_pts = n;
+            q.t_max = t;
+            std::cerr << "RK4 basins n=" << n << " t_max=" << t << " h=" << q.h << '\n';
+            const auto grid = engine.run_basins(q);
+            if (!grid.ok) { std::cerr << grid.error << '\n'; return false; }
+        }
+    }
+    return true;
+}
+
+int main(int argc, char** argv) {
     if (cuInit(0) != CUDA_SUCCESS) {
         std::cout << "No CUDA device available; skipping GPU test\n";
         return 77;
     }
+    const bool benchmark = argc == 2 && std::strcmp(argv[1], "--benchmark-basins") == 0;
+    if (!basin_batches(benchmark)) return 1;
+    if (benchmark) return 0;
     NvrtcEngine engine;
     if (!engine.compile("X[0] += h * a[0];", 1)) {
         std::cerr << engine.error() << '\n'; return 1;

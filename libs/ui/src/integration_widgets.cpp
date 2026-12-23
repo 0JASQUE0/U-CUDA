@@ -1214,6 +1214,8 @@ bool draw_numeric_precision(std::string& mode, const PrecisionOutput& output, bo
                             output.cuda ? "CUDA" : "CPU MPFR");
         if (ImGui::SmallButton("Copy full CSV path")) ImGui::SetClipboardText(output.csv.c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",output.csv.c_str());
+        if (!output.save_error.empty())
+            ImGui::TextWrapped("CSV autosave failed. The original is available for export. %s",output.save_error.c_str());
     }
     return changed;
 }

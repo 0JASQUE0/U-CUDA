@@ -167,10 +167,7 @@ void step_dopri78(const SystemEvaluator& ev, double* X, const double* a, double 
     auto k = [&](int stage, int comp) -> double& { return kbuf[stage * n + comp]; };
     for (int i = 0; i < n; ++i) X1[i] = X[i];
     for (int stage = 0; stage < 13; ++stage) {
-        // evaluate RHS at X1 → k[stage][*]
-        double deriv[32];   // amountOfX cap (см. kMaxAmountOfX в engine = 32)
-        ev.eval(X1, a, deriv);
-        for (int i = 0; i < n; ++i) k(stage, i) = deriv[i];
+        ev.eval(X1, a, kbuf + stage * n);
         if (stage != 12) {
             for (int l = 0; l < n; ++l) X2[l] = 0;
             for (int j = 0; j < stage + 1; ++j)
@@ -195,9 +192,7 @@ void step_erk(const SystemEvaluator& ev, double* X, const double* a, double h,
     auto k = [&](int stage, int comp) -> double& { return kbuf[stage * n + comp]; };
     for (int i = 0; i < n; ++i) X1[i] = X[i];
     for (int stage = 0; stage < T.S; ++stage) {
-        double deriv[32];   // amountOfX cap (см. kMaxAmountOfX в engine = 32)
-        ev.eval(X1, a, deriv);
-        for (int i = 0; i < n; ++i) k(stage, i) = deriv[i];
+        ev.eval(X1, a, kbuf + stage * n);
         if (stage != T.S - 1) {
             for (int l = 0; l < n; ++l) X2[l] = 0;
             for (int j = 0; j < stage + 1; ++j)

@@ -36,6 +36,7 @@ flowchart LR
     cuda --> platform
     cuda --> exportfmt
     analysis --> cuda
+    analysis --> exportfmt
     analysis --> equations
     analysis --> numerics
     storage --> domain

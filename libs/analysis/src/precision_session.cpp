@@ -5,6 +5,7 @@
 #include "ucuda/cuda/rqa.h"
 #include "ucuda/equations/codegen.hpp"
 #include "ucuda/platform/precision_worker.h"
+#include "ucuda/storage/data_export.h"
 #include <array>
 #include <charconv>
 #include <cctype>
@@ -312,7 +313,8 @@ static Request order(const System& sys,const std::vector<CustomScheme>& custom,c
     const bool two=curve && c.two_d;
     const auto x=c.axis_x_target, y=c.axis_y_target;
     const bool adaptive=perf && c.adaptive.enabled;
-    const auto reference=perf ? (c.perf_ref_substeps_text=="0" ? "" : c.perf_ref_scheme) :
+    const int substeps=perf ? order_perf_ref_substeps(c) : 0;
+    const auto reference=perf ? (substeps>0 ? c.perf_ref_scheme : "") :
         c.calc_kind==kOrderCalcErrT && c.errt_ref==kErrTimeRefScheme ? c.errt_ref_scheme : "";
     const bool generic=vector_scheme(sys,c.scheme,custom) || !c.use_gpu || adaptive ||
         extended_params(c.param_values) || ((curve || perf) && (x==0 || (two && y==0))) ||
@@ -891,13 +893,9 @@ static void submit(S& s,std::future<R>& future,Request req) {
                                std::is_same_v<R,StabilityResult> || std::is_same_v<R,ErrTimeResult>)
                 decode(result,req,rows,cancel);
             else decode_sweep(result,req,rows,cancel);
-            if (!req.save_path.empty() && !cancel->load()) {
-                auto src=fs::u8path(result.precision_output.csv);
-                auto path=fs::u8path(req.save_path);
-                if (fs::is_directory(path)) path/=src.parent_path().filename().string()+".csv";
-                fs::copy_file(src,path,fs::copy_options::overwrite_existing);
-            }
             result.ok=true; progress->store(1);
+            if (!req.save_path.empty() && !cancel->load())
+                data_export::autosave_precision(result.precision_output,req.save_path);
         } catch (const std::exception& e) { result.error=e.what(); }
         result.cancelled=cancel->load();
         return result;
@@ -1069,6 +1067,7 @@ AnalysisResult compute_precise_phase(const PhaseRunInputs& in) {
         auto rows=run(req,cancel,{},output);
         paths.push_back(fs::u8path(output.csv));
         if (paths.size()==1) result.precision_output=output;
+        else result.additional_ic_dirs.push_back(paths.back().parent_path().u8string());
         const int width=req.dims+int(in.obs_exprs.size());
         auto& trajectory=result.trajectories.emplace_back(vectors(output,rows,width,cancel));
         if (in.continuation) {

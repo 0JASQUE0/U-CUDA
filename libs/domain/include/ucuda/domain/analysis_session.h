@@ -271,6 +271,7 @@ struct AnalysisResult {
     // metadata into <path>_config.csv that drove the compute.
     data_export::PhaseSnapshot snapshot;
     PrecisionOutput precision_output;
+    std::vector<std::string> additional_ic_dirs;  // Worker inputs for trajectories after ic=0.
 };
 
 // Сессия анализа фазовых портретов: общие параметры системы +

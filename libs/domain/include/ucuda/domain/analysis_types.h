@@ -280,6 +280,7 @@ struct PrecisionOutput {
     std::string csv;
     bool compiled = false;  // Full-width vector CSV layout
     bool cuda = false;      // Integration actually ran on the device
+    std::string save_error;  // Optional CSV copy failed, original remains available.
 };
 
 struct Bifurcation1DResult {

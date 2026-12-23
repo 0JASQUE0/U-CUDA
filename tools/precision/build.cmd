@@ -3,7 +3,7 @@ setlocal
 if "%~2"=="" exit /b 2
 set "OUT=%~f2"
 set "ARCH=%1"
-if not "%ARCH%"=="89" if not "%ARCH%"=="120" exit /b 2
+if not "%ARCH%"=="75" if not "%ARCH%"=="89" if not "%ARCH%"=="120" exit /b 2
 if not defined TL_INCLUDE goto missing_header
 if not exist "%TL_INCLUDE%\tlfloat\tlfloat.hpp" goto missing_header
 if not defined CUDA135 set "CUDA135=%CUDA_PATH%"

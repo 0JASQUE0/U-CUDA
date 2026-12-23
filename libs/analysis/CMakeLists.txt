@@ -16,4 +16,4 @@ ucuda_library(analysis
     src/vector_codegen.cpp
     src/session_helpers.cpp
 )
-target_link_libraries(ucuda_analysis PUBLIC ucuda::equations PRIVATE ucuda::platform ucuda::cuda ucuda::numerics Threads::Threads)
+target_link_libraries(ucuda_analysis PUBLIC ucuda::equations PRIVATE ucuda::platform ucuda::cuda ucuda::numerics ucuda_export_format Threads::Threads)
